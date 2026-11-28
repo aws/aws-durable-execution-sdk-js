@@ -51,8 +51,8 @@ export async function retry(
 
 /**
  * @typedef {object} StackOps
- * @property {() => string | undefined} getStatus undefined if the stack does
- *   not exist
+ * @property {() => Promise<string | undefined>} getStatus undefined if the
+ *   stack does not exist
  * @property {() => void} deleteStack
  * @property {() => void} waitForDelete
  * @property {(message: string) => void} log
@@ -66,10 +66,10 @@ export async function retry(
  * can fail on a transient error, such as a log group that CloudWatch Logs
  * does not report yet. A stack in any other status is left alone.
  * @param {StackOps} ops
- * @returns {boolean} true if the stack was deleted
+ * @returns {Promise<boolean>} true if the stack was deleted
  */
-export function deleteIfRolledBack(ops) {
-  if (ops.getStatus() !== "ROLLBACK_COMPLETE") return false;
+export async function deleteIfRolledBack(ops) {
+  if ((await ops.getStatus()) !== "ROLLBACK_COMPLETE") return false;
   ops.log("Stack is in ROLLBACK_COMPLETE; deleting it to retry");
   ops.deleteStack();
   ops.waitForDelete();
@@ -86,8 +86,8 @@ export function deleteIfRolledBack(ops) {
  */
 export function deployWithRollbackRecovery(deploy, ops) {
   return retry(deploy, {
-    beforeRetry: () => {
-      deleteIfRolledBack(ops);
+    beforeRetry: async () => {
+      await deleteIfRolledBack(ops);
     },
     sleep: ops.sleep,
     log: ops.log,

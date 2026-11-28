@@ -29,6 +29,11 @@ import {
   DeleteLogGroupCommand,
   ResourceNotFoundException as ResourceNotFoundExceptionCloudwatch,
 } from "@aws-sdk/client-cloudwatch-logs";
+import {
+  CloudFormationClient,
+  DescribeStacksCommand,
+  GetTemplateCommand,
+} from "@aws-sdk/client-cloudformation";
 
 import dotenv from "dotenv";
 import { groupExamples, groupFunctionName } from "./example-groups.mjs";
@@ -192,6 +197,8 @@ class IntegrationTestRunner {
     this.isGitHubActions = !!process.env.GITHUB_ACTIONS;
     /** @type {import('@aws-sdk/client-lambda').LambdaClient | null} */
     this.lambdaClient = null;
+    /** @type {CloudFormationClient | null} */
+    this.cloudFormationClient = null;
     /** @type {import('@aws/durable-execution-sdk-js-examples/catalog').default | null} */
     this.examplesCatalog = null;
 
@@ -625,11 +632,7 @@ class IntegrationTestRunner {
     const stack = await timed("describe stack", () => this.describeSamStack());
 
     if (!stack) {
-      log.info(
-        `SAM stack ${stackName} does not exist; deleting legacy Lambda deployments before first stack create`,
-      );
-      await this.cleanupLambdaFunctions(functionNameMap);
-      await new Promise((resolve) => setTimeout(resolve, 5000));
+      log.info(`SAM stack ${stackName} does not exist; creating it`);
     }
 
     const packagedTemplatePath = join(
@@ -770,7 +773,7 @@ class IntegrationTestRunner {
     const stack = shellQuote(stackName);
     const region = shellQuote(CONFIG.AWS_REGION);
     return {
-      getStatus: () => this.describeSamStack()?.StackStatus,
+      getStatus: async () => (await this.describeSamStack())?.StackStatus,
       deleteStack: () => {
         this.execCommand(
           `aws cloudformation delete-stack --stack-name ${stack} --region ${region}`,
@@ -787,14 +790,23 @@ class IntegrationTestRunner {
     };
   }
 
-  /** @returns {any | undefined} the stack, or undefined if it does not exist */
-  describeSamStack() {
+  // The SDK, not the AWS CLI: the first `aws` call on a CI runner took ~14s.
+  getCloudFormationClient() {
+    if (!this.cloudFormationClient) {
+      this.cloudFormationClient = new CloudFormationClient({
+        region: CONFIG.AWS_REGION,
+      });
+    }
+    return this.cloudFormationClient;
+  }
+
+  /** @returns {Promise<any | undefined>} the stack, or undefined if it does not exist */
+  async describeSamStack() {
     try {
-      const { output } = this.execCommand(
-        `aws cloudformation describe-stacks --stack-name ${shellQuote(this.getSamStackName())} --region ${shellQuote(CONFIG.AWS_REGION)} --output json`,
-        { silent: true },
+      const { Stacks } = await this.getCloudFormationClient().send(
+        new DescribeStacksCommand({ StackName: this.getSamStackName() }),
       );
-      return JSON.parse(String(output)).Stacks?.[0];
+      return Stacks?.[0];
     } catch {
       return undefined;
     }
@@ -805,8 +817,9 @@ class IntegrationTestRunner {
    * function's CodeUri is removed. Both are parsed, so YAML formatting from
    * `sam package` does not matter.
    * @param {string} templatePath
+   * @returns {Promise<boolean>}
    */
-  isOnlyCodeChanged(templatePath) {
+  async isOnlyCodeChanged(templatePath) {
     // js-yaml is a dependency of the examples package, so load it from there.
     const yaml = createRequire(
       join(CONFIG.EXAMPLES_PACKAGE_PATH, "package.json"),
@@ -826,11 +839,13 @@ class IntegrationTestRunner {
       return copy;
     };
     try {
-      const { output } = this.execCommand(
-        `aws cloudformation get-template --stack-name ${shellQuote(this.getSamStackName())} --region ${shellQuote(CONFIG.AWS_REGION)} --template-stage Original --query TemplateBody --output text`,
-        { silent: true },
+      const { TemplateBody } = await this.getCloudFormationClient().send(
+        new GetTemplateCommand({
+          StackName: this.getSamStackName(),
+          TemplateStage: "Original",
+        }),
       );
-      const deployed = withoutCode(yaml.load(String(output)));
+      const deployed = withoutCode(yaml.load(String(TemplateBody)));
       const local = withoutCode(yaml.load(readFileSync(templatePath, "utf8")));
       if (isDeepStrictEqual(deployed, local)) return true;
       log.info(
