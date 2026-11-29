@@ -197,8 +197,10 @@ class IntegrationTestRunner {
     this.isGitHubActions = !!process.env.GITHUB_ACTIONS;
     /** @type {import('@aws-sdk/client-lambda').LambdaClient | null} */
     this.lambdaClient = null;
-    /** @type {CloudFormationClient | null} */
-    this.cloudFormationClient = null;
+    // The SDK, not the AWS CLI: the first `aws` call on a CI runner took ~14s.
+    this.cloudFormationClient = new CloudFormationClient({
+      region: CONFIG.AWS_REGION,
+    });
     /** @type {import('@aws/durable-execution-sdk-js-examples/catalog').default | null} */
     this.examplesCatalog = null;
 
@@ -790,20 +792,10 @@ class IntegrationTestRunner {
     };
   }
 
-  // The SDK, not the AWS CLI: the first `aws` call on a CI runner took ~14s.
-  getCloudFormationClient() {
-    if (!this.cloudFormationClient) {
-      this.cloudFormationClient = new CloudFormationClient({
-        region: CONFIG.AWS_REGION,
-      });
-    }
-    return this.cloudFormationClient;
-  }
-
   /** @returns {Promise<any | undefined>} the stack, or undefined if it does not exist */
   async describeSamStack() {
     try {
-      const { Stacks } = await this.getCloudFormationClient().send(
+      const { Stacks } = await this.cloudFormationClient.send(
         new DescribeStacksCommand({ StackName: this.getSamStackName() }),
       );
       return Stacks?.[0];
@@ -839,7 +831,7 @@ class IntegrationTestRunner {
       return copy;
     };
     try {
-      const { TemplateBody } = await this.getCloudFormationClient().send(
+      const { TemplateBody } = await this.cloudFormationClient.send(
         new GetTemplateCommand({
           StackName: this.getSamStackName(),
           TemplateStage: "Original",
