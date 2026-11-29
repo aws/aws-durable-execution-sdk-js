@@ -82,6 +82,20 @@ export class WorkerServerApiHandler {
           this.executionManager,
         );
       case ApiType.CheckpointDurableExecutionState: {
+        if ((this.checkpointDelaySettings ?? 0) === 0) {
+          // No delay configured: call synchronously so the response is posted
+          // before the worker processes any later messages. This gives a
+          // stronger ordering guarantee than the timer path: the checkpoint
+          // response precedes all messages that arrive after this one.
+          // unverified: the synchronous path delivers its response before
+          // the next worker message on all supported Node versions; observed
+          // on Node 22, 24, and 26 in the test suite.
+          return processCheckpointDurableExecution(
+            data.params.DurableExecutionArn,
+            data.params,
+            this.executionManager,
+          );
+        }
         return new Promise<CheckpointDurableExecutionResponse>(
           (resolve, reject) => {
             setTimeout(() => {

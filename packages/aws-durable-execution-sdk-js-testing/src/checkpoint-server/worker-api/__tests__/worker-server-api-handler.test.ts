@@ -403,7 +403,7 @@ describe("WorkerServerApiHandler", () => {
       mathRandomSpy.mockRestore();
     });
 
-    it("should execute immediately when no delay settings provided", async () => {
+    it("should execute synchronously when no delay settings provided", async () => {
       const handler = new WorkerServerApiHandler();
       const requestData = {
         type: ApiType.CheckpointDurableExecutionState as const,
@@ -415,13 +415,53 @@ describe("WorkerServerApiHandler", () => {
         },
       };
 
-      await handler.performApiCall(requestData);
+      const result = handler.performApiCall(requestData);
 
-      expect(setTimeoutSpy).toHaveBeenCalledWith(
-        expect.any(Function),
-        undefined,
-      );
+      // With no delay, the call returns synchronously (not a Promise).
+      expect(result).not.toBeInstanceOf(Promise);
+      expect(setTimeoutSpy).not.toHaveBeenCalled();
       expect(mathRandomSpy).not.toHaveBeenCalled();
+    });
+
+    it("should execute synchronously when delay is explicitly zero", async () => {
+      const handler = new WorkerServerApiHandler({ checkpointDelaySettings: 0 });
+      const requestData = {
+        type: ApiType.CheckpointDurableExecutionState as const,
+        requestId: TEST_UUIDS.SUCCESS,
+        params: {
+          DurableExecutionArn:
+            "arn:aws:lambda:us-east-1:123456789012:function:test",
+          CheckpointToken: "test-checkpoint-token",
+        },
+      };
+
+      const result = handler.performApiCall(requestData);
+
+      expect(result).not.toBeInstanceOf(Promise);
+      expect(setTimeoutSpy).not.toHaveBeenCalled();
+    });
+
+    it("should propagate errors synchronously when no delay and processCheckpointDurableExecution throws", () => {
+      const handler = new WorkerServerApiHandler();
+      const requestData = {
+        type: ApiType.CheckpointDurableExecutionState as const,
+        requestId: TEST_UUIDS.ERROR,
+        params: {
+          DurableExecutionArn:
+            "arn:aws:lambda:us-east-1:123456789012:function:test",
+          CheckpointToken: "test-checkpoint-token",
+        },
+      };
+
+      const throwError = new Error("Sync checkpoint error");
+      mockProcessCheckpointDurableExecution.mockImplementation(() => {
+        throw throwError;
+      });
+
+      expect(() => handler.performApiCall(requestData)).toThrow(
+        "Sync checkpoint error",
+      );
+      expect(setTimeoutSpy).not.toHaveBeenCalled();
     });
 
     it("should reject promise when processCheckpointDurableExecution throws error after delay", async () => {

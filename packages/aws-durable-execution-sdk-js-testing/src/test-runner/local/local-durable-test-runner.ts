@@ -27,6 +27,7 @@ import {
   SendDurableExecutionCallbackHeartbeatRequest,
 } from "@aws-sdk/client-lambda";
 import { CheckpointWorkerApiClient } from "./api-client/checkpoint-worker-api-client";
+import { realSetImmediate } from "./real-timers/real-timers";
 
 export type { LocalDurableTestRunnerParameters };
 
@@ -552,6 +553,7 @@ export class LocalDurableTestRunner<TResult = any>
       this.fakeClock = install({
         shouldAdvanceTime: true,
         shouldClearNativeTimers: true,
+        toNotFake: ["setImmediate", "clearImmediate"],
         now: Date.now(),
       });
     }
@@ -607,8 +609,12 @@ export class LocalDurableTestRunner<TResult = any>
    * @see {@link LocalDurableTestRunner.setupTestEnvironment} for initializing the test environment
    */
   static async teardownTestEnvironment() {
-    this.fakeClock?.uninstall();
-    this.fakeClock = undefined;
+    if (this.fakeClock) {
+      await new Promise<void>((resolve) => realSetImmediate(resolve));
+      await new Promise<void>((resolve) => realSetImmediate(resolve));
+      this.fakeClock.uninstall();
+      this.fakeClock = undefined;
+    }
     return CheckpointWorkerManager.getInstance().teardown();
   }
 }
