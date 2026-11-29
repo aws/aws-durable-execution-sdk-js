@@ -406,7 +406,10 @@ describe("CheckpointWorker", () => {
       const calls = mockMessagePort.postMessage.mock.calls;
       expect(calls).toHaveLength(2);
       expect(calls[0][0]).toMatchObject({
-        data: { requestId: "ckpt-order-1", type: ApiType.CheckpointDurableExecutionState },
+        data: {
+          requestId: "ckpt-order-1",
+          type: ApiType.CheckpointDurableExecutionState,
+        },
       });
       expect(calls[1][0]).toMatchObject({
         data: { requestId: "start-order-2", type: ApiType.StartInvocation },

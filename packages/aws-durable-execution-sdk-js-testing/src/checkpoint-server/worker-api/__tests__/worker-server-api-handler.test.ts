@@ -424,7 +424,9 @@ describe("WorkerServerApiHandler", () => {
     });
 
     it("should execute synchronously when delay is explicitly zero", async () => {
-      const handler = new WorkerServerApiHandler({ checkpointDelaySettings: 0 });
+      const handler = new WorkerServerApiHandler({
+        checkpointDelaySettings: 0,
+      });
       const requestData = {
         type: ApiType.CheckpointDurableExecutionState as const,
         requestId: TEST_UUIDS.SUCCESS,
