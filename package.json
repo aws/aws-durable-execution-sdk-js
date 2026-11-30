@@ -42,6 +42,7 @@
   },
   "homepage": "https://github.com/aws/aws-durable-execution-sdk-js/blob/main/README.md",
   "devDependencies": {
+    "@aws-sdk/client-cloudformation": "^3.1171.0",
     "@aws-sdk/client-cloudwatch-logs": "^3.1164.0",
     "@aws-sdk/client-lambda": "^3.1171.0",
     "@biomejs/biome": "2.5.15",
