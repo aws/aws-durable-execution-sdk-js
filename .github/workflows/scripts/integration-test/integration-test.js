@@ -36,7 +36,7 @@ import {
 } from "@aws-sdk/client-cloudformation";
 
 import dotenv from "dotenv";
-import { capacityTestFilters } from "./capacity-provider.mjs";
+import { vitestFilters } from "./capacity-provider.mjs";
 import { groupExamples, groupFunctionName } from "./example-groups.mjs";
 import { baseFunctionName, samStackName } from "./integration-test-names.mjs";
 import { deployWithRollbackRecovery, retry } from "./sam-deploy.mjs";
@@ -1028,15 +1028,15 @@ class IntegrationTestRunner {
       );
     }
     if (testPattern) {
-      vitestArgs.push(testPattern);
       log.info(`Running tests with pattern: ${testPattern}`);
-    } else if (capacityProviderOnly) {
-      vitestArgs.push(
-        ...capacityTestFilters(Object.keys(functionsWithQualifier)).map(
-          shellQuote,
-        ),
-      );
     }
+    vitestArgs.push(
+      ...vitestFilters({
+        testPattern,
+        capacityProviderOnly,
+        functionNames: Object.keys(functionsWithQualifier),
+      }).map(shellQuote),
+    );
     let testCommand = "npm run test:integration";
     if (vitestArgs.length > 0) {
       testCommand += ` -- ${vitestArgs.join(" ")}`;

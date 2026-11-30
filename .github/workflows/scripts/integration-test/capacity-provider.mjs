@@ -48,12 +48,25 @@ export async function capacityTestsNeeded(listFiles) {
 }
 
 /**
- * Vitest filters for the deployed capacity provider functions.
- * test-helper.ts names each function after its test file. Without these
- * filters vitest imports all ~128 example test files to skip all but a few.
- * @param {string[]} functionNames such as ["step-basic"]
+ * The vitest file filters for an integration test run.
+ * An explicit pattern wins. A capacity provider run filters to the test
+ * files of its deployed functions: test-helper.ts names each function after
+ * its test file, and without filters vitest imports all ~128 example test
+ * files to skip all but a few. Any other run has no filter.
+ * @param {object} options
+ * @param {string | undefined} options.testPattern
+ * @param {boolean} options.capacityProviderOnly
+ * @param {string[]} options.functionNames such as ["step-basic"]
  * @returns {string[]} such as ["/step-basic.test.ts"]
  */
-export function capacityTestFilters(functionNames) {
-  return functionNames.map((name) => `/${name}.test.ts`);
+export function vitestFilters({
+  testPattern,
+  capacityProviderOnly,
+  functionNames,
+}) {
+  if (testPattern) return [testPattern];
+  if (capacityProviderOnly) {
+    return functionNames.map((name) => `/${name}.test.ts`);
+  }
+  return [];
 }

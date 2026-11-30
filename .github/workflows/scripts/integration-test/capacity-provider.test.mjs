@@ -5,10 +5,7 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import {
-  capacityTestFilters,
-  capacityTestsNeeded,
-} from "./capacity-provider.mjs";
+import { capacityTestsNeeded, vitestFilters } from "./capacity-provider.mjs";
 
 /** @param {...string} names */
 const files =
@@ -69,11 +66,41 @@ describe("capacityTestsNeeded", () => {
   });
 });
 
-describe("capacityTestFilters", () => {
-  test("is one exact test file path per function", () => {
+describe("vitestFilters", () => {
+  const functionNames = ["step-basic", "otel-runtime-carrier"];
+
+  test("a capacity provider run filters to its functions' test files", () => {
     assert.deepEqual(
-      capacityTestFilters(["step-basic", "otel-runtime-carrier"]),
+      vitestFilters({
+        testPattern: undefined,
+        capacityProviderOnly: true,
+        functionNames,
+      }),
       ["/step-basic.test.ts", "/otel-runtime-carrier.test.ts"],
     );
+  });
+
+  test("an ordinary run has no filter", () => {
+    assert.deepEqual(
+      vitestFilters({
+        testPattern: undefined,
+        capacityProviderOnly: false,
+        functionNames,
+      }),
+      [],
+    );
+  });
+
+  test("an explicit pattern wins in both kinds of run", () => {
+    for (const capacityProviderOnly of [true, false]) {
+      assert.deepEqual(
+        vitestFilters({
+          testPattern: "step-basic",
+          capacityProviderOnly,
+          functionNames,
+        }),
+        ["step-basic"],
+      );
+    }
   });
 });
