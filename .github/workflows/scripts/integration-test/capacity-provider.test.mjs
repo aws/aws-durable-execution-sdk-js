@@ -46,7 +46,7 @@ describe("capacityTestsNeeded", () => {
     test(`runs when ${path} changes`, async () => {
       const result = await capacityTestsNeeded(files("README.md", path));
       assert.equal(result.run, true);
-      assert.match(result.reason, new RegExp(path.replace(/\./g, "\\.")));
+      assert.ok(result.reason.includes(path), result.reason);
     });
   }
 
