@@ -36,6 +36,7 @@ import {
 } from "@aws-sdk/client-cloudformation";
 
 import dotenv from "dotenv";
+import { capacityTestFilters } from "./capacity-provider.mjs";
 import { groupExamples, groupFunctionName } from "./example-groups.mjs";
 import { baseFunctionName, samStackName } from "./integration-test-names.mjs";
 import { deployWithRollbackRecovery, retry } from "./sam-deploy.mjs";
@@ -1030,11 +1031,9 @@ class IntegrationTestRunner {
       vitestArgs.push(testPattern);
       log.info(`Running tests with pattern: ${testPattern}`);
     } else if (capacityProviderOnly) {
-      // test-helper.ts names each function after its test file. Without
-      // these filters vitest imports all ~128 test files to skip all but 2.
       vitestArgs.push(
-        ...Object.keys(functionsWithQualifier).map((name) =>
-          shellQuote(`/${name}.test.ts`),
+        ...capacityTestFilters(Object.keys(functionsWithQualifier)).map(
+          shellQuote,
         ),
       );
     }
