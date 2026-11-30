@@ -438,7 +438,6 @@ describe("LocalDurableTestRunner", () => {
         expect(install).toHaveBeenCalledWith({
           shouldAdvanceTime: true,
           shouldClearNativeTimers: true,
-          toNotFake: ["setImmediate", "clearImmediate"],
           now: 1,
         });
       });
@@ -547,7 +546,6 @@ describe("LocalDurableTestRunner", () => {
         expect(install).toHaveBeenCalledWith({
           shouldAdvanceTime: true,
           shouldClearNativeTimers: true,
-          toNotFake: ["setImmediate", "clearImmediate"],
           now: mockNow,
         });
 

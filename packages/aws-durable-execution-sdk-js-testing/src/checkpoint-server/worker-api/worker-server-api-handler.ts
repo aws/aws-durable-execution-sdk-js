@@ -83,13 +83,16 @@ export class WorkerServerApiHandler {
         );
       case ApiType.CheckpointDurableExecutionState: {
         if ((this.checkpointDelaySettings ?? 0) === 0) {
-          // No delay configured: call synchronously so the response is posted
-          // before the worker processes any later messages. This gives a
-          // stronger ordering guarantee than the timer path: the checkpoint
-          // response precedes all messages that arrive after this one.
-          // unverified: the synchronous path delivers its response before
-          // the next worker message on all supported Node versions; observed
-          // on Node 22, 24, and 26 in the test suite.
+          // `checkpointDelay` is documented as *added* delay, so an absent or
+          // zero delay means no timer at all. Returning a plain value lets
+          // `CheckpointWorker.handleMessage` take its synchronous branch and
+          // post the response before this message's callback returns.
+          //
+          // Messages on a single port are delivered in order, so the
+          // checkpoint response always precedes the response of any message
+          // that arrives after it. The old zero-delay timer deferred the
+          // response by at least one event-loop turn, letting a later message
+          // respond first.
           return processCheckpointDurableExecution(
             data.params.DurableExecutionArn,
             data.params,
