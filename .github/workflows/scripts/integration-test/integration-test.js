@@ -1029,6 +1029,14 @@ class IntegrationTestRunner {
     if (testPattern) {
       vitestArgs.push(testPattern);
       log.info(`Running tests with pattern: ${testPattern}`);
+    } else if (capacityProviderOnly) {
+      // test-helper.ts names each function after its test file. Without
+      // these filters vitest imports all ~128 test files to skip all but 2.
+      vitestArgs.push(
+        ...Object.keys(functionsWithQualifier).map((name) =>
+          shellQuote(`/${name}.test.ts`),
+        ),
+      );
     }
     let testCommand = "npm run test:integration";
     if (vitestArgs.length > 0) {
