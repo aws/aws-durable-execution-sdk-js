@@ -261,12 +261,61 @@ jobs:
           NODE_VERSIONS: "22.x,24.x,26.x"
         run: node .github/workflows/scripts/integration-test/timing-report.mjs --comment timings
 
-  capacity-provider-tests:
-    needs: build
-    # Skip for PRs from forked repos or Dependabot (no access to secrets)
+  # Decides if the PR can change what the capacity provider tests run. Their
+  # deploy waits ~2-3 min for Lambda to publish the version, and it is the
+  # slowest job on most PRs. The tests only bundle the core SDK, otel and the
+  # examples, and run with the testing package. A PR that only changes other
+  # packages or docs skips them. Any other file, or an API error, runs them.
+  capacity-provider-changes:
     if: >-
       github.actor != 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: read # Required to list the PR's files
+    runs-on: ${{ format('codebuild-github-actions-runner-{0}-{1}', github.run_id, github.run_attempt) }}
+    outputs:
+      run: ${{ steps.files.outputs.run }}
+    steps:
+      - id: files
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const unused = new RegExp(
+              [
+                String.raw`\.md$`,
+                String.raw`^(docs|release-notes|\.vscode|\.husky)/`,
+                String.raw`^packages/aws-durable-execution-sdk-js-(telemetry-[^/]+|eslint-plugin|extensions|compute-worker|conformance-tests[^/]*)/`,
+                String.raw`^packages/(cjs|esm|cdk-bundling|lambda-runtime-detection)-integration-test/`,
+                String.raw`^packages/otel-compatibility-fixtures/`,
+              ].join("|"),
+            );
+            let run = true;
+            try {
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: context.payload.pull_request.number,
+                per_page: 100,
+              });
+              // A renamed file can move code in or out of a used package.
+              const paths = files.flatMap((f) => [f.filename, f.previous_filename ?? f.filename]);
+              const used = paths.filter((p) => !unused.test(p));
+              run = used.length > 0;
+              console.log(run ? `Files the tests use:\n${used.join("\n")}` : "No file the tests use changed");
+            } catch (error) {
+              console.log(`Could not list the PR's files, so the tests run: ${error}`);
+            }
+            core.setOutput("run", String(run));
+
+  capacity-provider-tests:
+    needs: [build, capacity-provider-changes]
+    # Skip for PRs from forked repos or Dependabot (no access to secrets), and
+    # for PRs that change no file the tests use.
+    if: >-
+      github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.capacity-provider-changes.outputs.run == 'true'
     permissions:
       contents: read
       id-token: write
