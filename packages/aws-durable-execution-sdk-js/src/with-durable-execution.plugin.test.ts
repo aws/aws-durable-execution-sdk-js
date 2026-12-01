@@ -13,6 +13,7 @@ import { withDurableExecution } from "./with-durable-execution";
 import { initializeExecutionContext } from "./context/execution-context/execution-context";
 import { createDurableContext } from "./context/durable-context/durable-context";
 import { CheckpointManager } from "./utils/checkpoint/checkpoint-manager";
+import { Console } from "node:console";
 import { Context } from "aws-lambda";
 import {
   DurableExecutionInvocationInput,
@@ -414,10 +415,13 @@ describe("plugin hooks", () => {
         loadConfiguredPlugins as MockedFunction<typeof loadConfiguredPlugins>
       ).mockRejectedValue(reason);
     };
+    // The default logger writes each record through Console.prototype.error.
+    const parseLastRecord = (consoleError: Mock): Record<string, unknown> =>
+      JSON.parse(consoleError.mock.lastCall?.[0] as string);
 
     it("logs an ERROR with the error, request id and execution ARN on every call", async () => {
       const consoleError = vi
-        .spyOn(console, "error")
+        .spyOn(Console.prototype, "error")
         .mockImplementation(() => {});
       const pluginLoadError = new PluginLoadError(
         "Plugins 'A' and 'B' are mutually exclusive in group 'g'. Configure only one.",
@@ -430,34 +434,44 @@ describe("plugin hooks", () => {
       await handler(mockEvent, context);
 
       expect(consoleError).toHaveBeenCalledTimes(2);
-      expect(consoleError).toHaveBeenLastCalledWith(expect.any(String), {
-        error: `${pluginLoadError.name}: ${pluginLoadError.message}`,
-        requestId: "request-1",
-        durableExecutionArn: "arn:test",
-      });
+      expect(parseLastRecord(consoleError)).toEqual(
+        expect.objectContaining({
+          level: "ERROR",
+          requestId: "request-1",
+          executionArn: "arn:test",
+          message: expect.stringContaining(
+            "Plugin loading failed; failing the invocation.",
+          ),
+          errorMessage: pluginLoadError.message,
+        }),
+      );
       consoleError.mockRestore();
     });
 
     it("logs a rejection that is not an Error", async () => {
       const consoleError = vi
-        .spyOn(console, "error")
+        .spyOn(Console.prototype, "error")
         .mockImplementation(() => {});
       loadFailure("import failed");
       const handler = withDurableExecution(vi.fn().mockResolvedValue({}));
 
       await handler(mockEvent, mockContext);
 
-      expect(consoleError).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.objectContaining({ error: "import failed" }),
+      expect(parseLastRecord(consoleError)).toEqual(
+        expect.objectContaining({
+          level: "ERROR",
+          message: expect.stringContaining("import failed"),
+        }),
       );
       consoleError.mockRestore();
     });
 
     it("keeps the FAILED result when writing the diagnostic throws", async () => {
-      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {
-        throw new Error("log sink closed");
-      });
+      const consoleError = vi
+        .spyOn(Console.prototype, "error")
+        .mockImplementation(() => {
+          throw new Error("log sink closed");
+        });
       const pluginLoadError = new PluginLoadError("bad plugin configuration");
       loadFailure(pluginLoadError);
       const handler = withDurableExecution(vi.fn().mockResolvedValue({}));
