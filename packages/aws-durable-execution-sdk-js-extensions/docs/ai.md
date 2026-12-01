@@ -133,9 +133,8 @@ const model = llm({
 ```
 
 - `ask` builds `system` and `prompt` for you. The input is inside `<input>` tags, and the system prompt says it is data. Send both as they are.
-- Return `stopReason: "end"` for a complete reply. `"max_tokens"` fails the attempt with `LlmMaxTokensError`. Any other value fails it with `LlmStoppedError`, and the text is not checkpointed.
+- Return `stopReason: "end"` for a complete reply. `"max_tokens"` fails the attempt with `LlmMaxTokensError`. Any other value fails it with `LlmStoppedError`, and the text is not checkpointed. A transport that forwards a raw stop reason such as `end_turn` must map it to `"end"`.
 - `request.maxTokens` is the call's `maxTokens`, or the `llm()` config's, 1024 by default.
-- Only `"end"` counts as complete. A transport that forwards a raw stop reason such as `end_turn` must map it to `"end"`.
 - Reject to fail the attempt. Pass `abortSignal` on, so the call stops when the step is cancelled.
 
 ## Limits

@@ -1425,6 +1425,26 @@ describe("decider().classify non-string choice", () => {
   );
 });
 
+describe("bedrockTransport()", () => {
+  it.each([
+    [{}, "missing"],
+    [{ stopReason: "end_turn" }, "end"],
+    [{ stopReason: "stop_sequence" }, "end"],
+    [{ stopReason: "guardrail_intervened" }, "guardrail_intervened"],
+  ])("maps the Converse stop reason %j to %s", async (reply, stopReason) => {
+    const client = new FakeBedrock();
+    client.replies = [reply];
+    const send = bedrockTransport({ client });
+
+    const result = await send(
+      { system: "s", prompt: "p", maxTokens: 8 },
+      { abortSignal: new AbortController().signal },
+    );
+
+    expect(result).toEqual({ text: "", stopReason });
+  });
+});
+
 describe("llm().ask incomplete replies", () => {
   it("fails with LlmStoppedError when the reply has no stop reason", async () => {
     const client = new FakeBedrock();
