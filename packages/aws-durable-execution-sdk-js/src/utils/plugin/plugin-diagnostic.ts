@@ -24,9 +24,15 @@ export function warn(
   }
 }
 
-/** Describes any thrown value, including ones that are not an Error or cannot be converted to a string. */
+/**
+ * Describes any thrown value. An Error gives its stack, which names the line that threw;
+ * other values, including ones that cannot be converted to a string, get a short form.
+ */
 export function describeThrown(reason: unknown): string {
   try {
+    if (reason instanceof Error && typeof reason.stack === "string") {
+      return reason.stack;
+    }
     return String(reason);
   } catch {
     return "unprintable value";
