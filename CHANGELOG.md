@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (experimental).** `LlmConfig` in `@aws/durable-execution-sdk-js-extensions/ai` is now
+  a union type, `LlmDestinationConfig | LlmTransportConfig`, so that TypeScript refuses a
+  `destination` together with a `transport`. A value typed as `LlmConfig` and every call to
+  `llm()` work as before. An interface that extends it, such as
+  `interface AppConfig extends LlmConfig {}`, no longer compiles. Extend `LlmDestinationConfig`
+  for a Bedrock model, or `LlmTransportConfig` for a model behind your own `transport`.
+
 - **Breaking (experimental).** `@aws/durable-execution-sdk-js-extras` is renamed to
   `@aws/durable-execution-sdk-js-extensions`. Change `from "@aws/durable-execution-sdk-js-extras/..."`
   to `from "@aws/durable-execution-sdk-js-extensions/..."`. The subpaths and the exported names do
