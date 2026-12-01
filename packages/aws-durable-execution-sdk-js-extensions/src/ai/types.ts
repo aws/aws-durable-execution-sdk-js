@@ -309,7 +309,7 @@ export interface Decider {
 // ---------------------------------------------------------------- llm
 
 /**
- * The part of `BedrockRuntimeClient` that `ask` uses. Pass a fake in a test.
+ * The part of `BedrockRuntimeClient` that `bedrockTransport` uses. Pass a fake in a test.
  *
  * @public
  *
@@ -343,9 +343,9 @@ export interface BedrockConfig {
    * models, such as Claude Haiku 5.5, reject it.
    */
   temperature?: number;
-  /** Extra instructions that `ask` appends to its own system prompt. */
+  /** Extra instructions that `bedrockTransport` appends to the system prompt of `ask`. */
   system?: string;
-  /** A guardrail that `ask` passes to Converse. */
+  /** A guardrail that `bedrockTransport` passes to Converse. */
   guardrail?: { identifier: string; version: string };
 }
 
