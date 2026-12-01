@@ -343,8 +343,6 @@ export interface BedrockConfig {
    * models, such as Claude Haiku 5.5, reject it.
    */
   temperature?: number;
-  /** The reply limit in tokens. The default is 1024. */
-  maxTokens?: number;
   /** Extra instructions that `ask` appends to its own system prompt. */
   system?: string;
   /** A guardrail that `ask` passes to Converse. */
@@ -392,8 +390,9 @@ export interface LlmReply {
 }
 
 /**
- * Sends one request to a large language model and returns its reply. Use it
- * for a model that is not on Amazon Bedrock.
+ * Sends one request to a large language model and returns its reply.
+ * `bedrockTransport` is one. Write your own for a model that is not on Amazon
+ * Bedrock.
  *
  * @remarks
  * Reject with an error to fail the attempt. Pass `abortSignal` to the call,
@@ -409,60 +408,25 @@ export type LlmTransport = (
 ) => Promise<LlmReply>;
 
 /**
- * The configuration of {@link llm} for a model on Amazon Bedrock.
+ * The configuration of {@link llm}.
  *
  * @public
  *
  * @experimental This interface is experimental and may be changed or removed in future releases.
  */
-export interface LlmDestinationConfig {
+export interface LlmConfig {
   /**
-   * A model on Amazon Bedrock. It holds exactly one key, `bedrock`. The
-   * default is {@link DEFAULT_LLM_MODEL_ID} on Bedrock.
+   * The function that sends each request to the model. The default is
+   * `bedrockTransport()`, {@link DEFAULT_LLM_MODEL_ID} on Amazon Bedrock.
+   * Pass `bedrockTransport({ ... })` for another Bedrock model, or your own
+   * function for a model elsewhere.
    */
-  destination?: { bedrock: BedrockConfig };
-  /** Set only with `destination`'s alternative, {@link LlmTransportConfig}. */
-  transport?: never;
-  /** Use `destination.bedrock.maxTokens` instead. */
-  maxTokens?: never;
-  /** The step retry strategy. The default is the core SDK's step default. */
-  retryStrategy?: AiRetryStrategy;
-}
-
-/**
- * The configuration of {@link llm} for a model behind your own transport.
- *
- * @public
- *
- * @experimental This interface is experimental and may be changed or removed in future releases.
- */
-export interface LlmTransportConfig {
-  /**
-   * Your own function that sends the request, for a model that is not on
-   * Bedrock.
-   */
-  transport: LlmTransport;
-  /**
-   * The reply limit in tokens that `ask` passes to `transport`. The default
-   * is 1024.
-   */
+  transport?: LlmTransport;
+  /** The reply limit in tokens. The default is 1024. */
   maxTokens?: number;
-  /** Set only with `transport`'s alternative, {@link LlmDestinationConfig}. */
-  destination?: never;
   /** The step retry strategy. The default is the core SDK's step default. */
   retryStrategy?: AiRetryStrategy;
 }
-
-/**
- * The configuration of {@link llm}: a Bedrock `destination`, or your own
- * `transport`, never both. TypeScript refuses `maxTokens` without
- * `transport`, and `destination` with `transport`.
- *
- * @public
- *
- * @experimental This type is experimental and may be changed or removed in future releases.
- */
-export type LlmConfig = LlmDestinationConfig | LlmTransportConfig;
 
 /**
  * Options of one `ask` call.
@@ -472,11 +436,8 @@ export type LlmConfig = LlmDestinationConfig | LlmTransportConfig;
  * @experimental This interface is experimental and may be changed or removed in future releases.
  */
 export interface LlmCallOptions extends AiCallOptions {
-  /**
-   * Overrides settings of the Bedrock model for this call. A `transport`
-   * does not read it.
-   */
-  bedrock?: Pick<BedrockConfig, "modelId" | "temperature" | "maxTokens">;
+  /** The reply limit in tokens for this call. The default is `maxTokens` of the `llm()` config. */
+  maxTokens?: number;
 }
 
 /**
@@ -495,9 +456,9 @@ export interface Llm {
    *
    * - `input` is optional. It is a string or a value that `JSON.stringify`
    *   can encode.
-   * - On Bedrock, the function's role needs `bedrock:InvokeModel` on the
-   *   model, and on the inference profile when the model ID names one. With
-   *   a `transport`, it needs what the transport calls.
+   * - The function's role needs what the transport calls. With the default
+   *   `bedrockTransport()`, that is `bedrock:InvokeModel` on the model, and
+   *   on the inference profile when the model ID names one.
    * - The reply is at most `maxTokens` tokens, 1024 by default. A reply that
    *   reaches the limit fails the attempt with `LlmMaxTokensError`. Raise
    *   `maxTokens`, because a retry with the same limit stops at the same
@@ -512,7 +473,7 @@ export interface Llm {
    * @param context - The context to create the step in.
    * @param question - The instruction to the model.
    * @param input - The text or data that the question is about.
-   * @param options - The step name and per-call model settings.
+   * @param options - The step name and the reply limit for this call.
    */
   ask(
     context: DurableContext,

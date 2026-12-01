@@ -1,5 +1,9 @@
 import { once, sdkLoadError } from "./aws-sdk";
-import type { BedrockConfig, BedrockConverseClient, LlmReply } from "./types";
+import type {
+  BedrockConfig,
+  BedrockConverseClient,
+  LlmTransport,
+} from "./types";
 
 /**
  * The model that `ask` uses when the caller sets none: Claude Haiku 5.5 on
@@ -7,17 +11,13 @@ import type { BedrockConfig, BedrockConverseClient, LlmReply } from "./types";
  *
  * Bedrock has no alias that follows the newest model of a family. So this
  * value is pinned, and a later release of this package moves it to a newer
- * model. Set `destination.bedrock.modelId` in the `llm()` config to keep one
- * model.
+ * model. Set `modelId` in {@link bedrockTransport} to keep one model.
  *
  * @public
  *
  * @experimental This constant is experimental and may be changed or removed in future releases.
  */
 export const DEFAULT_LLM_MODEL_ID = "global.anthropic.claude-haiku-5-5";
-
-/** The reply limit of `ask` when the caller sets none. */
-export const DEFAULT_ASK_MAX_TOKENS = 1024;
 
 type BedrockRuntime = typeof import("@aws-sdk/client-bedrock-runtime");
 
@@ -37,71 +37,77 @@ const loadBedrockRuntime = once(
 );
 
 /** Converse stop reasons that end a complete reply. */
-export const BEDROCK_COMPLETE_STOP_REASONS: ReadonlySet<string> = new Set([
+const COMPLETE_STOP_REASONS: ReadonlySet<string> = new Set([
   "end_turn",
   "stop_sequence",
 ]);
 
-/** Returns the defined fields of a per-call override. */
-function defined<T extends object>(value: T | undefined): Partial<T> {
-  return Object.fromEntries(
-    Object.entries(value ?? {}).filter(([, field]) => field !== undefined),
-  ) as Partial<T>;
-}
-
-/** Sends Converse requests. The client is created on first use. */
-export class BedrockConverse {
-  private clientPromise: Promise<BedrockConverseClient> | undefined;
-
-  constructor(private readonly config: BedrockConfig) {}
-
-  private client(): Promise<BedrockConverseClient> {
-    if (this.config.client) {
-      return Promise.resolve(this.config.client);
+/**
+ * Returns a transport that sends each `ask` request to a model on Amazon
+ * Bedrock, through the Converse API. `llm()` uses it when the config sets no
+ * `transport`.
+ *
+ * @remarks
+ * The function's role needs `bedrock:InvokeModel` on the model, and on the
+ * inference profile when the model ID names one. A guardrail also needs
+ * `bedrock:ApplyGuardrail`. The `@aws-sdk/client-bedrock-runtime` package
+ * loads on the first request.
+ *
+ * Converse's `end_turn` and `stop_sequence` become `"end"`. Every other stop
+ * reason passes through as Converse sent it, and a reply with none becomes
+ * `"missing"`.
+ *
+ * ```typescript
+ * const model = llm({
+ *   transport: bedrockTransport({ modelId: "global.anthropic.claude-sonnet-5-5" }),
+ * });
+ * ```
+ *
+ * @param config - The model. Every field has a default.
+ *
+ * @public
+ *
+ * @experimental This function is experimental and may be changed or removed in future releases.
+ */
+export function bedrockTransport(config: BedrockConfig = {}): LlmTransport {
+  let client: Promise<BedrockConverseClient> | undefined;
+  const getClient = (): Promise<BedrockConverseClient> => {
+    if (config.client) {
+      return Promise.resolve(config.client);
     }
-    this.clientPromise ??= loadBedrockRuntime().then(
+    client ??= loadBedrockRuntime().then(
       ({ BedrockRuntimeClient }) =>
         new BedrockRuntimeClient({}) as unknown as BedrockConverseClient,
     );
-    return this.clientPromise;
-  }
+    return client;
+  };
 
-  /**
-   * Sends one Converse request. The config's `system` follows the given
-   * system prompt. The reply keeps Converse's own stop reason, or
-   * `"missing"` when there is none.
-   */
-  async send(
-    system: string,
-    prompt: string,
-    override: Partial<BedrockConfig> | undefined,
-    signal: AbortSignal | undefined,
-  ): Promise<LlmReply> {
+  return async ({ system, prompt, maxTokens }, { abortSignal }) => {
     const { ConverseCommand } = await loadBedrockRuntime();
-    const merged = { ...this.config, ...defined(override) };
     const command = new ConverseCommand({
-      modelId: merged.modelId ?? DEFAULT_LLM_MODEL_ID,
+      modelId: config.modelId ?? DEFAULT_LLM_MODEL_ID,
       system: [
-        { text: merged.system ? `${system}\n\n${merged.system}` : system },
+        { text: config.system ? `${system}\n\n${config.system}` : system },
       ],
       messages: [{ role: "user", content: [{ text: prompt }] }],
       inferenceConfig: {
-        maxTokens: merged.maxTokens ?? DEFAULT_ASK_MAX_TOKENS,
+        maxTokens,
         // Newer models reject a temperature. So it is sent only when set.
-        ...(merged.temperature !== undefined && {
-          temperature: merged.temperature,
+        ...(config.temperature !== undefined && {
+          temperature: config.temperature,
         }),
       },
-      ...(merged.guardrail && {
+      ...(config.guardrail && {
         guardrailConfig: {
-          guardrailIdentifier: merged.guardrail.identifier,
-          guardrailVersion: merged.guardrail.version,
+          guardrailIdentifier: config.guardrail.identifier,
+          guardrailVersion: config.guardrail.version,
         },
       }),
     });
-    const client = await this.client();
-    const response = (await client.send(command, {
-      abortSignal: signal,
+    const response = (await (
+      await getClient()
+    ).send(command, {
+      abortSignal,
     })) as {
       output?: { message?: { content?: { text?: string }[] } };
       stopReason?: string;
@@ -112,7 +118,10 @@ export class BedrockConverse {
         .map((block) => block.text ?? "")
         .join(""),
       // A reply with no stop reason is not known to be complete.
-      stopReason: stopReason ?? "missing",
+      stopReason:
+        stopReason !== undefined && COMPLETE_STOP_REASONS.has(stopReason)
+          ? "end"
+          : (stopReason ?? "missing"),
     };
-  }
+  };
 }

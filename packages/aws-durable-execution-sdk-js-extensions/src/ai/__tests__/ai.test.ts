@@ -1,3 +1,4 @@
+import { BedrockRuntimeClient } from "@aws-sdk/client-bedrock-runtime";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type DurableContext,
@@ -12,6 +13,7 @@ import {
   AiError,
   AiOperationSubType,
   agentCoreTransport,
+  bedrockTransport,
   DEFAULT_LLM_MODEL_ID,
   DeciderError,
   DeciderInvalidResponseError,
@@ -86,10 +88,11 @@ const abortable = (signal: AbortSignal | undefined) =>
     );
   });
 
-const fakeLlm = (client: FakeBedrock, bedrock = {}) =>
+const fakeLlm = (client: FakeBedrock, bedrock = {}, config = {}) =>
   llm({
-    destination: { bedrock: { modelId: "test-model", client, ...bedrock } },
+    transport: bedrockTransport({ modelId: "test-model", client, ...bedrock }),
     retryStrategy: noRetry,
+    ...config,
   });
 
 const fakeDecider = (fake: FakeDecider, threshold?: number) =>
@@ -206,29 +209,30 @@ describe("llm().ask", () => {
     );
   });
 
-  it("applies per-call overrides, a custom step name, and the system suffix", async () => {
+  it("applies the transport settings, a per-call maxTokens, a custom step name, and the system suffix", async () => {
     const client = new FakeBedrock();
     client.replies = [converseReply("ok")];
-    const model = fakeLlm(client, { system: "Terms: SKU is a product." });
+    const model = fakeLlm(client, {
+      modelId: "other-model",
+      temperature: 0.2,
+      system: "Terms: SKU is a product.",
+    });
 
     const result = await run((context) =>
-      model.ask(context, "Q?", "x", {
-        name: "explain",
-        bedrock: { modelId: "override", maxTokens: 10, temperature: 0.2 },
-      }),
+      model.ask(context, "Q?", "x", { name: "explain", maxTokens: 10 }),
     );
 
     expect(history(result)).toEqual([["explain", "LlmAsk"]]);
     const input = client.inputs[0];
-    expect(input.modelId).toBe("override");
+    expect(input.modelId).toBe("other-model");
     expect(input.inferenceConfig).toEqual({ temperature: 0.2, maxTokens: 10 });
     expect(input.system?.[0].text).toContain("Terms: SKU is a product.");
   });
 
-  it("uses the default model when the config sets no modelId", async () => {
+  it("uses the default model when the transport sets no modelId", async () => {
     const client = new FakeBedrock();
     client.replies = [converseReply("ok")];
-    const model = llm({ destination: { bedrock: { client } } });
+    const model = llm({ transport: bedrockTransport({ client }) });
 
     await run((context) => model.ask(context, "Q?"));
 
@@ -269,15 +273,13 @@ describe("llm().ask", () => {
     expect(text.match(/<\s*\/\s*input/gi)).toEqual(["</input"]);
   });
 
-  it("keeps a config value when a per-call override is undefined", async () => {
+  it("uses the config's maxTokens when the call sets none", async () => {
     const client = new FakeBedrock();
     client.replies = [converseReply("ok")];
-    const model = fakeLlm(client, { maxTokens: 4096 });
+    const model = fakeLlm(client, {}, { maxTokens: 4096 });
 
     await run((context) =>
-      model.ask(context, "Q?", "x", {
-        bedrock: { modelId: undefined, maxTokens: undefined },
-      }),
+      model.ask(context, "Q?", "x", { maxTokens: undefined }),
     );
 
     expect(client.inputs[0].modelId).toBe("test-model");
@@ -310,11 +312,19 @@ describe("llm().ask", () => {
     expect(result.getResult()).toBe("done");
   });
 
-  it("rejects a destination that is not valid", () => {
-    expect(() => llm({ destination: {} as never })).toThrow(TypeError);
-    expect(() =>
-      llm({ destination: { bedrock: {}, openai: {} } as never }),
-    ).toThrow(TypeError);
+  it("uses bedrockTransport() when the config sets no transport", async () => {
+    const client = new FakeBedrock();
+    client.replies = [converseReply("ok")];
+    const send = vi
+      .spyOn(BedrockRuntimeClient.prototype, "send")
+      .mockImplementation((command) => client.send(command) as never);
+    try {
+      const result = await run((context) => llm().ask(context, "Q?"));
+      expect(result.getResult()).toBe("ok");
+      expect(client.inputs[0].modelId).toBe(DEFAULT_LLM_MODEL_ID);
+    } finally {
+      send.mockRestore();
+    }
   });
 });
 
@@ -1416,18 +1426,6 @@ describe("decider().classify non-string choice", () => {
 });
 
 describe("llm().ask incomplete replies", () => {
-  it('does not treat a raw Bedrock stop reason of "end" as complete', async () => {
-    const client = new FakeBedrock();
-    client.replies = [converseReply("hi", "end")];
-    const model = fakeLlm(client);
-
-    const result = await run((context) =>
-      outcomes([() => model.ask(context, "Q?")]),
-    );
-
-    expect(result.getResult()).toEqual(["LlmStoppedError"]);
-  });
-
   it("fails with LlmStoppedError when the reply has no stop reason", async () => {
     const client = new FakeBedrock();
     client.replies = [{}];
@@ -1504,14 +1502,6 @@ describe("decider() HTTP error with a body that cannot be read", () => {
   });
 });
 
-describe("llm() destination", () => {
-  it("rejects a single unsupported destination when the factory runs", () => {
-    expect(() => llm({ destination: { openai: {} } as never })).toThrow(
-      /exactly one key, "bedrock"/,
-    );
-  });
-});
-
 describe("llm() transport", () => {
   /** A transport that records each request and answers from a queue. */
   function fakeTransport(replies: (LlmReply | Error)[]) {
@@ -1554,18 +1544,20 @@ describe("llm() transport", () => {
     expect(fake.signals[0]).toBeInstanceOf(AbortSignal);
   });
 
-  it("passes the config's maxTokens and ignores the Bedrock override", async () => {
-    const fake = fakeTransport([{ text: "ok", stopReason: "end" }]);
+  it("passes the config's maxTokens, or the call's when it sets one", async () => {
+    const fake = fakeTransport([
+      { text: "ok", stopReason: "end" },
+      { text: "ok", stopReason: "end" },
+    ]);
     const model = llm({ transport: fake.transport, maxTokens: 64 });
 
-    await run((context) =>
-      model.ask(context, "Q?", undefined, { bedrock: { maxTokens: 9 } }),
-    );
-
-    expect(fake.requests[0]).toMatchObject({
-      prompt: "Question: Q?",
-      maxTokens: 64,
+    await run(async (context) => {
+      await model.ask(context, "Q?", undefined, { name: "a" });
+      await model.ask(context, "Q?", undefined, { name: "b", maxTokens: 9 });
     });
+
+    expect(fake.requests.map((request) => request.maxTokens)).toEqual([64, 9]);
+    expect(fake.requests[0].prompt).toBe("Question: Q?");
   });
 
   it("maps the stop reason the same way as Bedrock", async () => {
@@ -1612,25 +1604,6 @@ describe("llm() transport", () => {
 
     expect(result.getResult()).toBe("once");
     expect(fake.requests).toHaveLength(1);
-  });
-
-  it("takes only one of destination and transport", () => {
-    const fake = fakeTransport([]);
-    expect(() =>
-      // @ts-expect-error -- the types refuse destination with transport.
-      llm({ destination: { bedrock: {} }, transport: fake.transport }),
-    ).toThrow(/only one of destination and transport/);
-  });
-
-  it("takes maxTokens only with transport", () => {
-    expect(() =>
-      // @ts-expect-error -- the types refuse maxTokens without transport.
-      llm({ maxTokens: 64, destination: { bedrock: {} } }),
-    ).toThrow(/maxTokens only with transport/);
-    // @ts-expect-error -- the types refuse maxTokens without transport.
-    expect(() => llm({ maxTokens: 64 })).toThrow(
-      /maxTokens only with transport/,
-    );
   });
 
   it('treats only "end" from a transport as complete', async () => {
