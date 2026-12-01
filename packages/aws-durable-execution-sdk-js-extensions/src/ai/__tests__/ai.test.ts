@@ -1164,6 +1164,17 @@ describe("request signals", () => {
     expect(error?.name).toBe("AbortError");
   });
 
+  it("passes the step's signal through llm() and bedrockTransport() to Converse", async () => {
+    const cancel = new AbortController();
+    const client = new FakeBedrock();
+    client.replies = [converseReply("ok")];
+
+    await expect(
+      fakeLlm(client).ask(contextWith(cancel.signal), "Q?"),
+    ).resolves.toBe("ok");
+    expect(client.signals[0]).toBe(cancel.signal);
+  });
+
   it("runs without a signal when the core SDK gives the step none", async () => {
     let received: AbortSignal | undefined = new AbortController().signal;
     const fake = new FakeDecider();

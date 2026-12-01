@@ -177,7 +177,7 @@ The step uses the core SDK's default retry strategy. Pass `retryStrategy` to `de
 
 ## Permissions
 
-With the default `bedrockTransport()`, `ask` needs `bedrock:InvokeModel` on the model, and on the inference profile when the model ID names one. A guardrail also needs `bedrock:ApplyGuardrail`. `@aws-sdk/client-bedrock-runtime` is an optional peer dependency. Install it to use `bedrockTransport()`. Without it, `decider()` still works, a bundler such as esbuild still builds, and `ask` on Bedrock fails with an `AiError` that names the package. With your own `transport`, `llm()` needs neither the package nor an AWS permission. `decider()` needs the permission of its transport, listed in the table above. With `endpoint` or your own `transport` it needs no AWS permission.
+With the default `bedrockTransport()`, `ask` needs `bedrock:InvokeModel` on the model, and on the inference profile when the model ID names one. A guardrail also needs `bedrock:ApplyGuardrail`. `@aws-sdk/client-bedrock-runtime` is an optional peer dependency. Install it to use `bedrockTransport()`. Without it, `decider()` still works, a bundler such as esbuild still builds, and `ask` on Bedrock fails with an `AiError` that names the package. With your own `transport`, `llm()` does not need the package, and the function's role needs only what your transport calls. `decider()` needs the permission of its transport, listed in the table above. With `endpoint` or your own `transport` it needs no AWS permission.
 
 ## Testing
 
