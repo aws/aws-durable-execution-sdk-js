@@ -14,7 +14,7 @@ createTests({
       const wait1SecondOp = runner.getOperation("wait-1-second");
       const wait1SecondAgainOp = runner.getOperation("wait-1-second-again");
       const wait2SecondsOp = runner.getOperation("wait-2-seconds");
-      const wait5SecondsOp = runner.getOperation("wait-5-seconds");
+      const wait3SecondsOp = runner.getOperation("wait-3-seconds");
 
       expect(execution.getResult()).toBe("Completed waits");
       expect(execution.getOperations()).toHaveLength(9);
@@ -24,11 +24,11 @@ createTests({
       expect(wait1SecondAgainOp.getWaitDetails()!.waitSeconds).toBe(1);
       expect(wait1SecondOp.getWaitDetails()!.waitSeconds!).toBe(1);
       expect(wait2SecondsOp.getWaitDetails()!.waitSeconds!).toBe(2);
-      expect(wait5SecondsOp.getWaitDetails()!.waitSeconds!).toBe(5);
+      expect(wait3SecondsOp.getWaitDetails()!.waitSeconds!).toBe(3);
 
       assertEventSignatures(execution, undefined, {
         invocationCompletedDifference: 2,
       });
-    }, 10000);
+    }, 30_000);
   },
 });

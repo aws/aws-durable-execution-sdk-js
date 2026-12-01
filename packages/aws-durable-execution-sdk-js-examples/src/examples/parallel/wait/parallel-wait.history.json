@@ -103,12 +103,12 @@
     "SubType": "Wait",
     "EventId": 10,
     "Id": "a4e1cd317d54f087",
-    "Name": "wait-5-seconds",
+    "Name": "wait-3-seconds",
     "EventTimestamp": "2026-01-20T20:45:50.596Z",
     "ParentId": "3a170a9fe4f47efa",
     "WaitStartedDetails": {
-      "Duration": 5,
-      "ScheduledEndTimestamp": "2026-01-20T20:45:55.596Z"
+      "Duration": 3,
+      "ScheduledEndTimestamp": "2026-01-20T20:45:53.596Z"
     }
   },
   {
@@ -199,7 +199,7 @@
     "SubType": "Wait",
     "EventId": 18,
     "Id": "a4e1cd317d54f087",
-    "Name": "wait-5-seconds",
+    "Name": "wait-3-seconds",
     "EventTimestamp": "2026-01-20T20:45:55.598Z",
     "ParentId": "3a170a9fe4f47efa",
     "WaitSucceededDetails": {
