@@ -337,7 +337,7 @@ The `ai` subpath has two factories. Each call is one durable step. A replay retu
 | Factory | Operations | Model |
 |---|---|---|
 | `decider()` | `check` (yes or no), `classify` (one choice), `label` (every choice that applies), `score` (0 to 1) | A decision model that you deploy, such as [Strands Decider](https://github.com/strands-labs/strands-decider) |
-| `llm()` | `ask` (text) | A large language model on Amazon Bedrock |
+| `llm()` | `ask` (text) | A large language model on Amazon Bedrock, or anywhere through your own `transport` |
 
 ```typescript
 import { withDurableExecution } from "@aws/durable-execution-sdk-js";

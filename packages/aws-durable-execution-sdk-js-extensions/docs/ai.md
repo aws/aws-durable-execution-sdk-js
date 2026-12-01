@@ -7,7 +7,7 @@ The `ai` subpath has two factories. Each returns operations that ask a model one
 | Factory | Operations | Model |
 |---|---|---|
 | `decider()` | `check`, `classify`, `label`, `score` | A decision model, such as [Strands Decider](https://github.com/strands-labs/strands-decider) |
-| `llm()` | `ask` | A large language model on Amazon Bedrock |
+| `llm()` | `ask` | A large language model on Amazon Bedrock, or anywhere through your own `transport` |
 
 | Operation | Returns |
 |---|---|
@@ -103,10 +103,29 @@ const model = llm({
 ```
 
 - The default model is Claude Haiku 5.5 (`global.anthropic.claude-haiku-5-5`, exported as `DEFAULT_LLM_MODEL_ID`). Bedrock has no alias that follows the newest model of a family. So the default is pinned, and a later release of this package moves it to a newer model. Set `modelId` to keep one model.
-- `destination` holds exactly one key. This release supports `bedrock` only.
+- `destination` holds exactly one key, `bedrock`. For a model that is not on Bedrock, pass `transport` instead. Pass only one of the two.
 - `ask` sends a temperature only when you set one, because some newer models, such as Claude Haiku 5.5, reject it.
 - `system` adds your own instructions after the built-in system prompt. `guardrail` (`{ identifier, version }`) applies a Bedrock guardrail. `client` replaces the default `BedrockRuntimeClient`, for example to set a Region.
 - Pass `{ bedrock: { modelId, maxTokens, temperature } }` in the last argument of `ask` to change them for one call.
+
+### A model that is not on Bedrock
+
+Pass `transport`: your own function that sends one request and returns the reply.
+
+```typescript
+const model = llm({
+  maxTokens: 512,
+  transport: async ({ system, prompt, maxTokens }, { abortSignal }) => {
+    const reply = await callMyModel({ system, prompt, maxTokens, signal: abortSignal });
+    return { text: reply.text, stopReason: reply.finished ? "end" : reply.reason };
+  },
+});
+```
+
+- `ask` builds `system` and `prompt` for you. The input is inside `<input>` tags, and the system prompt says it is data. Send both as they are.
+- Return `stopReason: "end"` for a complete reply. `"max_tokens"` fails the attempt with `LlmMaxTokensError`. Any other value fails it with `LlmStoppedError`, and the text is not checkpointed.
+- `maxTokens` in the `llm()` config sets `request.maxTokens`, 1024 by default. The per-call `bedrock` override does not apply.
+- Reject to fail the attempt. Pass `abortSignal` on, so the call stops when the step is cancelled.
 
 ## Limits
 
@@ -152,5 +171,5 @@ The step uses the core SDK's default retry strategy. Pass `retryStrategy` to `de
 
 ## Testing
 
-Pass a fake as `transport` to `decider()`, as `client` to an AWS transport, and as `destination.bedrock.client` to `llm()`. `LocalDurableTestRunner` then runs a handler without AWS credentials or a model server. The [decider custom transport example](../../aws-durable-execution-sdk-js-examples/src/examples/ai/decider-custom-transport/decider-custom-transport.ts) shows a transport that answers without a model. `src/ai/__tests__/live.test.ts` runs the operations against a real decision model server and Bedrock when `AI_LIVE=1`. `e2e/run-ai-e2e.mjs deploy` deploys a durable function that runs `ask` and checks the result and the history.
+Pass a fake as `transport` to `decider()`, as `client` to an AWS transport, and as `destination.bedrock.client` or `transport` to `llm()`. `LocalDurableTestRunner` then runs a handler without AWS credentials or a model server. The [decider custom transport example](../../aws-durable-execution-sdk-js-examples/src/examples/ai/decider-custom-transport/decider-custom-transport.ts) shows a transport that answers without a model. `src/ai/__tests__/live.test.ts` runs the operations against a real decision model server and Bedrock when `AI_LIVE=1`. `e2e/run-ai-e2e.mjs deploy` deploys a durable function that runs `ask` and checks the result and the history.
 
