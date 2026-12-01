@@ -28,8 +28,10 @@ export type {
   Llm,
   LlmCallOptions,
   LlmConfig,
+  LlmDestinationConfig,
   LlmReply,
   LlmRequest,
   LlmTransport,
+  LlmTransportConfig,
   SageMakerConfig,
 } from "./types";

@@ -36,8 +36,8 @@ const loadBedrockRuntime = once(
     ),
 );
 
-/** Stop reasons that end a complete reply. */
-const COMPLETE_STOP_REASONS: ReadonlySet<string> = new Set([
+/** Converse stop reasons that end a complete reply. */
+export const BEDROCK_COMPLETE_STOP_REASONS: ReadonlySet<string> = new Set([
   "end_turn",
   "stop_sequence",
 ]);
@@ -68,7 +68,8 @@ export class BedrockConverse {
 
   /**
    * Sends one Converse request. The config's `system` follows the given
-   * system prompt. Converse's complete stop reasons become `"end"`.
+   * system prompt. The reply keeps Converse's own stop reason, or
+   * `"missing"` when there is none.
    */
   async send(
     system: string,
@@ -111,10 +112,7 @@ export class BedrockConverse {
         .map((block) => block.text ?? "")
         .join(""),
       // A reply with no stop reason is not known to be complete.
-      stopReason:
-        stopReason !== undefined && COMPLETE_STOP_REASONS.has(stopReason)
-          ? "end"
-          : (stopReason ?? "missing"),
+      stopReason: stopReason ?? "missing",
     };
   }
 }

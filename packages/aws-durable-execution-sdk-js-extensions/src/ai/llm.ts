@@ -1,5 +1,6 @@
 import type { DurableContext } from "@aws/durable-execution-sdk-js";
 import {
+  BEDROCK_COMPLETE_STOP_REASONS,
   BedrockConverse,
   DEFAULT_ASK_MAX_TOKENS,
   DEFAULT_LLM_MODEL_ID,
@@ -40,46 +41,70 @@ function onlyKey(destination: unknown, key: string): unknown {
   return (destination as Record<string, unknown>)[key];
 }
 
-/** Returns the reply text, or throws when the model did not finish. */
-function answer(reply: LlmReply): string {
+/** A transport's complete stop reason. */
+const TRANSPORT_COMPLETE_STOP_REASONS: ReadonlySet<string> = new Set(["end"]);
+
+/**
+ * Returns the reply text, or throws when the model did not finish. `complete`
+ * lists the stop reasons of a complete reply for the reply's source.
+ */
+function answer(reply: LlmReply, complete: ReadonlySet<string>): string {
   if (reply.stopReason === "max_tokens") {
     throw new LlmMaxTokensError(
       "The reply stopped at the token limit. Raise maxTokens.",
     );
   }
-  if (reply.stopReason !== "end") {
+  if (!complete.has(reply.stopReason)) {
     // A guardrail's message, a filtered reply, or a partial reply is not the
     // model's answer. So it is not checkpointed as one.
-    throw new LlmStoppedError(String(reply.stopReason ?? "missing"));
+    throw new LlmStoppedError(reply.stopReason);
   }
   return reply.text;
 }
 
-type Send = (
+/** Sends one prompt and returns the reply text. */
+type Ask = (
   prompt: string,
   options: LlmCallOptions | undefined,
   signal: AbortSignal | undefined,
-) => Promise<LlmReply>;
+) => Promise<string>;
 
-function sender(config: LlmConfig): Send {
-  if (config.transport !== undefined) {
-    if (config.destination !== undefined) {
+function asker(config: LlmConfig): Ask {
+  // The types already refuse these mixes. The checks also catch JavaScript
+  // callers and casts.
+  const { destination, transport, maxTokens } = config as {
+    destination?: unknown;
+    transport?: LlmConfig["transport"];
+    maxTokens?: number;
+  };
+  if (transport !== undefined) {
+    if (destination !== undefined) {
       throw new TypeError("llm() takes only one of destination and transport.");
     }
-    const { transport } = config;
-    const maxTokens = config.maxTokens ?? DEFAULT_ASK_MAX_TOKENS;
-    return (prompt, _options, signal) =>
-      transport(
-        { system: ASK_SYSTEM, prompt, maxTokens },
-        { abortSignal: signal },
+    const limit = maxTokens ?? DEFAULT_ASK_MAX_TOKENS;
+    return async (prompt, _options, signal) =>
+      answer(
+        await transport(
+          { system: ASK_SYSTEM, prompt, maxTokens: limit },
+          { abortSignal: signal },
+        ),
+        TRANSPORT_COMPLETE_STOP_REASONS,
       );
   }
-  const bedrockConfig: BedrockConfig = config.destination
-    ? (onlyKey(config.destination, "bedrock") as BedrockConfig)
+  if (maxTokens !== undefined) {
+    throw new TypeError(
+      "llm() takes maxTokens only with transport. Set destination.bedrock.maxTokens instead.",
+    );
+  }
+  const bedrockConfig: BedrockConfig = destination
+    ? (onlyKey(destination, "bedrock") as BedrockConfig)
     : { modelId: DEFAULT_LLM_MODEL_ID };
   const bedrock = new BedrockConverse(bedrockConfig);
-  return (prompt, options, signal) =>
-    bedrock.send(ASK_SYSTEM, prompt, options?.bedrock, signal);
+  return async (prompt, options, signal) =>
+    answer(
+      await bedrock.send(ASK_SYSTEM, prompt, options?.bedrock, signal),
+      BEDROCK_COMPLETE_STOP_REASONS,
+    );
 }
 
 /**
@@ -110,14 +135,15 @@ function sender(config: LlmConfig): Send {
  *
  * @param config - The model. Every field has a default.
  * @throws \{TypeError\} When `destination` does not have exactly one key,
- * `bedrock`, or the config sets both `destination` and `transport`.
+ * `bedrock`, the config sets both `destination` and `transport`, or it sets
+ * `maxTokens` without `transport`.
  *
  * @public
  *
  * @experimental This function is experimental and may be changed or removed in future releases.
  */
 export function llm(config: LlmConfig = {}): Llm {
-  const send = sender(config);
+  const ask = asker(config);
 
   return {
     ask(context: DurableContext, question, input, options) {
@@ -128,16 +154,14 @@ export function llm(config: LlmConfig = {}): Llm {
           retryStrategy: config.retryStrategy,
           subType: AiOperationSubType.LLM_ASK,
         },
-        async (signal) =>
-          answer(
-            await send(
-              userMessage(
-                question,
-                input === undefined ? undefined : serializeInput(input),
-              ),
-              options,
-              signal,
+        (signal) =>
+          ask(
+            userMessage(
+              question,
+              input === undefined ? undefined : serializeInput(input),
             ),
+            options,
+            signal,
           ),
       );
     },

@@ -1416,6 +1416,18 @@ describe("decider().classify non-string choice", () => {
 });
 
 describe("llm().ask incomplete replies", () => {
+  it('does not treat a raw Bedrock stop reason of "end" as complete', async () => {
+    const client = new FakeBedrock();
+    client.replies = [converseReply("hi", "end")];
+    const model = fakeLlm(client);
+
+    const result = await run((context) =>
+      outcomes([() => model.ask(context, "Q?")]),
+    );
+
+    expect(result.getResult()).toEqual(["LlmStoppedError"]);
+  });
+
   it("fails with LlmStoppedError when the reply has no stop reason", async () => {
     const client = new FakeBedrock();
     client.replies = [{}];
@@ -1605,8 +1617,31 @@ describe("llm() transport", () => {
   it("takes only one of destination and transport", () => {
     const fake = fakeTransport([]);
     expect(() =>
+      // @ts-expect-error -- the types refuse destination with transport.
       llm({ destination: { bedrock: {} }, transport: fake.transport }),
     ).toThrow(/only one of destination and transport/);
+  });
+
+  it("takes maxTokens only with transport", () => {
+    expect(() =>
+      // @ts-expect-error -- the types refuse maxTokens without transport.
+      llm({ maxTokens: 64, destination: { bedrock: {} } }),
+    ).toThrow(/maxTokens only with transport/);
+    // @ts-expect-error -- the types refuse maxTokens without transport.
+    expect(() => llm({ maxTokens: 64 })).toThrow(
+      /maxTokens only with transport/,
+    );
+  });
+
+  it('treats only "end" from a transport as complete', async () => {
+    const fake = fakeTransport([{ text: "partial", stopReason: "end_turn" }]);
+    const model = llm({ transport: fake.transport, retryStrategy: noRetry });
+
+    const result = await run((context) =>
+      outcomes([() => model.ask(context, "Q?")]),
+    );
+
+    expect(result.getResult()).toEqual(["LlmStoppedError"]);
   });
 });
 

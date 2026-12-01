@@ -383,8 +383,8 @@ export interface LlmReply {
   /** The reply text. */
   text: string;
   /**
-   * Why the model stopped. `"end"` means a complete reply, and `ask` returns
-   * `text`. `"max_tokens"` fails the attempt with `LlmMaxTokensError`. Any
+   * Why the model stopped. Only `"end"` means a complete reply, and `ask`
+   * returns `text`. `"max_tokens"` fails the attempt with `LlmMaxTokensError`. Any
    * other value, such as `"content_filtered"`, fails the attempt with
    * `LlmStoppedError`, and `text` is not returned.
    */
@@ -409,33 +409,60 @@ export type LlmTransport = (
 ) => Promise<LlmReply>;
 
 /**
- * The configuration of {@link llm}.
+ * The configuration of {@link llm} for a model on Amazon Bedrock.
  *
  * @public
  *
  * @experimental This interface is experimental and may be changed or removed in future releases.
  */
-export interface LlmConfig {
+export interface LlmDestinationConfig {
   /**
    * A model on Amazon Bedrock. It holds exactly one key, `bedrock`. The
-   * default is {@link DEFAULT_LLM_MODEL_ID} on Bedrock. Do not combine it
-   * with `transport`.
+   * default is {@link DEFAULT_LLM_MODEL_ID} on Bedrock.
    */
   destination?: { bedrock: BedrockConfig };
-  /**
-   * Your own function that sends the request, for a model that is not on
-   * Bedrock. Do not combine it with `destination`.
-   */
-  transport?: LlmTransport;
-  /**
-   * The reply limit in tokens that `ask` passes to `transport`. The default
-   * is 1024. The Bedrock destination uses `destination.bedrock.maxTokens`
-   * instead.
-   */
-  maxTokens?: number;
+  /** Set only with `destination`'s alternative, {@link LlmTransportConfig}. */
+  transport?: never;
+  /** Use `destination.bedrock.maxTokens` instead. */
+  maxTokens?: never;
   /** The step retry strategy. The default is the core SDK's step default. */
   retryStrategy?: AiRetryStrategy;
 }
+
+/**
+ * The configuration of {@link llm} for a model behind your own transport.
+ *
+ * @public
+ *
+ * @experimental This interface is experimental and may be changed or removed in future releases.
+ */
+export interface LlmTransportConfig {
+  /**
+   * Your own function that sends the request, for a model that is not on
+   * Bedrock.
+   */
+  transport: LlmTransport;
+  /**
+   * The reply limit in tokens that `ask` passes to `transport`. The default
+   * is 1024.
+   */
+  maxTokens?: number;
+  /** Set only with `transport`'s alternative, {@link LlmDestinationConfig}. */
+  destination?: never;
+  /** The step retry strategy. The default is the core SDK's step default. */
+  retryStrategy?: AiRetryStrategy;
+}
+
+/**
+ * The configuration of {@link llm}: a Bedrock `destination`, or your own
+ * `transport`, never both. TypeScript refuses `maxTokens` without
+ * `transport`, and `destination` with `transport`.
+ *
+ * @public
+ *
+ * @experimental This type is experimental and may be changed or removed in future releases.
+ */
+export type LlmConfig = LlmDestinationConfig | LlmTransportConfig;
 
 /**
  * Options of one `ask` call.
