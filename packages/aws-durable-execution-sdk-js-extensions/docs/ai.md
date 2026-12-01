@@ -123,11 +123,14 @@ const short = await model.ask(context, "Summarize.", text, { maxTokens: 100 });
 Pass your own `transport`: a function that sends one request and returns the reply.
 
 ```typescript
+// Your host's stop reasons, mapped to the ones that ask checks.
+const STOP: Record<string, string> = { stop: "end", length: "max_tokens" };
+
 const model = llm({
   maxTokens: 512,
   transport: async ({ system, prompt, maxTokens }, { abortSignal }) => {
     const reply = await callMyModel({ system, prompt, maxTokens, signal: abortSignal });
-    return { text: reply.text, stopReason: reply.finished ? "end" : reply.reason };
+    return { text: reply.text, stopReason: STOP[reply.finishReason] ?? reply.finishReason };
   },
 });
 ```
