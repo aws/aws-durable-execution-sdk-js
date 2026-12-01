@@ -384,7 +384,8 @@ export interface LlmReply {
    * Why the model stopped. Only `"end"` means a complete reply, and `ask`
    * returns `text`. `"max_tokens"` fails the attempt with `LlmMaxTokensError`. Any
    * other value, such as `"content_filtered"`, fails the attempt with
-   * `LlmStoppedError`, and `text` is not returned.
+   * `LlmStoppedError`, and `text` is not returned. Map your host's
+   * token-limit reason, such as `length`, to `"max_tokens"`.
    */
   stopReason: string;
 }
