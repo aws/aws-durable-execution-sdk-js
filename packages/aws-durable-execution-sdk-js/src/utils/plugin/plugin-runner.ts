@@ -133,8 +133,8 @@ export function createPluginRunner(
     method: K,
     info: Parameters<NonNullable<DurableInstrumentationPlugin[K]>>[0],
   ): Promise<void>[] =>
-    plugins
-      .map(async (p) => {
+    plugins.map((p, index) => {
+      const invoke = async (): Promise<void> => {
         const result = (p[method] as PluginHookFn)?.(info as PluginInfo);
         if (
           result != null &&
@@ -142,16 +142,15 @@ export function createPluginRunner(
         ) {
           await result;
         }
-      })
-      .map((promise, index) =>
-        promise.catch((error: unknown) =>
-          warn("Ignoring failure in plugin hook.", {
-            plugin: pluginIdentity(plugins[index], index),
-            hook: method,
-            error: describeThrown(error),
-          }),
-        ),
+      };
+      return invoke().catch((error: unknown) =>
+        warn("Ignoring failure in plugin hook.", {
+          plugin: pluginIdentity(p, index),
+          hook: method,
+          error: describeThrown(error),
+        }),
       );
+    });
 
   const runAsCallback = <K extends keyof DurableInstrumentationPlugin>(
     method: K,
