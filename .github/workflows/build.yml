@@ -261,12 +261,52 @@ jobs:
           NODE_VERSIONS: "22.x,24.x,26.x"
         run: node .github/workflows/scripts/integration-test/timing-report.mjs --comment timings
 
-  capacity-provider-tests:
-    needs: build
-    # Skip for PRs from forked repos or Dependabot (no access to secrets)
+  # Decides if the PR can change what the capacity provider tests run. Their
+  # deploy waits ~2-3 min for Lambda to publish the version, and it is the
+  # slowest job on most PRs. A PR that only changes docs or packages the
+  # examples bundle does not import skips them. Any other file, or an API
+  # error, runs them. The rule and its tests are in
+  # scripts/integration-test/capacity-provider.mjs.
+  capacity-provider-changes:
     if: >-
       github.actor != 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: read # Required to list the PR's files
+    runs-on: ${{ format('codebuild-github-actions-runner-{0}-{1}', github.run_id, github.run_attempt) }}
+    outputs:
+      run: ${{ steps.files.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/workflows/scripts/integration-test
+      - id: files
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { capacityTestsNeeded } = await import(
+              `${process.env.GITHUB_WORKSPACE}/.github/workflows/scripts/integration-test/capacity-provider.mjs`
+            );
+            const { run, reason } = await capacityTestsNeeded(() =>
+              github.paginate(github.rest.pulls.listFiles, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: context.payload.pull_request.number,
+                per_page: 100,
+              }),
+            );
+            console.log(reason);
+            core.setOutput("run", String(run));
+
+  capacity-provider-tests:
+    needs: [build, capacity-provider-changes]
+    # Skip for PRs from forked repos or Dependabot (no access to secrets), and
+    # for PRs that change no file the tests use.
+    if: >-
+      github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.capacity-provider-changes.outputs.run == 'true'
     permissions:
       contents: read
       id-token: write

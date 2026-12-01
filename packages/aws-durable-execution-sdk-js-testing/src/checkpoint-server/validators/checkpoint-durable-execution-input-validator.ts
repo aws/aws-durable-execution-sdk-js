@@ -17,13 +17,11 @@ import { validateUpdateSerialization } from "./validate-update-serialization";
 import { OperationEvents } from "../../test-runner/common/operations/operation-with-data";
 
 /**
- * The service's limit for the error object, and for STEP and CONTEXT output.
- * Production uses 256 KB.
+ * The service's limit for the payload of one durable operation: the error
+ * object, STEP and CONTEXT output, and CHAINED_INVOKE input. The service
+ * raised this limit from 256 KB to 1 MB in October 2026.
  */
-const MAX_CHECKPOINT_PAYLOAD_SIZE_BYTES = 262_144;
-
-/** The service's limit for CHAINED_INVOKE input. */
-const MAX_CHAINED_INVOKE_INPUT_PAYLOAD_SIZE_BYTES = 1_048_576;
+const MAX_OPERATION_PAYLOAD_SIZE_BYTES = 1_048_576;
 
 /**
  * The service's limit for EXECUTION output of a synchronous invocation.
@@ -35,15 +33,15 @@ const PAYLOAD_LIMITS: Partial<
   Record<OperationType, { maxBytes: number; description: string }>
 > = {
   [OperationType.STEP]: {
-    maxBytes: MAX_CHECKPOINT_PAYLOAD_SIZE_BYTES,
+    maxBytes: MAX_OPERATION_PAYLOAD_SIZE_BYTES,
     description: "STEP output payload",
   },
   [OperationType.CONTEXT]: {
-    maxBytes: MAX_CHECKPOINT_PAYLOAD_SIZE_BYTES,
+    maxBytes: MAX_OPERATION_PAYLOAD_SIZE_BYTES,
     description: "CONTEXT output payload",
   },
   [OperationType.CHAINED_INVOKE]: {
-    maxBytes: MAX_CHAINED_INVOKE_INPUT_PAYLOAD_SIZE_BYTES,
+    maxBytes: MAX_OPERATION_PAYLOAD_SIZE_BYTES,
     description: "CHAINED_INVOKE input payload",
   },
   [OperationType.EXECUTION]: {
@@ -196,9 +194,9 @@ function validatePayloadSizes(operationUpdate: OperationUpdate): void {
       "utf8",
     );
 
-    if (updateSizeBytes > MAX_CHECKPOINT_PAYLOAD_SIZE_BYTES) {
+    if (updateSizeBytes > MAX_OPERATION_PAYLOAD_SIZE_BYTES) {
       throw invalidParameterValue(
-        sizeErrorMessage("Error object", MAX_CHECKPOINT_PAYLOAD_SIZE_BYTES),
+        sizeErrorMessage("Error object", MAX_OPERATION_PAYLOAD_SIZE_BYTES),
       );
     }
   }

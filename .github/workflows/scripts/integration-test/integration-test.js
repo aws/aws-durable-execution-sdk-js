@@ -4,6 +4,7 @@ import { execSync, spawn } from "child_process";
 import { createHash } from "crypto";
 import {
   appendFileSync,
+  copyFileSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -28,8 +29,15 @@ import {
   DeleteLogGroupCommand,
   ResourceNotFoundException as ResourceNotFoundExceptionCloudwatch,
 } from "@aws-sdk/client-cloudwatch-logs";
+import {
+  CloudFormationClient,
+  DescribeStacksCommand,
+  GetTemplateCommand,
+} from "@aws-sdk/client-cloudformation";
 
 import dotenv from "dotenv";
+import { vitestFilters } from "./capacity-provider.mjs";
+import { groupExamples, groupFunctionName } from "./example-groups.mjs";
 import { baseFunctionName, samStackName } from "./integration-test-names.mjs";
 import { deployWithRollbackRecovery, retry } from "./sam-deploy.mjs";
 const __filename = fileURLToPath(import.meta.url);
@@ -190,6 +198,10 @@ class IntegrationTestRunner {
     this.isGitHubActions = !!process.env.GITHUB_ACTIONS;
     /** @type {import('@aws-sdk/client-lambda').LambdaClient | null} */
     this.lambdaClient = null;
+    // The SDK, not the AWS CLI: the first `aws` call on a CI runner took ~14s.
+    this.cloudFormationClient = new CloudFormationClient({
+      region: CONFIG.AWS_REGION,
+    });
     /** @type {import('@aws/durable-execution-sdk-js-examples/catalog').default | null} */
     this.examplesCatalog = null;
 
@@ -378,8 +390,11 @@ class IntegrationTestRunner {
    */
   async getFunctionNameMap(options) {
     const examples = await this.getIntegrationExamples();
-    /** @type {Record<string, {functionName: string, qualifier: string}>} */
+    /** @type {Record<string, {functionName: string, qualifier: string, group?: string}>} */
     const functionNameMap = {};
+    const groups = options.capacityProviderOnly
+      ? new Map()
+      : groupExamples(examples);
 
     for (const example of examples) {
       const exampleHandler = example.handler;
@@ -402,10 +417,19 @@ class IntegrationTestRunner {
           };
         }
       } else {
-        functionNameMap[handlerFile] = {
-          functionName: name,
-          qualifier: "$LATEST",
-        };
+        const group = groups.get(handlerFile);
+        functionNameMap[handlerFile] = group
+          ? {
+              functionName: baseFunctionName({
+                exampleName: groupFunctionName(group),
+                runtime: this.runtime,
+                capacityProviderOnly: false,
+                env: process.env,
+              }),
+              qualifier: "$LATEST",
+              group,
+            }
+          : { functionName: name, qualifier: "$LATEST" };
       }
     }
 
@@ -552,8 +576,15 @@ class IntegrationTestRunner {
 
     // The template names each function after this map, so these are the
     // stack's functions. Listing them from CloudFormation took ~12s.
-    const functionNames = Object.values(functionNameMap).map(
-      ({ functionName }) => functionName,
+    // Grouped examples share one function name.
+    const functionNames = [
+      ...new Set(
+        Object.values(functionNameMap).map(({ functionName }) => functionName),
+      ),
+    ];
+    copyFileSync(
+      join(examplesDir, "scripts", "integration-dispatch.cjs"),
+      join(examplesDir, "dist", "integration-dispatch.js"),
     );
     const codeZipPath = join(samDir, `code-${this.getRuntimeId()}.zip`);
     const codeSha256 = await timed("zip function code", () =>
@@ -604,11 +635,7 @@ class IntegrationTestRunner {
     const stack = await timed("describe stack", () => this.describeSamStack());
 
     if (!stack) {
-      log.info(
-        `SAM stack ${stackName} does not exist; deleting legacy Lambda deployments before first stack create`,
-      );
-      await this.cleanupLambdaFunctions(functionNameMap);
-      await new Promise((resolve) => setTimeout(resolve, 5000));
+      log.info(`SAM stack ${stackName} does not exist; creating it`);
     }
 
     const packagedTemplatePath = join(
@@ -749,7 +776,7 @@ class IntegrationTestRunner {
     const stack = shellQuote(stackName);
     const region = shellQuote(CONFIG.AWS_REGION);
     return {
-      getStatus: () => this.describeSamStack()?.StackStatus,
+      getStatus: async () => (await this.describeSamStack())?.StackStatus,
       deleteStack: () => {
         this.execCommand(
           `aws cloudformation delete-stack --stack-name ${stack} --region ${region}`,
@@ -766,14 +793,13 @@ class IntegrationTestRunner {
     };
   }
 
-  /** @returns {any | undefined} the stack, or undefined if it does not exist */
-  describeSamStack() {
+  /** @returns {Promise<any | undefined>} the stack, or undefined if it does not exist */
+  async describeSamStack() {
     try {
-      const { output } = this.execCommand(
-        `aws cloudformation describe-stacks --stack-name ${shellQuote(this.getSamStackName())} --region ${shellQuote(CONFIG.AWS_REGION)} --output json`,
-        { silent: true },
+      const { Stacks } = await this.cloudFormationClient.send(
+        new DescribeStacksCommand({ StackName: this.getSamStackName() }),
       );
-      return JSON.parse(String(output)).Stacks?.[0];
+      return Stacks?.[0];
     } catch {
       return undefined;
     }
@@ -784,8 +810,9 @@ class IntegrationTestRunner {
    * function's CodeUri is removed. Both are parsed, so YAML formatting from
    * `sam package` does not matter.
    * @param {string} templatePath
+   * @returns {Promise<boolean>}
    */
-  isOnlyCodeChanged(templatePath) {
+  async isOnlyCodeChanged(templatePath) {
     // js-yaml is a dependency of the examples package, so load it from there.
     const yaml = createRequire(
       join(CONFIG.EXAMPLES_PACKAGE_PATH, "package.json"),
@@ -805,11 +832,13 @@ class IntegrationTestRunner {
       return copy;
     };
     try {
-      const { output } = this.execCommand(
-        `aws cloudformation get-template --stack-name ${shellQuote(this.getSamStackName())} --region ${shellQuote(CONFIG.AWS_REGION)} --template-stage Original --query TemplateBody --output text`,
-        { silent: true },
+      const { TemplateBody } = await this.cloudFormationClient.send(
+        new GetTemplateCommand({
+          StackName: this.getSamStackName(),
+          TemplateStage: "Original",
+        }),
       );
-      const deployed = withoutCode(yaml.load(String(output)));
+      const deployed = withoutCode(yaml.load(String(TemplateBody)));
       const local = withoutCode(yaml.load(readFileSync(templatePath, "utf8")));
       if (isDeepStrictEqual(deployed, local)) return true;
       log.info(
@@ -937,6 +966,8 @@ class IntegrationTestRunner {
 
     /** @type {Record<string, string>} */
     let functionsWithQualifier;
+    /** @type {Record<string, string>} */
+    const groupedExamples = {};
 
     if (capacityProviderOnly) {
       // The capacity provider workflow only deploys the -CapacityProvider
@@ -960,18 +991,27 @@ class IntegrationTestRunner {
         }),
       );
     } else {
+      const functionNameMap = await this.getFunctionNameMap({
+        capacityProviderOnly: false,
+      });
       functionsWithQualifier = Object.fromEntries(
-        Object.entries(
-          await this.getFunctionNameMap({ capacityProviderOnly: false }),
-        ).map(([key, { functionName, qualifier }]) => {
-          return [key, `${functionName}:${qualifier}`];
-        }),
+        Object.entries(functionNameMap).map(
+          ([key, { functionName, qualifier }]) => {
+            return [key, `${functionName}:${qualifier}`];
+          },
+        ),
       );
+      for (const [key, { group }] of Object.entries(functionNameMap)) {
+        if (group) groupedExamples[key] = group;
+      }
     }
 
     // Set additional environment variables
     const env = {
       FUNCTION_NAME_MAP: JSON.stringify(functionsWithQualifier),
+      // Examples that share a function. test-helper.ts wraps their payloads
+      // for integration-dispatch.cjs.
+      GROUPED_EXAMPLES: JSON.stringify(groupedExamples),
       LAMBDA_ENDPOINT: CONFIG.LAMBDA_ENDPOINT,
     };
 
@@ -988,9 +1028,15 @@ class IntegrationTestRunner {
       );
     }
     if (testPattern) {
-      vitestArgs.push(testPattern);
       log.info(`Running tests with pattern: ${testPattern}`);
     }
+    vitestArgs.push(
+      ...vitestFilters({
+        testPattern,
+        capacityProviderOnly,
+        functionNames: Object.keys(functionsWithQualifier),
+      }).map(shellQuote),
+    );
     let testCommand = "npm run test:integration";
     if (vitestArgs.length > 0) {
       testCommand += ` -- ${vitestArgs.join(" ")}`;
@@ -1055,7 +1101,10 @@ class IntegrationTestRunner {
       retryMode: "adaptive",
     });
 
-    for (const { functionName } of Object.values(functionNameMap)) {
+    const functionNames = new Set(
+      Object.values(functionNameMap).map(({ functionName }) => functionName),
+    );
+    for (const functionName of functionNames) {
       log.info(`Deleting function: ${functionName}`);
 
       const deleteCommand = new DeleteFunctionCommand({

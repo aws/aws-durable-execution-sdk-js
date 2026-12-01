@@ -25,15 +25,16 @@ env:
   ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
 jobs:
-  # Packages are split across runners by measured test time (~35-40s per shard).
+  # Packages are split across runners by measured test time (~45-50s per shard).
   # Running two test runs on one 4-CPU runner was tried: they starved each
   # other and tests hit their 5s timeouts.
   #   examples: examples ~26s
   #   testing:  sdk ~7s, testing ~29s
-  #   extras:   extensions ~26s, compute-worker ~7s
-  #   rest:     everything else, otel ~31s the largest
-  # The extras shard keeps its old name. Branch protection requires the check
-  # "test (extras)", so a new shard name would block every pull request.
+  #   rest:     otel ~49s
+  #   extras:   everything else, extensions ~26s the largest
+  # The shards keep their old names. Branch protection requires the checks
+  # "test (extras)" and "test (rest)", so a new shard name would block every
+  # pull request.
   shard:
     name: test (${{ matrix.shard }})
     strategy:
@@ -56,7 +57,7 @@ jobs:
         uses: ./.github/actions/npm-ci
       - name: Run tests
         # The root `test` script stays the one list of packages; this only
-        # splits it. `rest` takes whatever the named shards do not, so a new
+        # splits it. `extras` takes whatever the named shards do not, so a new
         # package is always tested. A named package missing from the script
         # fails the step.
         env:
@@ -70,10 +71,7 @@ jobs:
                 "aws-durable-execution-sdk-js",
                 "aws-durable-execution-sdk-js-testing",
               ],
-              extras: [
-                "aws-durable-execution-sdk-js-extensions",
-                "aws-durable-execution-sdk-js-compute-worker",
-              ],
+              rest: ["aws-durable-execution-sdk-js-otel"],
             };
             const all = require("./package.json").scripts.test.split(" && ");
             const taken = Object.values(named).flat().map(cmd);
