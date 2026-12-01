@@ -46,8 +46,18 @@ export function createInvocationPluginRunner(
         typeof (plugin as { then?: unknown }).then === "function"
       ) {
         // Do not wait for or dispatch an async result: the factory contract is
-        // synchronous. Still observe failures from untyped JavaScript providers.
-        void Promise.resolve(plugin).catch(() => undefined);
+        // synchronous. A rejection from an untyped JavaScript provider is reported
+        // too, so it is never silent and never an unhandled rejection.
+        warn(
+          "Ignoring plugin: createPlugin returned a Promise. It must return the plugin synchronously.",
+          { factory: pluginIdentity(factory, index, "factories") },
+        );
+        void Promise.resolve(plugin).catch((error: unknown) =>
+          warn("Ignoring failure creating plugin.", {
+            factory: pluginIdentity(factory, index, "factories"),
+            error: describeThrown(error),
+          }),
+        );
         continue;
       }
     } catch (error) {

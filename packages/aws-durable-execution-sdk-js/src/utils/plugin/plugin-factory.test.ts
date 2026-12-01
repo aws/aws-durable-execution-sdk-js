@@ -184,61 +184,96 @@ describe("createInvocationPluginRunner", () => {
   });
 
   it("contains a rejecting async factory and still runs the invocation", async () => {
-    // JavaScript providers are not constrained by the synchronous TS contract.
-    const factory = {
-      async createPlugin() {
-        await Promise.resolve();
-        throw new Error("async factory bug");
-      },
-    } as unknown as DurableInstrumentationPluginFactory;
-    const start = vi.fn();
-    const runner = createInvocationPluginRunner(
-      [factory, { createPlugin: () => ({ onInvocationStart: start }) }],
-      invocationInfo,
-    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // JavaScript providers are not constrained by the synchronous TS contract.
+      const factory = {
+        async createPlugin() {
+          await Promise.resolve();
+          throw new Error("async factory bug");
+        },
+      } as unknown as DurableInstrumentationPluginFactory;
+      const start = vi.fn();
+      const runner = createInvocationPluginRunner(
+        [factory, { createPlugin: () => ({ onInvocationStart: start }) }],
+        invocationInfo,
+      );
 
-    await runner.onInvocationStart?.(invocationInfo);
-    const execute = vi.fn().mockResolvedValue(succeededOutput);
-    await expect(
-      runner.wrapInvocation?.(invocationInfo, execute) ?? execute(),
-    ).resolves.toEqual(succeededOutput);
-    // Give Node an unhandled-rejection turn; the SDK must observe the rejection.
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(start).toHaveBeenCalledTimes(1);
-    expect(execute).toHaveBeenCalledTimes(1);
+      await runner.onInvocationStart?.(invocationInfo);
+      const execute = vi.fn().mockResolvedValue(succeededOutput);
+      await expect(
+        runner.wrapInvocation?.(invocationInfo, execute) ?? execute(),
+      ).resolves.toEqual(succeededOutput);
+      // Give Node an unhandled-rejection turn; the SDK must observe the rejection.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("must return the plugin synchronously"),
+        expect.objectContaining({ factory: expect.any(String) }),
+      );
+      expect(warn).toHaveBeenCalledWith(
+        "Ignoring failure creating plugin.",
+        expect.objectContaining({
+          error: expect.stringContaining("async factory bug"),
+        }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("skips fulfilled promises rather than treating them as plugin instances", async () => {
-    const start = vi.fn();
-    const promise = Object.assign(
-      Promise.resolve({ onInvocationStart: start }),
-      { onInvocationStart: start },
-    );
-    const runner = createInvocationPluginRunner(
-      [{ createPlugin: () => promise }],
-      invocationInfo,
-    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const start = vi.fn();
+      const promise = Object.assign(
+        Promise.resolve({ onInvocationStart: start }),
+        { onInvocationStart: start },
+      );
+      const runner = createInvocationPluginRunner(
+        [{ createPlugin: () => promise }],
+        invocationInfo,
+      );
 
-    expect(runner).toEqual({});
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(start).not.toHaveBeenCalled();
+      expect(runner).toEqual({});
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(start).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("must return the plugin synchronously"),
+        expect.any(Object),
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("observes a rejecting thenable without dispatching its hooks", async () => {
-    const start = vi.fn();
-    const then = vi.fn(
-      (_resolve: (value: unknown) => void, reject: (error: Error) => void) =>
-        reject(new Error("thenable factory bug")),
-    );
-    const runner = createInvocationPluginRunner(
-      [{ createPlugin: () => ({ then, onInvocationStart: start }) }],
-      invocationInfo,
-    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const start = vi.fn();
+      const then = vi.fn(
+        (_resolve: (value: unknown) => void, reject: (error: Error) => void) =>
+          reject(new Error("thenable factory bug")),
+      );
+      const runner = createInvocationPluginRunner(
+        [{ createPlugin: () => ({ then, onInvocationStart: start }) }],
+        invocationInfo,
+      );
 
-    expect(runner).toEqual({});
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(then).toHaveBeenCalledTimes(1);
-    expect(start).not.toHaveBeenCalled();
+      expect(runner).toEqual({});
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(then).toHaveBeenCalledTimes(1);
+      expect(start).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        "Ignoring failure creating plugin.",
+        expect.objectContaining({
+          error: expect.stringContaining("thenable factory bug"),
+        }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("contains a throwing then getter and keeps the remaining plugins", async () => {
@@ -404,7 +439,7 @@ describe.each(["sync-hook", "async-hook", "factory"] as const)(
           expect(warn).toHaveBeenCalledWith(
             expect.any(String),
             expect.objectContaining({
-              error: String(reason),
+              error: expect.stringContaining(String(reason)),
               ...(mode === "factory"
                 ? { factory: "FailingFactory (factories[0])" }
                 : {
@@ -441,6 +476,31 @@ describe("failure diagnostic: other cases", () => {
       expect(warn).toHaveBeenCalledWith(
         expect.any(String),
         expect.objectContaining({ hook: "onOperationStart", error: "x" }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("logs the stack of a thrown Error so the line that threw is visible", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      createInvocationPluginRunner(
+        [
+          {
+            createPlugin: () => {
+              throw new Error("stack check");
+            },
+          },
+        ],
+        invocationInfo,
+      );
+
+      expect(warn).toHaveBeenCalledWith(
+        "Ignoring failure creating plugin.",
+        expect.objectContaining({
+          error: expect.stringMatching(/stack check\n\s+at /),
+        }),
       );
     } finally {
       warn.mockRestore();
