@@ -54,8 +54,8 @@ export interface RetryDecision {
    * The step also retries as usual when the `DurableExecutionClient` has no `pauseExecution`
    * method, for example a custom transport.
    *
-   * The pause ends the invocation at once. A step that is still running in another `parallel`
-   * or `map` branch is stopped. After the resume, an at-least-once step runs again, and an
+   * The pause ends the invocation at once, or after the step's {@link StepConfig.onPause} hook
+   * returns. A step that is still running in another `parallel` or `map` branch is then stopped. After the resume, an at-least-once step runs again, and an
    * `AtMostOnce` step counts it as an interrupted attempt.
    *
    * To run code after the pause, for example to send the execution ARN to a queue, use
@@ -235,11 +235,11 @@ export interface StepConfig<T> {
    * If the hook throws, the SDK logs a warning through the logger and the execution stays
    * paused. The error does not fail the step or the execution.
    *
-   * Do not call `DurableContext` operations in the hook. They are checkpointed in the paused
-   * invocation, and the replay after the resume does not reach them, so the execution fails.
-   *
    * The invocation ends after the hook returns. Until then, steps in other `parallel` or `map`
-   * branches keep running.
+   * branches keep running. The pause can take effect while the hook runs. The service then
+   * answers checkpoints without a token, so the next checkpoint from another branch ends the
+   * invocation before the hook returns, and the hook's work can be lost. For the same reason, do
+   * not call `DurableContext` operations in the hook.
    *
    * The hook is not checkpointed and does not run on replay. So it runs at most once per
    * pause. If the invocation times out or crashes while the hook runs, the hook's work can be
