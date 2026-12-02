@@ -403,7 +403,7 @@ describe("createInvocationPluginRunner", () => {
 describe.each(["sync-hook", "async-hook", "factory"] as const)(
   "failure diagnostic: %s",
   (mode) => {
-    it.each(["x", new Error("x")])(
+    it.each(["x", new Error("x"), null, undefined])(
       "warns and keeps running healthy plugins: %p",
       async (reason) => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
