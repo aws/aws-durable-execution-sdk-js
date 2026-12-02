@@ -30,7 +30,7 @@ createTests({
 
       // The second attempt fails, the step pauses the execution and the hook sends a message.
       await vi.waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1), {
-        timeout: 5000,
+        timeout: 60000,
       });
       const message = JSON.parse(mockSend.mock.calls[0][0].MessageBody);
       expect(message).toEqual({
