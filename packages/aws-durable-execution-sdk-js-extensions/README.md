@@ -337,7 +337,7 @@ The `ai` subpath has two factories. Each call is one durable step. A replay retu
 | Factory | Operations | Model |
 |---|---|---|
 | `decider()` | `check` (yes or no), `classify` (one choice), `label` (every choice that applies), `score` (0 to 1) | A decision model that you deploy, such as [Strands Decider](https://github.com/strands-labs/strands-decider) |
-| `llm()` | `ask` (text) | A large language model on Amazon Bedrock |
+| `llm()` | `ask` (text) | A large language model on Amazon Bedrock, or anywhere through your own `transport` |
 
 ```typescript
 import { withDurableExecution } from "@aws/durable-execution-sdk-js";
@@ -359,7 +359,7 @@ export const handler = withDurableExecution(async (ticket, context) => {
 ```
 
 - The decision model can run on any server (`endpoint`), or on SageMaker, Lambda, or AgentCore Runtime (`sageMakerTransport`, `lambdaTransport`, `agentCoreTransport`). Each AWS transport needs its own optional AWS SDK client.
-- `llm()` needs the optional peer dependency `@aws-sdk/client-bedrock-runtime`, and `bedrock:InvokeModel` on the model, and on the inference profile when the model ID names one. The default model ID names a global inference profile.
+- `llm()` with its default `bedrockTransport()` needs the optional peer dependency `@aws-sdk/client-bedrock-runtime`, and `bedrock:InvokeModel` on the model, and on the inference profile when the model ID names one. The default model ID names a global inference profile.
 - A reply that is not usable fails the step with an `AiError` subclass, such as `DeciderInvalidResponseError`. The step uses the core SDK's default retry strategy. Pass `retryStrategy` to choose which errors to retry.
 
 The [AI operations reference](docs/ai.md) covers every host, the errors, and the permissions.
