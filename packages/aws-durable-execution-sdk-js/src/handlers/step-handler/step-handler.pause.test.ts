@@ -442,19 +442,33 @@ describe("Step Handler pause from the retry decision", () => {
   describe("onPause", () => {
     it("runs with the pause info after a successful pause, before the invocation ends", async () => {
       givenPriorAttempts(4);
+      // Recorded in the hook and checked after it, because the SDK catches a hook error.
+      let stateInHook:
+        | { pauseCalls: number; retryWaiting: boolean; terminated: boolean }
+        | undefined;
       const onPause = vi.fn(async () => {
-        // The step is still EXECUTING and the invocation has not ended yet.
-        expect(pauseExecution).toHaveBeenCalledTimes(1);
-        expect(mockCheckpoint.markOperationState).not.toHaveBeenCalledWith(
-          STEP_ID,
-          OperationLifecycleState.RETRY_WAITING,
-          expect.anything(),
-        );
-        expect(mockContext.terminationManager.terminate).not.toHaveBeenCalled();
+        stateInHook = {
+          pauseCalls: pauseExecution.mock.calls.length,
+          retryWaiting: (
+            mockCheckpoint.markOperationState as Mock
+          ).mock.calls.some(
+            ([, state]) => state === OperationLifecycleState.RETRY_WAITING,
+          ),
+          terminated:
+            (mockContext.terminationManager.terminate as Mock).mock.calls
+              .length > 0,
+        };
       });
 
       void runFailingStep({ onPause });
       await waitForRetryOrPause();
+
+      // The step is still EXECUTING and the invocation has not ended while the hook runs.
+      expect(stateInHook).toEqual({
+        pauseCalls: 1,
+        retryWaiting: false,
+        terminated: false,
+      });
 
       expect(onPause).toHaveBeenCalledTimes(1);
       expect(onPause).toHaveBeenCalledWith({

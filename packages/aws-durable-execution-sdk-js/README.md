@@ -206,7 +206,7 @@ The pause ends the invocation at once. A step that is still running in another `
 - `withRetry` ignores `pause`.
 - A custom `DurableExecutionClient` without a `pauseExecution` method retries as usual.
 
-To act on a pause from code, set the `onPause` option (experimental). The SDK calls it after the pause call succeeded and waits for it, so the invocation ends after the hook returns. It receives the execution ARN, the step name and id, the attempt number and the error of the failed attempt. This example sends the execution ARN to an Amazon SQS queue:
+To act on a pause from code, set the `onPause` option (experimental). The SDK calls it after the pause call succeeded and waits for it, so the invocation ends after the hook returns. Until then, steps in other `parallel` or `map` branches keep running. It receives the execution ARN, the step name and id, the attempt number and the error of the failed attempt. This example sends the execution ARN to an Amazon SQS queue:
 
 ```typescript
 const sqs = new SQSClient({});

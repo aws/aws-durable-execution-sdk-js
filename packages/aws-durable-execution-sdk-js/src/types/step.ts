@@ -238,6 +238,9 @@ export interface StepConfig<T> {
    * Do not call `DurableContext` operations in the hook. They are checkpointed in the paused
    * invocation, and the replay after the resume does not reach them, so the execution fails.
    *
+   * The invocation ends after the hook returns. Until then, steps in other `parallel` or `map`
+   * branches keep running.
+   *
    * The hook is not checkpointed and does not run on replay. So it runs at most once per
    * pause. If the invocation times out or crashes while the hook runs, the hook's work can be
    * lost. The time the hook takes counts toward the function timeout. As a backup signal, use
