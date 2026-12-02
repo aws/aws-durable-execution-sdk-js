@@ -556,6 +556,20 @@ describe("Step Handler pause from the retry decision", () => {
       ).toBe("pending");
     });
 
+    it("names the hashed id in the warning for a step without a name", async () => {
+      givenPriorAttempts(4);
+      const hookError = new Error("queue unavailable");
+      const onPause = vi.fn().mockRejectedValue(hookError);
+
+      void runFailingStep({ onPause }, null);
+      await waitForRetryOrPause();
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        `The onPause hook of step "${HASHED_ID}" failed after attempt 5. The execution stays paused.`,
+        hookError,
+      );
+    });
+
     it("logs a warning and stays paused when the hook throws synchronously", async () => {
       givenPriorAttempts(4);
       const onPause = vi.fn(() => {

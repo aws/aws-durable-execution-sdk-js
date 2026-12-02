@@ -235,6 +235,9 @@ export interface StepConfig<T> {
    * If the hook throws, the SDK logs a warning through the logger and the execution stays
    * paused. The error does not fail the step or the execution.
    *
+   * Do not call `DurableContext` operations in the hook. They are checkpointed in the paused
+   * invocation, and the replay after the resume does not reach them, so the execution fails.
+   *
    * The hook is not checkpointed and does not run on replay. So it runs at most once per
    * pause. If the invocation times out or crashes while the hook runs, the hook's work can be
    * lost. The time the hook takes counts toward the function timeout. As a backup signal, use

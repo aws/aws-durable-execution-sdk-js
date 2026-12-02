@@ -54,7 +54,7 @@ export interface WaitForCallbackConfig<TOutput = string> {
    *
    * @experimental This option is experimental and may be changed or removed in future releases.
    */
-  onPause?: (info: StepPauseInfo) => Promise<void> | void;
+  onPause?: ((info: StepPauseInfo) => Promise<void> | void) | undefined;
   /** Deserialization configuration for callback data */
   serdes?: Omit<Serdes<TOutput>, "serialize">;
 }

@@ -206,7 +206,7 @@ The pause ends the invocation at once. A step that is still running in another `
 - `withRetry` ignores `pause`.
 - A custom `DurableExecutionClient` without a `pauseExecution` method retries as usual.
 
-To act on a pause from code, set the `onPause` option (experimental). The SDK calls it after the pause call succeeded and before the invocation ends. It receives the execution ARN, the step name and id, the attempt number and the error of the failed attempt. This example sends the execution ARN to an Amazon SQS queue:
+To act on a pause from code, set the `onPause` option (experimental). The SDK calls it after the pause call succeeded and waits for it, so the invocation ends after the hook returns. It receives the execution ARN, the step name and id, the attempt number and the error of the failed attempt. This example sends the execution ARN to an Amazon SQS queue:
 
 ```typescript
 const sqs = new SQSClient({});
@@ -241,6 +241,7 @@ export const resumeHandler = async (event: SQSEvent) => {
 
 - The hook runs at most once per pause. It is not checkpointed and does not run on replay. If the invocation times out or crashes while the hook runs, its work can be lost. As a backup signal, use the Amazon EventBridge `Durable Execution Status Change` event with the status `PAUSED`.
 - If the hook throws, the SDK logs a warning and the execution stays paused.
+- Do not call `DurableContext` operations in the hook. They are checkpointed in the paused invocation, and the replay after the resume does not reach them, so the execution fails.
 - The hook does not run when the pause call fails, when the client has no `pauseExecution` method, or when `shouldRetry` is false.
 - The time the hook takes counts toward the function timeout.
 - The execution role needs permission for what the hook calls, for example `sqs:SendMessage` on the queue. The consumer's role needs `lambda:ResumeDurableExecution`.
