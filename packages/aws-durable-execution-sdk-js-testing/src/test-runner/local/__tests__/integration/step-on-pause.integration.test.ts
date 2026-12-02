@@ -55,10 +55,9 @@ describe("onPause with the local runner", () => {
     });
 
     const execution = runner.run({ payload: {} });
-    await runner.getOperation("flaky").waitForData();
 
+    await vi.waitFor(() => expect(pauses).toHaveLength(1), { timeout: 5000 });
     expect(await settlesSoon(execution)).toBe(false);
-    expect(pauses).toHaveLength(1);
     expect(pauses[0]).toMatchObject({
       stepName: "flaky",
       attempt: 1,

@@ -55,8 +55,9 @@ export interface RetryDecision {
    * method, for example a custom transport.
    *
    * The pause ends the invocation at once, or after the step's {@link StepConfig.onPause} hook
-   * returns. A step that is still running in another `parallel` or `map` branch is then stopped. After the resume, an at-least-once step runs again, and an
-   * `AtMostOnce` step counts it as an interrupted attempt.
+   * returns. A step that is still running in another `parallel` or `map` branch is then
+   * stopped. After the resume, an at-least-once step runs again, and an `AtMostOnce` step
+   * counts it as an interrupted attempt.
    *
    * To run code after the pause, for example to send the execution ARN to a queue, use
    * {@link StepConfig.onPause}.

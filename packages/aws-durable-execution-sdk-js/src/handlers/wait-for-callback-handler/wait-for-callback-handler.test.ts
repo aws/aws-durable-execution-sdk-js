@@ -414,7 +414,7 @@ describe("waitForCallback handler", () => {
     const onPause = vi.fn();
     let submitterConfig: unknown;
 
-    mockRunInChildContext.mockImplementation(async (name: any, fn: any) => {
+    mockRunInChildContext.mockImplementation(async (_name: any, fn: any) => {
       const mockChildCtx = makeMockChildCtx({
         callbackResult: "result",
         callbackId: "callback-on-pause",
