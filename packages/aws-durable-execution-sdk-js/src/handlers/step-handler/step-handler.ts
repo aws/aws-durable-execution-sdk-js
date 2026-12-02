@@ -501,6 +501,11 @@ export const createStepHandler = <Logger extends DurableLogger>(
           const paused =
             retryDecision.pause === true &&
             (await requestPause(currentAttempt));
+          // Runs while the step is still EXECUTING, so the invocation cannot suspend
+          // before the hook finishes.
+          if (paused && options?.onPause) {
+            await runOnPause(options.onPause, currentAttempt, error);
+          }
           checkpoint.markOperationState(
             stepId,
             OperationLifecycleState.RETRY_WAITING,
@@ -567,6 +572,31 @@ export const createStepHandler = <Logger extends DurableLogger>(
               error,
             );
             return false;
+          }
+        }
+
+        /**
+         * Runs the onPause hook. A hook error is logged and leaves the execution paused.
+         */
+        async function runOnPause(
+          onPause: NonNullable<StepConfig<T>["onPause"]>,
+          attempt: number,
+          error: unknown,
+        ): Promise<void> {
+          const hashedId = hashId(stepId);
+          try {
+            await onPause({
+              durableExecutionArn: context.durableExecutionArn,
+              stepName: name,
+              stepId: hashedId,
+              attempt,
+              error: error instanceof Error ? error : new Error(String(error)),
+            });
+          } catch (hookError) {
+            logger.warn(
+              `The onPause hook of step "${name ?? hashedId}" failed after attempt ${attempt}. The execution stays paused.`,
+              hookError,
+            );
           }
         }
       }

@@ -58,10 +58,32 @@ export interface RetryDecision {
    * or `map` branch is stopped. After the resume, an at-least-once step runs again, and an
    * `AtMostOnce` step counts it as an interrupted attempt.
    *
+   * To run code after the pause, for example to send the execution ARN to a queue, use
+   * {@link StepConfig.onPause}.
+   *
    * @defaultValue false
    * @experimental This option is experimental and may be changed or removed in future releases.
    */
   pause?: boolean;
+}
+
+/**
+ * Information about a pause, passed to {@link StepConfig.onPause}.
+ *
+ * @experimental This type is experimental and may be changed or removed in future releases.
+ * @public
+ */
+export interface StepPauseInfo {
+  /** ARN of the paused durable execution. Pass it to the Lambda `ResumeDurableExecution` API. */
+  durableExecutionArn: string;
+  /** Name of the step. Undefined for a step without a name. */
+  stepName?: string | undefined;
+  /** Id of the step, as it appears in the execution history. */
+  stepId: string;
+  /** Number of the failed attempt that paused the execution. The first attempt is 1. */
+  attempt: number;
+  /** Error that failed the attempt. */
+  error: Error;
 }
 
 /**
@@ -199,6 +221,48 @@ export interface StepConfig<T> {
    * of an existing step is a breaking change for executions in flight.
    */
   subType?: string;
+  /**
+   * Runs after the step paused the execution, before the SDK ends the invocation.
+   *
+   * @remarks
+   * The SDK calls the hook only when a retry decision with `pause: true` paused the
+   * execution (see {@link RetryDecision.pause}) and awaits it. The hook does not run when the
+   * pause call fails, when the `DurableExecutionClient` has no `pauseExecution` method, or
+   * when `shouldRetry` is false. Use it to act on the pause from code, for example to send
+   * the execution ARN to an Amazon SQS queue. A consumer of the queue later calls the Lambda
+   * `ResumeDurableExecution` API.
+   *
+   * If the hook throws, the SDK logs a warning through the logger and the execution stays
+   * paused. The error does not fail the step or the execution.
+   *
+   * The hook is not checkpointed and does not run on replay. So it runs at most once per
+   * pause. If the invocation times out or crashes while the hook runs, the hook's work can be
+   * lost. The time the hook takes counts toward the function timeout. As a backup signal, use
+   * the Amazon EventBridge `Durable Execution Status Change` event with the status `PAUSED`.
+   *
+   * The function's execution role needs permission for what the hook calls, for example
+   * `sqs:SendMessage` on the queue.
+   *
+   * @example
+   * ```typescript
+   * const sqs = new SQSClient({});
+   *
+   * await context.step("charge-card", chargeCard, {
+   *   retryStrategy: createRetryStrategy({ maxAttempts: 10, pauseEvery: 3 }),
+   *   onPause: async ({ durableExecutionArn }) => {
+   *     await sqs.send(
+   *       new SendMessageCommand({
+   *         QueueUrl: pausedQueueUrl,
+   *         MessageBody: JSON.stringify({ durableExecutionArn }),
+   *       }),
+   *     );
+   *   },
+   * });
+   * ```
+   *
+   * @experimental This option is experimental and may be changed or removed in future releases.
+   */
+  onPause?: ((info: StepPauseInfo) => Promise<void> | void) | undefined;
 }
 
 /**
