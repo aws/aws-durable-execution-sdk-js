@@ -15,7 +15,6 @@ import { OperationLifecycleState, OperationSubType } from "../../types";
 import { OperationType } from "../../types/wire";
 import { EventEmitter } from "events";
 import { hashId } from "../step-id-utils/step-id-utils";
-import { CHECKPOINT_TERMINATION_COOLDOWN_MS } from "../constants/constants";
 
 describe("CheckpointManager - Centralized Termination", () => {
   let checkpointManager: CheckpointManager;
@@ -710,8 +709,8 @@ describe("CheckpointManager - Centralized Termination", () => {
     });
   });
 
-  describe("termination cooldown", () => {
-    it("should schedule termination with cooldown when all operations idle", () => {
+  describe("termination scheduling", () => {
+    it("should schedule termination when all operations idle", async () => {
       checkpointManager.markOperationState(
         "step-1",
         OperationLifecycleState.IDLE_AWAITED,
@@ -724,15 +723,15 @@ describe("CheckpointManager - Centralized Termination", () => {
         },
       );
 
-      // Advance past cooldown
-      vi.advanceTimersByTime(CHECKPOINT_TERMINATION_COOLDOWN_MS);
+      // The check runs on the next event-loop turn.
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(mockTerminationManager.terminate).toHaveBeenCalledWith({
         reason: TerminationReason.WAIT_SCHEDULED,
       });
     });
 
-    it("should cancel termination if new operation starts during cooldown", () => {
+    it("should cancel termination if a new operation starts before the check runs", async () => {
       checkpointManager.markOperationState(
         "step-1",
         OperationLifecycleState.IDLE_AWAITED,
@@ -745,10 +744,7 @@ describe("CheckpointManager - Centralized Termination", () => {
         },
       );
 
-      // Advance partway through cooldown
-      vi.advanceTimersByTime(CHECKPOINT_TERMINATION_COOLDOWN_MS / 2);
-
-      // Start new operation
+      // Start the new operation in the same turn, before the check runs.
       checkpointManager.markOperationState(
         "step-2",
         OperationLifecycleState.EXECUTING,
@@ -761,8 +757,7 @@ describe("CheckpointManager - Centralized Termination", () => {
         },
       );
 
-      // Advance past original cooldown
-      vi.advanceTimersByTime(CHECKPOINT_TERMINATION_COOLDOWN_MS);
+      await vi.advanceTimersByTimeAsync(0);
 
       // Should not have terminated
       expect(mockTerminationManager.terminate).not.toHaveBeenCalled();
@@ -1276,19 +1271,19 @@ describe("CheckpointManager - Centralized Termination", () => {
       );
 
       // 3. Transition to IDLE_AWAITED — calls checkAndTerminate, but queue
-      //    is non-empty so shouldTerminate returns undefined → no timer set
+      //    is non-empty so shouldTerminate returns undefined → no check scheduled
       checkpointManager.markOperationAwaited("invoke-1");
 
       expect(checkAndTerminateSpy).toHaveBeenCalledTimes(1);
 
-      // 4. Let the queue drain — since no terminationTimer is set,
+      // 4. Let the queue drain — since no termination check is scheduled,
       //    processQueue should call checkAndTerminate
       await vi.advanceTimersByTimeAsync(0);
 
       expect(checkAndTerminateSpy).toHaveBeenCalledTimes(2);
     });
 
-    it("should skip checkAndTerminate when queue drains but termination is already scheduled", async () => {
+    it("should not schedule a second termination when the queue drains", async () => {
       // Setup: mock the checkpoint API to succeed
       mockClient.checkpointDurableExecution.mockResolvedValue({
         checkpointToken: "new-token",
@@ -1300,7 +1295,7 @@ describe("CheckpointManager - Centralized Termination", () => {
       );
 
       // 1. Register an operation in IDLE_AWAITED — this calls
-      //    checkAndTerminate which schedules termination (timer starts)
+      //    checkAndTerminate which schedules the termination check
       checkpointManager.markOperationState(
         "invoke-1",
         OperationLifecycleState.IDLE_AWAITED,
@@ -1315,7 +1310,7 @@ describe("CheckpointManager - Centralized Termination", () => {
 
       expect(checkAndTerminateSpy).toHaveBeenCalledTimes(1);
 
-      // 2. Enqueue a checkpoint while termination timer is ticking
+      // 2. Enqueue a checkpoint while the termination check is pending
       const checkpointPromise = checkpointManager.checkpoint("completed-step", {
         Action: "SUCCEED" as any,
         SubType: OperationSubType.STEP,
@@ -1323,17 +1318,11 @@ describe("CheckpointManager - Centralized Termination", () => {
       });
       checkpointPromise.catch(() => {});
 
-      // 3. Let the queue drain — terminationTimer is already set,
-      //    so processQueue should NOT call checkAndTerminate again
+      // 3. Let the queue drain and the scheduled check run. processQueue must not
+      //    schedule a second termination.
       await vi.advanceTimersByTimeAsync(0);
 
-      // checkAndTerminate should still have been called only once
-      // (from markOperationState), not again from processQueue
-      expect(checkAndTerminateSpy).toHaveBeenCalledTimes(1);
-
-      // 4. Let the cooldown fire — termination should still happen
-      vi.advanceTimersByTime(CHECKPOINT_TERMINATION_COOLDOWN_MS + 1);
-
+      expect(mockTerminationManager.terminate).toHaveBeenCalledTimes(1);
       expect(mockTerminationManager.terminate).toHaveBeenCalledWith(
         expect.objectContaining({
           reason: expect.any(String),
@@ -1385,8 +1374,8 @@ describe("CheckpointManager - Centralized Termination", () => {
 
       // 5. After queue drains, processQueue should call checkAndTerminate,
       //    which now sees: queue empty, not processing, all ops IDLE_AWAITED
-      //    → schedules termination → cooldown fires → terminates
-      vi.advanceTimersByTime(CHECKPOINT_TERMINATION_COOLDOWN_MS + 1);
+      //    → schedules termination → the scheduled check terminates
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(mockTerminationManager.terminate).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1448,7 +1437,7 @@ describe("CheckpointManager - Centralized Termination", () => {
 
       // Queue drains → processQueue finally block → checkAndTerminate
       await vi.advanceTimersByTimeAsync(0);
-      vi.advanceTimersByTime(CHECKPOINT_TERMINATION_COOLDOWN_MS + 1);
+      await vi.advanceTimersByTimeAsync(0);
 
       // Function should suspend with all 3 pending invokes in IDLE_AWAITED
       expect(mockTerminationManager.terminate).toHaveBeenCalledWith(
@@ -1463,9 +1452,8 @@ describe("CheckpointManager - Centralized Termination", () => {
     /**
      * Registers an awaited wait and returns a spy scoped to the poll timer.
      *
-     * The spy has to be installed after markOperationState: that call schedules the
-     * termination cooldown (CHECKPOINT_TERMINATION_COOLDOWN_MS), which would otherwise be
-     * indistinguishable from the poll timer these tests are about.
+     * The spy is installed after markOperationState so it only records the poll
+     * timer these tests are about.
      */
     const spyOnPollTimerFor = (
       stepId: string,
@@ -1542,14 +1530,14 @@ describe("CheckpointManager - Centralized Termination", () => {
     // the first poll. The timer is scheduled with the default (no deadline) and the
     // remaining time is set just before it fires, which models an invocation running down
     // and keeps this independent of the scheduling guard above. forceCheckpoint is stubbed
-    // because a real one would bring in the checkpoint queue and the termination cooldown,
-    // neither of which these tests are about.
+    // because a real one would bring in the checkpoint queue and the scheduled
+    // termination check, neither of which these tests are about.
     const runPollWithRemaining = async (
       stepId: string,
       remainingTimeMs: number,
     ): Promise<MockInstance> => {
       // Polling only matters while the invocation is alive for some other reason: a lone
-      // awaited wait makes shouldTerminate suspend after the cooldown, which clears the poll
+      // awaited wait makes shouldTerminate schedule a check that clears the poll
       // timer before it can fire. A concurrently EXECUTING operation blocks termination
       // (Rule 4), which is the situation in which polling does the work.
       checkpointManager.markOperationState(
@@ -1789,8 +1777,8 @@ describe("CheckpointManager - Centralized Termination", () => {
     });
 
     it("cancels a scheduled termination", async () => {
-      // A lone awaited wait schedules termination after the cooldown. If the invocation ends
-      // first, that timer would otherwise fire and terminate an invocation that is already
+      // A lone awaited wait schedules a termination check. If the invocation ends
+      // first, that check would otherwise run and terminate an invocation that is already
       // over.
       checkpointManager.markOperationState(
         "lone-wait",
@@ -1805,7 +1793,7 @@ describe("CheckpointManager - Centralized Termination", () => {
       );
 
       checkpointManager.dispose();
-      await vi.advanceTimersByTimeAsync(CHECKPOINT_TERMINATION_COOLDOWN_MS * 5);
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(mockTerminationManager.terminate).not.toHaveBeenCalled();
     });
