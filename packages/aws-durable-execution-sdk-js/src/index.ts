@@ -46,6 +46,7 @@ export type {
   CompletionItemStatus,
   CompletionDecision,
   RetryDecision,
+  StepPauseInfo,
 } from "./types";
 export { DurablePromise } from "./types/durable-promise";
 // Wire protocol shapes. These are referenced by the public handler, client and error

@@ -439,4 +439,232 @@ describe("Step Handler pause from the retry decision", () => {
     expect(mockCheckpoint.waitForRetryTimer).toHaveBeenCalled();
     expect(mockContext.terminationManager.terminate).not.toHaveBeenCalled();
   });
+  describe("onPause", () => {
+    it("runs with the pause info after a successful pause, before the invocation ends", async () => {
+      givenPriorAttempts(4);
+      // Recorded in the hook and checked after it, because the SDK catches a hook error.
+      let stateInHook:
+        | { pauseCalls: number; retryWaiting: boolean; terminated: boolean }
+        | undefined;
+      const onPause = vi.fn(async () => {
+        stateInHook = {
+          pauseCalls: pauseExecution.mock.calls.length,
+          retryWaiting: (
+            mockCheckpoint.markOperationState as Mock
+          ).mock.calls.some(
+            ([, state]) => state === OperationLifecycleState.RETRY_WAITING,
+          ),
+          terminated:
+            (mockContext.terminationManager.terminate as Mock).mock.calls
+              .length > 0,
+        };
+      });
+
+      void runFailingStep({ onPause });
+      await waitForRetryOrPause();
+
+      // The step is still EXECUTING and the invocation has not ended while the hook runs.
+      expect(stateInHook).toEqual({
+        pauseCalls: 1,
+        retryWaiting: false,
+        terminated: false,
+      });
+
+      expect(onPause).toHaveBeenCalledTimes(1);
+      expect(onPause).toHaveBeenCalledWith({
+        durableExecutionArn: "test-arn",
+        stepName: "my-step",
+        stepId: HASHED_ID,
+        attempt: 5,
+        error: expect.objectContaining({ message: "boom" }),
+      });
+      expect(mockContext.terminationManager.terminate).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: TerminationReason.EXECUTION_PAUSED }),
+      );
+    });
+
+    it("awaits the hook before the invocation ends", async () => {
+      givenPriorAttempts(4);
+      let finishHook!: () => void;
+      const onPause = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finishHook = resolve;
+          }),
+      );
+
+      void runFailingStep({ onPause });
+      await vi.waitFor(() => expect(onPause).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(mockContext.terminationManager.terminate).not.toHaveBeenCalled();
+
+      finishHook();
+      await waitForRetryOrPause();
+      expect(mockContext.terminationManager.terminate).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: TerminationReason.EXECUTION_PAUSED }),
+      );
+    });
+
+    it("passes an undefined step name for a step without a name", async () => {
+      givenPriorAttempts(4);
+      const onPause = vi.fn();
+
+      void runFailingStep({ onPause }, null);
+      await waitForRetryOrPause();
+
+      expect(onPause).toHaveBeenCalledWith(
+        expect.objectContaining({ stepName: undefined, stepId: HASHED_ID }),
+      );
+    });
+
+    it("passes an Error when the step throws a value that is not an Error", async () => {
+      givenPriorAttempts(4);
+      const onPause = vi.fn();
+      const stepHandler = createStepHandler(
+        mockContext,
+        mockCheckpoint,
+        {} as Context,
+        () => STEP_ID,
+        logger,
+      );
+      stepHandler(
+        "my-step",
+        async () => {
+          throw "declined";
+        },
+        { retryStrategy: () => ({ shouldRetry: true, pause: true }), onPause },
+      ).catch(() => {});
+      await waitForRetryOrPause();
+
+      const info = onPause.mock.calls[0][0];
+      expect(info.error).toBeInstanceOf(Error);
+      expect(info.error.message).toBe("declined");
+    });
+
+    it("logs a warning and stays paused when the hook throws", async () => {
+      givenPriorAttempts(4);
+      const hookError = new Error("queue unavailable");
+      const onPause = vi.fn().mockRejectedValue(hookError);
+
+      const result = runFailingStep({ onPause });
+      await waitForRetryOrPause();
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        'The onPause hook of step "my-step" failed after attempt 5. The execution stays paused.',
+        hookError,
+      );
+      expect(mockContext.terminationManager.terminate).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: TerminationReason.EXECUTION_PAUSED }),
+      );
+      expect(actions()).toEqual(["START", "RETRY"]);
+      expect(mockCheckpoint.waitForRetryTimer).not.toHaveBeenCalled();
+      // The step neither fails nor succeeds.
+      expect(
+        await Promise.race([
+          result.then(
+            () => "settled",
+            () => "settled",
+          ),
+          new Promise((resolve) => setTimeout(() => resolve("pending"), 10)),
+        ]),
+      ).toBe("pending");
+    });
+
+    it("names the hashed id in the warning for a step without a name", async () => {
+      givenPriorAttempts(4);
+      const hookError = new Error("queue unavailable");
+      const onPause = vi.fn().mockRejectedValue(hookError);
+
+      void runFailingStep({ onPause }, null);
+      await waitForRetryOrPause();
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        `The onPause hook of step "${HASHED_ID}" failed after attempt 5. The execution stays paused.`,
+        hookError,
+      );
+    });
+
+    it("logs a warning and stays paused when the hook throws synchronously", async () => {
+      givenPriorAttempts(4);
+      const onPause = vi.fn(() => {
+        throw new Error("sync failure");
+      });
+
+      void runFailingStep({ onPause });
+      await waitForRetryOrPause();
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("The execution stays paused."),
+        expect.objectContaining({ message: "sync failure" }),
+      );
+      expect(mockContext.terminationManager.terminate).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: TerminationReason.EXECUTION_PAUSED }),
+      );
+    });
+
+    it("does not run when the pause call fails", async () => {
+      givenPriorAttempts(4);
+      pauseExecution.mockRejectedValue(new Error("denied"));
+      const onPause = vi.fn();
+
+      void runFailingStep({ onPause });
+      await waitForRetryOrPause();
+
+      expect(onPause).not.toHaveBeenCalled();
+      expect(mockCheckpoint.waitForRetryTimer).toHaveBeenCalled();
+    });
+
+    it("does not run when the client has no pauseExecution method", async () => {
+      givenPriorAttempts(4);
+      delete (
+        mockContext.durableExecutionClient as { pauseExecution?: unknown }
+      ).pauseExecution;
+      const onPause = vi.fn();
+
+      void runFailingStep({ onPause });
+      await waitForRetryOrPause();
+
+      expect(onPause).not.toHaveBeenCalled();
+      expect(mockCheckpoint.waitForRetryTimer).toHaveBeenCalled();
+    });
+
+    it("does not run when the decision has no pause", async () => {
+      givenPriorAttempts(4);
+      const onPause = vi.fn();
+
+      void runFailingStep({
+        retryStrategy: () => ({ shouldRetry: true }),
+        onPause,
+      });
+      await waitForRetryOrPause();
+
+      expect(onPause).not.toHaveBeenCalled();
+      expect(mockCheckpoint.waitForRetryTimer).toHaveBeenCalled();
+    });
+
+    it("does not run when the decision has shouldRetry: false", async () => {
+      givenPriorAttempts(4);
+      const onPause = vi.fn();
+
+      const result = runFailingStep({
+        retryStrategy: () => ({ shouldRetry: false, pause: true }),
+        onPause,
+      });
+
+      await expect(result).rejects.toBeInstanceOf(StepError);
+      expect(onPause).not.toHaveBeenCalled();
+    });
+
+    it("does not run on replay of the paused step", async () => {
+      // After the resume, the step replays with its saved RETRY and waits for its next attempt.
+      givenPriorAttempts(5, OperationStatus.PENDING);
+      const onPause = vi.fn();
+
+      void runFailingStep({ onPause });
+      await waitForRetryOrPause();
+
+      expect(onPause).not.toHaveBeenCalled();
+      expect(pauseExecution).not.toHaveBeenCalled();
+    });
+  });
 });
