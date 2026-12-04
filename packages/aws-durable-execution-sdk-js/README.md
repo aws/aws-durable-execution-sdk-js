@@ -198,13 +198,54 @@ await context.step("call-api", async () => callApi(), {
 });
 ```
 
-The pause ends the invocation at once. A step that is still running in another `parallel` or `map` branch is stopped. After the resume, an at-least-once step runs again, and an `AtMostOnce` step counts it as an interrupted attempt.
+The pause ends the invocation at once. With an `onPause` hook (see below), it ends when the hook returns or when another `parallel` or `map` branch next sends a checkpoint, whichever comes first. A step that is still running in another branch is then stopped. After the resume, an at-least-once step runs again, and an `AtMostOnce` step counts it as an interrupted attempt.
 
 - `pause` does not change how many attempts run. When `shouldRetry` is false, the SDK ignores `pause` and the step fails as usual.
 - The function's execution role needs `lambda:PauseDurableExecution` on the function's durable executions. You add that permission. If the function uses a customer managed AWS KMS key, the role also needs `kms:Decrypt` on the key. Without these permissions, the SDK logs a warning and the step retries as usual.
 - The pause applies only when the step function throws in the current invocation.
 - `withRetry` ignores `pause`.
 - A custom `DurableExecutionClient` without a `pauseExecution` method retries as usual.
+
+To act on a pause from code, set the `onPause` option (experimental). The SDK calls it after the pause call succeeded and ends the invocation after the hook returns. It receives the execution ARN, the step name and id, the attempt number and the error of the failed attempt. This example sends the execution ARN to an Amazon SQS queue:
+
+```typescript
+const sqs = new SQSClient({});
+
+await context.step("charge-card", chargeCard, {
+  retryStrategy: createRetryStrategy({ maxAttempts: 10, pauseEvery: 3 }),
+  onPause: async ({ durableExecutionArn }) => {
+    await sqs.send(
+      new SendMessageCommand({
+        QueueUrl: pausedQueueUrl,
+        MessageBody: JSON.stringify({ durableExecutionArn }),
+      }),
+    );
+  },
+});
+```
+
+A consumer of the queue resumes the execution later:
+
+```typescript
+const lambda = new LambdaClient({});
+
+export const resumeHandler = async (event: SQSEvent) => {
+  for (const record of event.Records) {
+    const { durableExecutionArn } = JSON.parse(record.body);
+    await lambda.send(
+      new ResumeDurableExecutionCommand({ DurableExecutionArn: durableExecutionArn }),
+    );
+  }
+};
+```
+
+- The hook runs at most once per pause. It is not checkpointed and does not run on replay. If the invocation times out or crashes while the hook runs, its work can be lost. As a backup signal, use the Amazon EventBridge `Durable Execution Status Change` event with the status `PAUSED`.
+- If the hook throws, the SDK logs a warning and the execution stays paused.
+- In a `parallel` or `map`, other branches keep running while the hook runs. Once the pause takes effect, the service answers checkpoints without a token. So the next checkpoint from another branch can end the invocation before the hook returns, and the hook's work can be lost. For the same reason, do not call `DurableContext` operations in the hook.
+- The hook does not run when the pause call fails, when the client has no `pauseExecution` method, or when `shouldRetry` is false.
+- The time the hook takes counts toward the function timeout.
+- The execution role needs permission for what the hook calls, for example `sqs:SendMessage` on the queue. The consumer's role needs `lambda:ResumeDurableExecution`.
+- `waitForCallback` takes the same `onPause` option for its submitter step.
 
 See [Pausing and resuming durable executions](https://docs.aws.amazon.com/lambda/latest/dg/durable-pause-resume.html).
 

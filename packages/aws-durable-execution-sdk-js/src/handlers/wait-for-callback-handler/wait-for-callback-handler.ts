@@ -128,7 +128,7 @@ export const createWaitForCallbackHandler = <Logger extends DurableLogger>(
         // Execute the submitter step (submitter is now mandatory)
         const submitterOptions: StepConfig<void> | undefined =
           config?.retryStrategy
-            ? { retryStrategy: config.retryStrategy }
+            ? { retryStrategy: config.retryStrategy, onPause: config.onPause }
             : undefined;
         await internalCtx._stepWithPluginOperationName(
           name ? `${name}-submitter` : undefined,
