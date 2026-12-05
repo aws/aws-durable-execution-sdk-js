@@ -10,6 +10,12 @@ import {
 } from "../../types/core";
 import { createInvocationPluginRunner } from "./plugin-factory";
 
+// The plugin diagnostics go through the SDK logger; tests capture its warn here.
+const { loggerWarn } = vi.hoisted(() => ({ loggerWarn: vi.fn() }));
+vi.mock("../logger/default-logger", () => ({
+  createDefaultLogger: () => ({ warn: loggerWarn }),
+}));
+
 const succeededOutput: DurableExecutionInvocationOutput = {
   Status: InvocationStatus.SUCCEEDED,
   Result: "test-result",
@@ -184,7 +190,7 @@ describe("createInvocationPluginRunner", () => {
   });
 
   it("contains a rejecting async factory and still runs the invocation", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = loggerWarn.mockClear().mockImplementation(() => {});
     try {
       // JavaScript providers are not constrained by the synchronous TS contract.
       const factory = {
@@ -224,7 +230,7 @@ describe("createInvocationPluginRunner", () => {
   });
 
   it("skips fulfilled promises rather than treating them as plugin instances", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = loggerWarn.mockClear().mockImplementation(() => {});
     try {
       const start = vi.fn();
       const promise = Object.assign(
@@ -249,7 +255,7 @@ describe("createInvocationPluginRunner", () => {
   });
 
   it("observes a rejecting thenable without dispatching its hooks", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = loggerWarn.mockClear().mockImplementation(() => {});
     try {
       const start = vi.fn();
       const then = vi.fn(
@@ -406,7 +412,7 @@ describe.each(["sync-hook", "async-hook", "factory"] as const)(
     it.each(["x", new Error("x"), null, undefined])(
       "warns and keeps running healthy plugins: %p",
       async (reason) => {
-        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const warn = loggerWarn.mockClear().mockImplementation(() => {});
         const healthyStart = vi.fn().mockResolvedValue(undefined);
 
         class FailingPlugin {
@@ -458,7 +464,7 @@ describe.each(["sync-hook", "async-hook", "factory"] as const)(
 
 describe("failure diagnostic: other cases", () => {
   it("warns for an operation hook that rejects", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = loggerWarn.mockClear().mockImplementation(() => {});
     try {
       const runner = createInvocationPluginRunner(
         [
@@ -483,7 +489,7 @@ describe("failure diagnostic: other cases", () => {
   });
 
   it("logs the stack of a thrown Error so the line that threw is visible", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = loggerWarn.mockClear().mockImplementation(() => {});
     try {
       createInvocationPluginRunner(
         [
@@ -508,7 +514,7 @@ describe("failure diagnostic: other cases", () => {
   });
 
   it("describes a thrown value that cannot be converted to a string", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = loggerWarn.mockClear().mockImplementation(() => {});
     try {
       const runner = createInvocationPluginRunner(
         [
@@ -531,9 +537,9 @@ describe("failure diagnostic: other cases", () => {
     }
   });
 
-  it("does not let a failing console.warn change the outcome", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {
-      throw new Error("console broken");
+  it("does not let a failing SDK logger change the outcome", async () => {
+    const warn = loggerWarn.mockClear().mockImplementation(() => {
+      throw new Error("logger broken");
     });
     try {
       const runner = createInvocationPluginRunner(
