@@ -3,7 +3,12 @@ import type {
   DurableInstrumentationPluginFactory,
   InvocationInfo,
 } from "../../types/plugin";
-import { describeThrown, pluginIdentity, warn } from "./plugin-diagnostic";
+import {
+  describeThrown,
+  fallbackDiagnosticLogger,
+  pluginIdentity,
+  warn,
+} from "./plugin-diagnostic";
 import { createPluginRunner, type PluginRunnerOptions } from "./plugin-runner";
 
 /**
@@ -36,6 +41,7 @@ export function createInvocationPluginRunner(
   options: PluginRunnerOptions = {},
 ): DurableInstrumentationPlugin {
   const plugins: DurableInstrumentationPlugin[] = [];
+  const logger = options.logger ?? fallbackDiagnosticLogger();
 
   for (const [index, factory] of factories.entries()) {
     let plugin: DurableInstrumentationPlugin | null | undefined;
@@ -49,11 +55,12 @@ export function createInvocationPluginRunner(
         // synchronous. A rejection from an untyped JavaScript provider is reported
         // too, so it is never silent and never an unhandled rejection.
         warn(
+          logger,
           "Ignoring plugin: createPlugin returned a Promise. It must return the plugin synchronously.",
           { factory: pluginIdentity(factory, index, "factories") },
         );
         void Promise.resolve(plugin).catch((error: unknown) =>
-          warn("Ignoring failure creating plugin.", {
+          warn(logger, "Ignoring failure creating plugin.", {
             factory: pluginIdentity(factory, index, "factories"),
             error: describeThrown(error),
           }),
@@ -64,7 +71,7 @@ export function createInvocationPluginRunner(
       // Contained for the same reason hook errors are: instrumentation must not
       // decide whether an execution runs. It is reported, so the customer can
       // tell that instrumentation failed.
-      warn("Ignoring failure creating plugin.", {
+      warn(logger, "Ignoring failure creating plugin.", {
         factory: pluginIdentity(factory, index, "factories"),
         error: describeThrown(error),
       });
