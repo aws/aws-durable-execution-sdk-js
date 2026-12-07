@@ -32,6 +32,77 @@ The first argument is the context that the call runs in. Inside a child context 
 - One job: use `microvm`.
 - Several jobs that share one MicroVM's files and processes: use `microvmSession` (below).
 
+### Configuration
+
+The calls have these shapes:
+
+```typescript
+microvm<TOutput, TInput>(context, name, input, config: MicrovmConfig);
+microvmSession<TOutput>(context, name, config: MicrovmSessionConfig, handler);
+vm.invoke<TOutput, TInput>(context, name, input, options: MicrovmInvokeOptions);
+```
+
+#### Shared options
+
+`MicrovmBaseConfig` is the common part of `MicrovmConfig` and `MicrovmSessionConfig`:
+
+| Option | Required | Default | Meaning |
+|---|---|---|---|
+| `imageIdentifier` | Yes | None | ARN or ID of the MicroVM image. The image must enable the `run` and `ready` hooks. |
+| `imageVersion` | No | The latest active version | Image version to run. |
+| `executionRoleArn` | Yes | None | IAM role that the MicroVM assumes. It must be able to complete durable callbacks. |
+| `ingressNetworkConnectors` | No | `NO_INGRESS` for `run` hook delivery, `ALL_INGRESS` for HTTP delivery and sessions | Ingress network connector ARNs. Custom connectors must allow ingress for every job that can use HTTP delivery. |
+| `egressNetworkConnectors` | No | `INTERNET_EGRESS` | Egress network connector ARNs. The MicroVM needs a route to the Lambda callback APIs. |
+| `logging` | No | The service default | MicroVM logging configuration. |
+| `retryStrategy` | No | `defaultMicrovmRetryStrategy` | Retry strategy for launch, request, and terminate steps. The default allows 5 attempts. |
+| `client` | No | One `LambdaMicrovmsClient` per Region | Client for the Lambda MicroVMs API. The Region comes from the durable execution ARN. |
+| `fetch` | No | The global `fetch` | Fetch implementation for HTTP delivery. A custom implementation must honor `init.redirect`. |
+
+#### `MicrovmConfig`
+
+`microvm` takes the shared options plus:
+
+| Option | Required | Default | Meaning |
+|---|---|---|---|
+| `timeout` | Yes | None | Maximum time to wait for the result, from 1 second to 8 hours. |
+| `heartbeatTimeout` | No | No heartbeat timeout | Maximum time between heartbeats. The first period starts before launch, so it must cover launch, retries, and boot. |
+| `request` | No | Automatic delivery | HTTP delivery settings. The operation selects `run` hook or HTTP delivery from the input size and `request.path`. |
+
+`request` is a `MicrovmRequestConfig`:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `path` | `DEFAULT_MICROVM_JOB_PATH` | Route path. Setting it selects HTTP delivery for every input size. The path must start with `/` and contain no query or fragment. |
+| `port` | `8080` | Port of the route in the MicroVM. For `microvm`, it applies only to HTTP delivery. |
+| `retryWindow` | 60 seconds | How long the request step retries inside one attempt, from 1 second to 10 minutes. |
+
+#### `MicrovmSessionConfig`
+
+`microvmSession` takes the shared options plus:
+
+| Option | Required | Default | Meaning |
+|---|---|---|---|
+| `timeout` | Yes | None | Lifetime of the session's MicroVM, from 1 second to 8 hours. It does not limit the handler or its jobs. The service ends the MicroVM at this timeout plus 5 minutes, capped at 8 hours. |
+| `idlePolicy` | No | Not set | Service idle policy. A session that suspends needs all three fields and `autoResumeEnabled: true`. |
+| `autoSuspendOnIdle` | No | `false` | Whether the worker suspends the MicroVM after no job has run for `autoSuspendIdleTime`. |
+| `autoSuspendIdleTime` | No | 60 seconds, or the session `timeout` when shorter | Idle time before the worker suspends. It must be at least 10 seconds and at most the session `timeout`. Set it only when `autoSuspendOnIdle` is `true`. |
+
+#### `MicrovmInvokeOptions`
+
+Each `vm.invoke` takes the `MicrovmRequestConfig` options plus:
+
+| Option | Required | Default | Meaning |
+|---|---|---|---|
+| `timeout` | Yes | None | Maximum time to wait for this job, at most 8 hours. It starts before delivery and includes a resume. |
+| `heartbeatTimeout` | No | No heartbeat timeout | Maximum time between heartbeats for this job. Set it on every job. |
+| `suspendAfter` | No | `false` | Whether the durable function suspends the MicroVM after this job's result arrives. Use it only on the job before a long wait. |
+
+### Examples
+
+- [Run one job](../../aws-durable-execution-sdk-js-examples/src/examples/microvm/run-job/microvm-run-job.ts).
+- [Run several jobs in one session](../../aws-durable-execution-sdk-js-examples/src/examples/microvm/session/microvm-session.ts).
+- [Suspend after one job and resume for a later job](../../aws-durable-execution-sdk-js-examples/src/examples/microvm/session-suspend-after/microvm-session-suspend-after.ts).
+
 ### How the job reaches the MicroVM
 
 The operation picks the delivery from the input size and the config:

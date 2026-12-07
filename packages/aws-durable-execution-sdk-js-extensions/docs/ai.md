@@ -42,6 +42,98 @@ export const handler = withDurableExecution(async (ticket, context) => {
 
 The first argument is the context that the call runs in. Inside a child context or a `map` item, pass that context. Call the factories once, when the module loads.
 
+## Configuration
+
+### `DeciderConfig`
+
+`decider(config)` accepts:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `endpoint` | `STRANDS_DECIDER_ENDPOINT` when neither `endpoint` nor `transport` is set | Full URL of the model's `POST /v1/systemone` route. It must be an absolute `http:` or `https:` URL without a user name or password. |
+| `headers` | None | Extra HTTP headers for `endpoint`, such as authorization. They are not used with `transport`. |
+| `model` | `strands-decider-latest` | Value of the request's `model` field. |
+| `transport` | None | Function that sends one request. It replaces `endpoint` and `headers`. Use an AWS transport or your own function. |
+| `threshold` | `0.5` | Probability at or above which `check` and `label` answer yes. |
+| `retryStrategy` | The core SDK's step default | Retry strategy for every operation from this factory. |
+
+The AWS transport configs are:
+
+| Transport | Options | Optional AWS SDK client |
+|---|---|---|
+| `agentCoreTransport(config)` | `runtimeArn` (required), `qualifier`, `client` | `@aws-sdk/client-bedrock-agentcore` |
+| `sageMakerTransport(config)` | `endpointName` (required), `client` | `@aws-sdk/client-sagemaker-runtime` |
+| `lambdaTransport(config)` | `functionName` (required), `qualifier` (defaults to `$LATEST`), `client` | `@aws-sdk/client-lambda` |
+
+A custom `DeciderTransport` receives the request and an optional `abortSignal`, and returns the model's JSON reply:
+
+```typescript
+import type { DeciderTransport } from "@aws/durable-execution-sdk-js-extensions/ai";
+
+const transport: DeciderTransport = async (request, { abortSignal }) => {
+  const response = await fetch("https://decider.example.com/v1/systemone", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(request),
+    signal: abortSignal,
+  });
+  return response.json();
+};
+
+const decide = decider({ transport });
+```
+
+### `LlmConfig`
+
+`llm(config)` accepts:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `transport` | `bedrockTransport()` | Function that sends one request to the model. |
+| `maxTokens` | `1024` | Reply limit in tokens for every `ask` call from this factory. |
+| `retryStrategy` | The core SDK's step default | Retry strategy for `ask`. |
+
+`bedrockTransport(config)` accepts `BedrockConfig`:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `modelId` | `DEFAULT_LLM_MODEL_ID` | Bedrock model ID or inference profile ID. The model must be available in the function's Region and account. |
+| `client` | A `BedrockRuntimeClient` | Client for Converse. Pass one to set a Region or a test fake. |
+| `temperature` | Not sent | Sampling temperature. Some newer models reject it. |
+| `system` | None | Extra instructions appended to the built-in system prompt of `ask`. |
+| `guardrail` | None | `{ identifier, version }` for a Bedrock guardrail. |
+
+A custom `LlmTransport` receives `{ system, prompt, maxTokens }` and an optional `abortSignal`. It returns `{ text, stopReason }`:
+
+```typescript
+const model = llm({
+  transport: async ({ system, prompt, maxTokens }, { abortSignal }) => {
+    const reply = await callMyModel({ system, prompt, maxTokens, signal: abortSignal });
+    return { text: reply.text, stopReason: reply.complete ? "end" : "max_tokens" };
+  },
+});
+```
+
+### Options for one call
+
+Every operation takes `AiCallOptions` as its last argument:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `name` | `decider.<operation>` or `llm.ask` | Durable step name. Changing it on an existing call breaks executions in flight. |
+
+`llm().ask` also takes `LlmCallOptions`, which extends `AiCallOptions`:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `maxTokens` | The factory's `maxTokens` | Reply limit for this call. |
+
+### Examples
+
+- [A decider custom transport](../../aws-durable-execution-sdk-js-examples/src/examples/ai/decider-custom-transport/decider-custom-transport.ts) runs without a model server.
+- [An LLM custom transport](../../aws-durable-execution-sdk-js-examples/src/examples/ai/llm-custom-transport/llm-custom-transport.ts) runs `ask` without Bedrock.
+- [Live tests](../src/ai/__tests__/live.test.ts) run against a real decision model server and Bedrock when `AI_LIVE=1`.
+
 ## `decider()`
 
 A decision model is not a large language model. It does not write text. It picks one of your options or rates on a scale, so its answer is always one of the options or a number in range.
