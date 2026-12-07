@@ -64,6 +64,26 @@ describe("ElasticExporter", () => {
     expect(init.headers.Authorization).toBe("Basic " + btoa("elastic:secret"));
   });
 
+  it.each([
+    { password: "p£", encoded: "ZWxhc3RpYzpwwqM=" },
+    { password: "密", encoded: "ZWxhc3RpYzrlr4Y=" },
+  ])(
+    "encodes a non-ASCII basic-auth password as UTF-8: $password",
+    async ({ password, encoded }) => {
+      const exporter = new ElasticExporter({
+        endpoint: "https://es.example.com",
+        auth: "basic",
+        username: "elastic",
+        password,
+      });
+
+      await exporter.export(makeRecord());
+
+      const [, init] = (global.fetch as Mock).mock.calls[0];
+      expect(init.headers.Authorization).toBe(`Basic ${encoded}`);
+    },
+  );
+
   it("throws when apiKey auth has no apiKey", () => {
     expect(() => new ElasticExporter({ endpoint: "https://es" })).toThrow(
       /requires apiKey/,

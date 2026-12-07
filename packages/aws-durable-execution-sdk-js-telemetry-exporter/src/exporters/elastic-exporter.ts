@@ -62,7 +62,7 @@ export class ElasticExporter implements TelemetryExporter {
           'ElasticExporter: auth "basic" requires username and password.',
         );
       }
-      this.authorization = `Basic ${btoa(`${config.username}:${config.password}`)}`;
+      this.authorization = `Basic ${Buffer.from(`${config.username}:${config.password}`, "utf8").toString("base64")}`;
     } else {
       if (!config.apiKey) {
         throw new Error('ElasticExporter: auth "apiKey" requires apiKey.');

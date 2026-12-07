@@ -812,6 +812,16 @@ The index is auto-created on first write. No manual index creation needed (unles
 
 **Network:** If the OpenSearch domain is in a VPC, your Lambda must be in the same VPC (or a peered one) with a security group allowing HTTPS to the domain.
 
+#### ElasticExporter
+
+**Resource:** An Elastic Cloud deployment or self-managed Elasticsearch cluster.
+
+**API key privileges:** Grant `create_doc` or `index` on the index. If Elasticsearch auto-creates the index on the first write, also grant `auto_configure` or `create_index`.
+
+**Network:** The Lambda needs network egress to the Elasticsearch endpoint.
+
+**`indexName`:** Use a literal regular index name or an alias. Do not use a data stream or a date-math expression: the name is placed in the URL path as given, and a data stream does not support the overwrite-by-id upsert.
+
 #### FirehoseExporter
 
 **Resource:** A Kinesis Data Firehose delivery stream configured with your target destination (S3, Redshift, Splunk, HTTP endpoint, etc.).
