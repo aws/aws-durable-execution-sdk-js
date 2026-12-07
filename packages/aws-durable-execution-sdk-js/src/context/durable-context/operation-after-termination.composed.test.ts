@@ -29,10 +29,9 @@ import {
   OperationType,
   WireOperation,
 } from "../../types/wire";
-import { CHECKPOINT_TERMINATION_COOLDOWN_MS } from "../../utils/constants/constants";
 
-// Longer than the cooldown, so the invocation suspends while the handler waits.
-const WAIT_OUTSIDE_OPERATION_MS = CHECKPOINT_TERMINATION_COOLDOWN_MS * 3 + 30;
+// Longer than one event-loop turn, so the invocation suspends while the handler waits.
+const WAIT_OUTSIDE_OPERATION_MS = 30;
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));

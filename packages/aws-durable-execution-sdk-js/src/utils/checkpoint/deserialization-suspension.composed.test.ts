@@ -5,12 +5,12 @@
  * The checkpoint manager suspends the invocation once no operation is EXECUTING and another
  * operation, here a pending callback, is waiting. Handlers used to mark an operation
  * COMPLETED before deserializing its result. While an async deserializer ran, the callback
- * was the only tracked operation, so the invocation suspended after the termination
- * cooldown. The next step, which in a real workflow submits the callback ID to an external
+ * was the only tracked operation, so the invocation suspended on the next event-loop turn.
+ * The next step, which in a real workflow submits the callback ID to an external
  * system, never ran in that invocation, and the callback could only time out.
  *
  * Every test here holds a callback pending, runs one operation whose deserializer takes
- * longer than the cooldown, and then runs a "submit" step. The step must run before the
+ * longer than one event-loop turn, and then runs a "submit" step. The step must run before the
  * invocation returns.
  *
  * CONTRACT TEST. These cases guard invariants listed in
@@ -38,15 +38,12 @@ import {
 } from "../../types/wire";
 import { Serdes } from "../serdes/serdes";
 import { SerdesFailedError } from "../../errors/serdes-errors/serdes-errors";
-import {
-  CHECKPOINT_SIZE_LIMIT_BYTES,
-  CHECKPOINT_TERMINATION_COOLDOWN_MS,
-} from "../constants/constants";
+import { CHECKPOINT_SIZE_LIMIT_BYTES } from "../constants/constants";
 import { DurableExecutionConfig } from "../../types/durable-execution";
 import { Context } from "aws-lambda";
 
-// Comfortably longer than the cooldown, so a premature suspension always wins the race.
-const DESERIALIZE_DELAY_MS = CHECKPOINT_TERMINATION_COOLDOWN_MS * 3 + 30;
+// Comfortably longer than one event-loop turn, so a premature suspension always wins the race.
+const DESERIALIZE_DELAY_MS = 30;
 
 const lambdaContext = {
   awsRequestId: "request-1",
@@ -88,8 +85,8 @@ const completedOp = (id: string, op: Partial<WireOperation>): WireOperation =>
   }) as unknown as WireOperation;
 
 /**
- * A fast step that completes first. Its COMPLETED transition arms the cooldown
- * timer just before the operation under test runs, which is what exposes an
+ * A fast step that completes first. Its COMPLETED transition schedules the termination
+ * check just before the operation under test runs, which is what exposes an
  * untracked deserialization on a replay path.
  */
 const completedFastStep = completedOp("2", {
@@ -483,8 +480,8 @@ describe("async deserialization with a pending callback", () => {
   });
 
   it("reports a deserializer that fails slowly instead of suspending", async () => {
-    // Before, the suspension won the race against a failure slower than the
-    // cooldown, so the invocation returned PENDING and the failure was lost.
+    // Before, the suspension won the race against a failure slower than one
+    // event-loop turn, so the invocation returned PENDING and the failure was lost.
     const failingSerdes: Serdes<string> = {
       serialize: async (value) => JSON.stringify(value),
       deserialize: async () => {

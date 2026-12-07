@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking.** The checkpoint manager no longer waits 3 ms before it suspends an idle
+  invocation. It now checks on the next event-loop turn. An `await` in handler code between two
+  operations can therefore suspend the invocation where a wait of up to 3 ms completed first.
+  Move work that must be recorded into a step.
+
 - **Breaking (experimental).** `@aws/durable-execution-sdk-js-extras` is renamed to
   `@aws/durable-execution-sdk-js-extensions`. Change `from "@aws/durable-execution-sdk-js-extras/..."`
   to `from "@aws/durable-execution-sdk-js-extensions/..."`. The subpaths and the exported names do
