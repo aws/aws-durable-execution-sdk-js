@@ -586,7 +586,7 @@ Per-exporter defaults (override via each exporter's `maxRecordSizeBytes`):
 | DynamoDB                                      | 400 KB  |
 | Aurora, Redshift, Firehose, OTel              | 1 MB    |
 | S3                                            | 5 MB    |
-| OpenSearch                                    | 10 MB   |
+| OpenSearch, Elastic                           | 10 MB   |
 | HTTP, File                                    | none¹   |
 
 ¹ No default — truncation is disabled unless you set `maxRecordSizeBytes`.
@@ -604,6 +604,7 @@ Per-exporter defaults (override via each exporter's `maxRecordSizeBytes`):
 | `AuroraExporter`         | Aurora MySQL/PostgreSQL         | Yes (UPSERT)  | SQL              | Cluster + Data API | Relational queries, joins           |
 | `RedshiftExporter`       | Amazon Redshift                 | Yes (MERGE)   | SQL              | Cluster/Serverless | Large-scale analytics               |
 | `OpenSearchExporter`     | Amazon OpenSearch               | Yes (by \_id) | Full-text / DSL  | Domain             | Search, dashboards                  |
+| `ElasticExporter`        | Elastic (Cloud or self-managed) | Yes (by \_id) | Full-text / DSL  | Deployment         | Search, Kibana dashboards           |
 | `FirehoseExporter`       | Kinesis Firehose → anywhere     | N/A           | Depends on dest. | Delivery stream    | Fan-out to S3/Redshift/Splunk       |
 | `EventBridgeExporter`    | Amazon EventBridge              | N/A           | Rules/patterns   | Event bus          | Event-driven reactions              |
 | `SQSExporter`            | Amazon SQS                      | N/A           | Consumer         | Queue              | Decoupled processing                |
@@ -1312,6 +1313,50 @@ const telemetry2 = durableExecutionTelemetry({
 **IAM required (SigV4):** `es:ESHttpPut` on the domain.
 
 **When to use:** Full-text search across executions, OpenSearch Dashboards/Kibana visualizations, complex filtering.
+
+---
+
+### ElasticExporter
+
+Indexes records to Elastic (Elastic Cloud Hosted, Elastic Cloud Serverless, or self-managed Elasticsearch) with the Index API. It does not use AWS SigV4.
+
+```typescript
+import {
+  durableExecutionTelemetry,
+  ElasticExporter,
+} from "@aws/durable-execution-sdk-js-telemetry-exporter";
+
+// API key (default). apiKey is the base64 "encoded" value from POST /_security/api_key.
+const telemetry = durableExecutionTelemetry({
+  exporters: [
+    new ElasticExporter({
+      endpoint: "https://my-deployment.es.us-west-2.aws.elastic-cloud.com",
+      indexName: "durable-execution-telemetry", // optional (default)
+      apiKey: process.env.ELASTIC_API_KEY!,
+    }),
+  ],
+});
+
+// Basic auth (self-managed)
+const telemetry2 = durableExecutionTelemetry({
+  exporters: [
+    new ElasticExporter({
+      endpoint: "https://elastic.internal:9200",
+      auth: "basic",
+      username: "elastic",
+      password: process.env.ELASTIC_PASSWORD!,
+    }),
+  ],
+});
+```
+
+The constructor throws if the credentials for the chosen `auth` are missing.
+
+**Upsert behavior:** Document `_id` = `executionArn` — updates overwrite.
+
+**Not included:** index creation, templates, lifecycle policies, retries and batching. The index is created on first write with Elasticsearch's dynamic mapping.
+
+**When to use:** Elastic users who want full-text search across executions and Kibana dashboards.
 
 ---
 
