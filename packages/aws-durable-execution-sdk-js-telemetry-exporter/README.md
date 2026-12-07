@@ -1366,6 +1366,17 @@ The constructor throws if the credentials for the chosen `auth` are missing.
 
 **Not included:** index creation, templates, lifecycle policies, retries and batching. The index is created on first write with Elasticsearch's dynamic mapping.
 
+**Querying by execution ARN:** Elasticsearch dynamically maps `executionArn` as `text` with a `keyword` subfield. Use `executionArn.keyword` for exact-match queries and aggregations:
+
+```json
+GET durable-execution-telemetry/_search
+{
+  "query": { "term": { "executionArn.keyword": "arn:aws:lambda:us-east-1:123456789012:function:order-processor:durable-execution/abc123/inv456" } }
+}
+```
+
+For a stable mapping, create an index template mapping `executionArn` as `keyword` before the first export.
+
 **When to use:** Elastic users who want full-text search across executions and Kibana dashboards.
 
 ---
