@@ -106,7 +106,7 @@ The default strategy allows 5 attempts. It retries throttling, server-side, stat
 
 Both API calls stop 10 seconds before the Lambda invocation times out. A later attempt runs in a new invocation. Each call needs at least 11 seconds left in the invocation when its step starts. Earlier work in the same invocation uses part of the function timeout. So set the function timeout to 11 seconds plus the time of the work before the request and stop steps. With less time left, the step makes no call and fails with a retryable `TimeoutError`.
 
-`InvokeAgentRuntime` has no idempotency token. A retried request step can deliver the same job again. The worker remembers the last 1,000 callback IDs in its process, so it does not run a repeated job. A new process does not know those IDs. After the worker or runtime instance is replaced, a repeated delivery can run the job again. So make job side effects safe to repeat.
+`InvokeAgentRuntime` has no idempotency token. A retried request step can deliver the same job again. The worker remembers the last 1,000 callback IDs in its process, so it does not run a repeated job. It forgets the oldest ID when a newer job arrives after that. A new process does not know any earlier IDs. So a repeated delivery can run the job again after at least 1,000 newer jobs, or after the worker or runtime instance is replaced. So make job side effects safe to repeat.
 
 The agent must answer `{"accepted": true}` at once and run the job in the background. Any other answer fails delivery without a retry. The error includes at most 256 characters of the answer.
 
@@ -250,7 +250,7 @@ DurableOperationError            (core SDK)
 | Error | When |
 |---|---|
 | `AgentcoreDeliveryError` | `InvokeAgentRuntime` failed after all retries, or the agent did not answer `{"accepted": true}`. |
-| `AgentcoreJobFailedError` | The agent reported a failure through `SendDurableExecutionCallbackFailure`. The message includes the job's error type. |
+| `AgentcoreJobFailedError` | The agent reported a failure through `SendDurableExecutionCallbackFailure`. The message includes the job's error type when that type is not `Error`. |
 | `AgentcoreTimeoutError` | No result arrived within `timeout`, or no heartbeat arrived within `heartbeatTimeout`. A job whose instance stopped during the job can end this way. |
 
 ```typescript
