@@ -104,7 +104,7 @@ The request and stop steps use the same two-tier retry model as the MicroVM oper
 
 The default strategy allows 5 attempts. It retries throttling, server-side, state-conflict, connection, and timeout errors, and any error that the AWS SDK marks as retryable. `retryStrategy` replaces it. To use the default explicitly, import `defaultMicrovmRetryStrategy` from `@aws/durable-execution-sdk-js-extensions/compute/microvm`.
 
-Both API calls stop 10 seconds before the Lambda invocation times out. A later attempt runs in a new invocation. Set the function timeout to at least 11 seconds. With less time left, the request and stop steps make no call and fail with a retryable `TimeoutError`.
+Both API calls stop 10 seconds before the Lambda invocation times out. A later attempt runs in a new invocation. Each call needs at least 11 seconds left in the invocation when its step starts. Earlier work in the same invocation uses part of the function timeout. So set the function timeout to 11 seconds plus the time of the work before the request and stop steps. With less time left, the step makes no call and fails with a retryable `TimeoutError`.
 
 `InvokeAgentRuntime` has no idempotency token. A retried request step can deliver the same job again. The worker remembers the last 1,000 callback IDs in its process, so it does not run a repeated job. A new process does not know those IDs. After the worker or runtime instance is replaced, a repeated delivery can run the job again. So make job side effects safe to repeat.
 
@@ -274,7 +274,7 @@ try {
 }
 ```
 
-The error classes are restored from checkpoints on replay. For `agentcore`, an invalid name, runtime ARN, timeout, heartbeat timeout, or input throws before any durable operation starts. For `agentcoreSession`, only the name and runtime ARN are checked before the session starts. Each `session.invoke` checks its own timeout, heartbeat timeout, input, and `AWS_REGION`, and rejects inside the handler.
+The error classes are restored from checkpoints on replay. For `agentcore`, an empty name, a missing or non-string runtime ARN, an invalid timeout or heartbeat timeout, or an input that cannot be encoded throws before any durable operation starts. The operation does not check the ARN format. A malformed ARN fails later, in the request step. For `agentcoreSession`, only the name and the type of the runtime ARN are checked before the session starts. Each `session.invoke` checks its own timeout, heartbeat timeout, input, and `AWS_REGION`, and rejects inside the handler.
 
 ## Inputs, results, and limits
 
@@ -285,7 +285,7 @@ The error classes are restored from checkpoints on replay. For `agentcore`, an i
 - `timeout` must fit the agent runtime's `maxLifetime`.
 - The agent's result must be JSON-serializable and fit the durable callback checkpoint limit.
 - The session handler's return value must be JSON-serializable and fit the child context checkpoint limit.
-- The function timeout must be at least 11 seconds for the request and stop calls.
+- At least 11 seconds must be left in the invocation when each request or stop step starts.
 - The worker accepts a job only when its document matches the AgentCore worker contract. See the [compute worker documentation](../../aws-durable-execution-sdk-js-compute-worker/README.md#run-a-job-in-agentcore-runtime).
 
 ## Permissions
@@ -308,7 +308,7 @@ A missing `StopRuntimeSession` permission does not fail the operation. The opera
 ## Best practices
 
 1. Set `heartbeatTimeout` on every job. Use at least 30 seconds so it covers request retries and a cold session start.
-2. Set the function timeout to at least 11 seconds. Add time for the rest of the invocation's work.
+2. Leave at least 11 seconds in the invocation when each request or stop step starts. Set the function timeout to 11 seconds plus the time of the work before those steps.
 3. Set each job's `timeout` within the runtime's `maxLifetime`.
 4. Invoke the durable function through a published version or an alias, not `$LATEST`. Every replay then uses the same code and environment.
 5. Keep job input and handler results JSON-serializable and the same on every replay.

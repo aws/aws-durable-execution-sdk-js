@@ -122,7 +122,7 @@ createServer(listener).listen(8080);
 
 ### Suspend when idle
 
-A session with `autoSuspendOnIdle: true` makes the worker suspend its own MicroVM after the idle time without a job. The worker never suspends during a job. The SDK never calls `ResumeMicrovm`. The service resumes the MicroVM on the next job request only when the session sets `idlePolicy.autoResumeEnabled`. See [Suspend a MicroVM between jobs](../aws-durable-execution-sdk-js-extensions#suspend-a-microvm-between-jobs).
+A session with `autoSuspendOnIdle: true` makes the worker suspend its own MicroVM after the idle time without a job. The worker never suspends during a job. The SDK never calls `ResumeMicrovm`. The service resumes the MicroVM on the next job request only when the session sets `idlePolicy.autoResumeEnabled`. See [Suspend a MicroVM between jobs](../aws-durable-execution-sdk-js-extensions/docs/microvm.md#suspending-the-microvm-between-jobs).
 
 ### Permissions
 

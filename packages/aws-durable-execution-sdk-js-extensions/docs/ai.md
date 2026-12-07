@@ -263,7 +263,7 @@ Every error class extends `AiError`, which extends the SDK's `DurableOperationEr
 
 | Error | When |
 |---|---|
-| `DeciderError` | The decision model cannot be reached, its reply cannot be read, or it answers with an HTTP error (including 422 for an input that is too long). `status` holds the HTTP status. |
+| `DeciderError` | With `endpoint`, the decision model cannot be reached, its reply cannot be read, or it answers with an HTTP error. With an AWS transport, the model host reports an error: a SageMaker `ModelError`, an AgentCore Runtime HTTP error, or a Lambda function error. A refused input is status 422. `status` holds the HTTP status when there is one. A failed AWS SDK call itself, such as a connection error or access denied, is not converted and rejects with `StepError`. |
 | `DeciderInvalidResponseError` | The decision model's reply is not JSON, has the wrong shape, or has a value out of range |
 | `LlmMaxTokensError` | The `ask` reply stops at `maxTokens` |
 | `LlmStoppedError` | The `ask` reply stops for another reason, such as a guardrail that intervened. Its `stopReason` says why. |

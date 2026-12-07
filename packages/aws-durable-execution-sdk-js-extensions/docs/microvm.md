@@ -1,5 +1,7 @@
 # MicroVM operations reference
 
+> **Experimental.** Every API in this subpath is experimental. It may change or be removed in a future release, without a major version bump.
+
 Detailed behavior of `microvm` and `microvmSession` from `@aws/durable-execution-sdk-js-extensions/compute/microvm`. For a quick start, see the [package README](../README.md).
 
 ## `microvm`: run a job in an AWS Lambda MicroVM
