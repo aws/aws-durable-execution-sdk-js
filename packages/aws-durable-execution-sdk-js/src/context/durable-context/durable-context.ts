@@ -237,13 +237,14 @@ export class DurableContextImpl<Logger extends DurableLogger>
       return true;
     }
 
-    if (activeContext.contextId === "root") {
-      return this.durableExecutionMode === DurableExecutionMode.ExecutionMode;
-    }
-
-    return (
-      activeContext.durableExecutionMode === DurableExecutionMode.ExecutionMode
-    );
+    // While this context's own function runs, its mode changes as it moves from
+    // replay to execution, so read it here. Another active context, such as a
+    // step, records its own mode.
+    const mode =
+      activeContext.contextId === (this._stepPrefix ?? "root")
+        ? this.durableExecutionMode
+        : activeContext.durableExecutionMode;
+    return mode === DurableExecutionMode.ExecutionMode;
   }
 
   private createModeAwareLogger(logger: Logger): DurableContextLogger<Logger> {
