@@ -32,6 +32,9 @@ export interface ElasticExporterConfig {
   /** Password for basic auth. Required if auth is "basic". */
   password?: string;
 
+  /** Request timeout in milliseconds. Default: 10000 (10s). */
+  timeoutMs?: number;
+
   /** Max serialized record size before truncation. Default: 10_000_000. */
   maxRecordSizeBytes?: number;
 }
@@ -48,12 +51,14 @@ export interface ElasticExporterConfig {
 export class ElasticExporter implements TelemetryExporter {
   private readonly endpoint: string;
   private readonly indexName: string;
+  private readonly timeoutMs: number;
   readonly maxRecordSizeBytes: number;
   #authorization: string;
 
   constructor(config: ElasticExporterConfig) {
     this.endpoint = config.endpoint.replace(/\/$/, "");
     this.indexName = config.indexName ?? "durable-execution-telemetry";
+    this.timeoutMs = config.timeoutMs ?? 10_000;
     this.maxRecordSizeBytes = config.maxRecordSizeBytes ?? 10_000_000;
 
     if ((config.auth ?? "apiKey") === "basic") {
@@ -85,20 +90,28 @@ export class ElasticExporter implements TelemetryExporter {
         "Elastic request could not be built: the Authorization header value is not valid in an HTTP header",
       );
     }
-    const response = await fetch(
-      `${this.endpoint}/${this.indexName}/_doc/${docId}`,
-      {
-        method: "PUT",
-        headers,
-        body: JSON.stringify(record),
-      },
-    );
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
-    if (!response.ok) {
-      const detail = await response.text().catch(() => "");
-      throw new Error(
-        `Elastic index failed: ${response.status} ${response.statusText}${detail ? ` — ${detail.slice(0, 500)}` : ""}`,
+    try {
+      const response = await fetch(
+        `${this.endpoint}/${this.indexName}/_doc/${docId}`,
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify(record),
+          signal: controller.signal,
+        },
       );
+
+      if (!response.ok) {
+        const detail = await response.text().catch(() => "");
+        throw new Error(
+          `Elastic index failed: ${response.status} ${response.statusText}${detail ? ` — ${detail.slice(0, 500)}` : ""}`,
+        );
+      }
+    } finally {
+      clearTimeout(timer);
     }
   }
 

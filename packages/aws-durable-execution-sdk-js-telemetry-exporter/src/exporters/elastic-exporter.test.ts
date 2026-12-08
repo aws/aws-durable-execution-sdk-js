@@ -245,6 +245,54 @@ describe("ElasticExporter", () => {
     await expect(exporter.export(makeRecord())).rejects.toBe(networkError);
   });
 
+  it("aborts a request that gets no response within timeoutMs", async () => {
+    let signal: AbortSignal | undefined;
+    (global.fetch as Mock).mockImplementation(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          signal = init.signal as AbortSignal;
+          signal.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        }),
+    );
+    const exporter = new ElasticExporter({
+      endpoint: "https://es",
+      apiKey: "k",
+      timeoutMs: 20,
+    });
+
+    await expect(exporter.export(makeRecord())).rejects.toThrow(/aborted/);
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("defaults the request timeout to 10 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      (global.fetch as Mock).mockImplementation(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            signal = init.signal as AbortSignal;
+            signal.addEventListener("abort", () => reject(new Error("abort")));
+          }),
+      );
+      const exporter = new ElasticExporter({
+        endpoint: "https://es",
+        apiKey: "k",
+      });
+      const result = exporter.export(makeRecord()).catch((e) => e);
+
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signal?.aborted).toBe(true);
+      expect(await result).toBeInstanceOf(Error);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("flush resolves without requests", async () => {
     const exporter = new ElasticExporter({
       endpoint: "https://es",

@@ -818,6 +818,8 @@ The index is auto-created on first write. No manual index creation needed (unles
 
 **API key privileges:** Grant `index` (or `write`) on the index. `create_doc` is not enough: the exporter writes with `PUT {index}/_doc/{id}`, which overwrites an existing document. If Elasticsearch auto-creates the index on the first write, also grant `auto_configure` or `create_index`.
 
+**Index template:** Create the index template from the ElasticExporter reference section before the first export. Without it, records whose `input`, `output` or operation results change type are rejected and dropped.
+
 **Network:** The Lambda needs network egress to the Elasticsearch endpoint.
 
 **`indexName`:** Use a literal regular index name or an alias. Do not use a data stream or a date-math expression: the name is placed in the URL path as given, and a data stream does not support the overwrite-by-id upsert. The name must not contain `/`, `?`, or `#`.
@@ -1368,18 +1370,135 @@ The constructor throws if the credentials for the chosen `auth` are missing. It 
 
 **Upsert behavior:** Document `_id` = `executionArn` — updates overwrite.
 
-**Not included:** index creation, templates, lifecycle policies, retries and batching. The index is created on first write with Elasticsearch's dynamic mapping.
+**Request timeout:** `timeoutMs` (default `10000`) aborts a request that gets no response, so an unresponsive Elasticsearch cannot block the end of an invocation. The export then fails with an `AbortError`.
 
-**Querying by execution ARN:** Elasticsearch dynamically maps `executionArn` as `text` with a `keyword` subfield. Use `executionArn.keyword` for exact-match queries and aggregations:
+**Not included:** index creation, lifecycle policies, retries and batching.
+
+**Index template (required):** Create this index template before the first export. `input`, `output` and `operations[].result` hold arbitrary JSON. Without the template, Elasticsearch dynamic mapping fixes each field's type from its first value. A later record whose `input`, `output` or operation result has another type (string, object, number) is rejected with a 400 error and dropped. The template sets `"dynamic": false`, maps the known scalar fields explicitly, and keeps every other field in `_source` without indexing it, so its type can vary.
+
+```json
+PUT _index_template/durable-execution-telemetry
+{
+  "index_patterns": [
+    "durable-execution-telemetry*"
+  ],
+  "priority": 100,
+  "template": {
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "recordType": {
+          "type": "keyword"
+        },
+        "schemaVersion": {
+          "type": "keyword"
+        },
+        "emittedAt": {
+          "type": "date"
+        },
+        "executionArn": {
+          "type": "keyword"
+        },
+        "executionName": {
+          "type": "keyword"
+        },
+        "functionName": {
+          "type": "keyword"
+        },
+        "functionQualifier": {
+          "type": "keyword"
+        },
+        "region": {
+          "type": "keyword"
+        },
+        "accountId": {
+          "type": "keyword"
+        },
+        "status": {
+          "type": "keyword"
+        },
+        "startTime": {
+          "type": "date"
+        },
+        "endTime": {
+          "type": "date"
+        },
+        "durationMs": {
+          "type": "long"
+        },
+        "error": {
+          "properties": {
+            "name": {
+              "type": "keyword"
+            },
+            "message": {
+              "type": "text"
+            }
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "operations": {
+          "properties": {
+            "id": {
+              "type": "keyword"
+            },
+            "name": {
+              "type": "keyword"
+            },
+            "type": {
+              "type": "keyword"
+            },
+            "subType": {
+              "type": "keyword"
+            },
+            "parentId": {
+              "type": "keyword"
+            },
+            "status": {
+              "type": "keyword"
+            },
+            "startTime": {
+              "type": "date"
+            },
+            "endTime": {
+              "type": "date"
+            },
+            "durationMs": {
+              "type": "long"
+            },
+            "attempt": {
+              "type": "long"
+            },
+            "error": {
+              "properties": {
+                "name": {
+                  "type": "keyword"
+                },
+                "message": {
+                  "type": "text"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+The template applies to indices named `durable-execution-telemetry*`. If you set another `indexName`, change `index_patterns` to match it.
+
+**Querying by execution ARN:** With the template, `executionArn` is a `keyword` field. Use it directly for exact-match queries and aggregations:
 
 ```json
 GET durable-execution-telemetry/_search
 {
-  "query": { "term": { "executionArn.keyword": "arn:aws:lambda:us-east-1:123456789012:function:order-processor:durable-execution/abc123/inv456" } }
+  "query": { "term": { "executionArn": "arn:aws:lambda:us-east-1:123456789012:function:order-processor:durable-execution/abc123/inv456" } }
 }
 ```
-
-For a stable mapping, create an index template mapping `executionArn` as `keyword` before the first export.
 
 **When to use:** Elastic users who want full-text search across executions and Kibana dashboards.
 
