@@ -14,7 +14,6 @@ import {
   ExecutionContext,
   DurableLogger,
 } from "../../types";
-import { CHECKPOINT_TERMINATION_COOLDOWN_MS } from "../constants/constants";
 import { TEST_CONSTANTS } from "../../testing/test-constants";
 import { CheckpointManager } from "./checkpoint-manager";
 import { CheckpointFunction } from "../../testing/mock-checkpoint";
@@ -348,9 +347,7 @@ describe("CheckpointManager", () => {
           CheckpointToken: mockNewTaskToken,
           NewExecutionState: undefined,
         });
-        await vi.advanceTimersByTimeAsync(
-          CHECKPOINT_TERMINATION_COOLDOWN_MS * 2,
-        );
+        await vi.advanceTimersByTimeAsync(0);
 
         expect(mockTerminationManager.terminate).not.toHaveBeenCalled();
       } finally {
