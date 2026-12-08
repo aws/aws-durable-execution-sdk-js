@@ -122,7 +122,7 @@ createServer(listener).listen(8080);
 
 ### Suspend when idle
 
-A session with `autoSuspendOnIdle: true` makes the worker suspend its own MicroVM after the idle time without a job. The worker never suspends during a job. The SDK never calls `ResumeMicrovm`. The service resumes the MicroVM on the next job request only when the session sets `idlePolicy.autoResumeEnabled`. See [Suspend a MicroVM between jobs](../aws-durable-execution-sdk-js-extensions#suspend-a-microvm-between-jobs).
+A session with `autoSuspendOnIdle: true` makes the worker suspend its own MicroVM after the idle time without a job. The worker never suspends during a job. The SDK never calls `ResumeMicrovm`. The service resumes the MicroVM on the next job request only when the session sets `idlePolicy.autoResumeEnabled`. See [Suspend a MicroVM between jobs](../aws-durable-execution-sdk-js-extensions/docs/microvm.md#suspending-the-microvm-between-jobs).
 
 ### Permissions
 
@@ -134,7 +134,7 @@ A session with `autoSuspendOnIdle: true` also needs `lambda:SuspendMicrovm` on t
 
 > **Experimental.** The `agentcore` subpath is experimental, like `microvm`.
 
-The `@aws/durable-execution-sdk-js-compute-worker/agentcore` subpath runs the jobs of the [`agentcore` operation](../aws-durable-execution-sdk-js-extensions#run-a-job-in-agentcore-runtime) inside an Amazon Bedrock AgentCore Runtime agent. It implements the AgentCore HTTP contract itself and adds no dependency.
+The `@aws/durable-execution-sdk-js-compute-worker/agentcore` subpath runs the jobs of the [`agentcore` operation](../aws-durable-execution-sdk-js-extensions/docs/agentcore.md) inside an Amazon Bedrock AgentCore Runtime agent. It implements the AgentCore HTTP contract itself and adds no dependency.
 
 This section uses three AgentCore terms:
 
@@ -195,7 +195,7 @@ The state lasts only as long as the runtime instance. The instance ends when the
 
 The worker starts each job when it arrives, also while another job of the session runs. The jobs then share the files and the memory. So keep shared state safe for parallel jobs, or send the jobs one at a time.
 
-See [Run a job in AgentCore Runtime](../aws-durable-execution-sdk-js-extensions#run-a-job-in-agentcore-runtime) for the durable function side.
+See [Run a job in AgentCore Runtime](../aws-durable-execution-sdk-js-extensions/docs/agentcore.md) for the durable function side.
 
 ### Rules for AgentCore jobs
 
