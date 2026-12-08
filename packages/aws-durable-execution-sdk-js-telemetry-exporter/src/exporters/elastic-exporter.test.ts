@@ -29,8 +29,8 @@ describe("ElasticExporter", () => {
       `https://es.example.com/durable-execution-telemetry/_doc/${encodeURIComponent(ARN)}`,
     );
     expect(init.method).toBe("PUT");
-    expect(init.headers.Authorization).toBe("ApiKey abc123");
-    expect(init.headers["Content-Type"]).toBe("application/json");
+    expect(init.headers.get("Authorization")).toBe("ApiKey abc123");
+    expect(init.headers.get("Content-Type")).toBe("application/json");
     expect(JSON.parse(init.body).executionArn).toBe(ARN);
   });
 
@@ -62,7 +62,9 @@ describe("ElasticExporter", () => {
     await exporter.export(makeRecord());
 
     const [, init] = (global.fetch as Mock).mock.calls[0];
-    expect(init.headers.Authorization).toBe("Basic " + btoa("elastic:secret"));
+    expect(init.headers.get("Authorization")).toBe(
+      "Basic " + btoa("elastic:secret"),
+    );
   });
 
   it("does not expose the API key to JSON.stringify or util.inspect", async () => {
@@ -77,7 +79,7 @@ describe("ElasticExporter", () => {
 
     await exporter.export(makeRecord());
     const [, init] = (global.fetch as Mock).mock.calls[0];
-    expect(init.headers.Authorization).toBe(`ApiKey ${apiKey}`);
+    expect(init.headers.get("Authorization")).toBe(`ApiKey ${apiKey}`);
   });
 
   it("does not expose the basic password to JSON.stringify or util.inspect", async () => {
@@ -99,7 +101,7 @@ describe("ElasticExporter", () => {
 
     await exporter.export(makeRecord());
     const [, init] = (global.fetch as Mock).mock.calls[0];
-    expect(init.headers.Authorization).toBe(`Basic ${encoded}`);
+    expect(init.headers.get("Authorization")).toBe(`Basic ${encoded}`);
   });
 
   it.each([
@@ -118,7 +120,7 @@ describe("ElasticExporter", () => {
       await exporter.export(makeRecord());
 
       const [, init] = (global.fetch as Mock).mock.calls[0];
-      expect(init.headers.Authorization).toBe(`Basic ${encoded}`);
+      expect(init.headers.get("Authorization")).toBe(`Basic ${encoded}`);
     },
   );
 
@@ -192,6 +194,55 @@ describe("ElasticExporter", () => {
     await expect(exporter.export(makeRecord())).rejects.toThrow(
       /^Elastic index failed: 500 Server Error$/,
     );
+  });
+
+  it.each(["SEC\nRETKEY", "SEC\u0000RETKEY"])(
+    "hides an invalid API key in the header error: %j",
+    async (apiKey) => {
+      const exporter = new ElasticExporter({
+        endpoint: "https://es.example.com",
+        apiKey,
+      });
+
+      const error = await exporter.export(makeRecord()).catch((e) => e);
+
+      expect(error).toBeInstanceOf(Error);
+      expect(error.message).toBe(
+        "Elastic request could not be built: the Authorization header value is not valid in an HTTP header",
+      );
+      expect(error.cause).toBeUndefined();
+      for (const text of [String(error), error.stack, inspect(error)]) {
+        expect(text).not.toContain("RETKEY");
+      }
+      expect(global.fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sends a basic password containing a newline base64-encoded", async () => {
+    const exporter = new ElasticExporter({
+      endpoint: "https://es.example.com",
+      auth: "basic",
+      username: "elastic",
+      password: "SEC\nRETKEY",
+    });
+
+    await exporter.export(makeRecord());
+
+    const [, init] = (global.fetch as Mock).mock.calls[0];
+    expect(init.headers.get("Authorization")).toBe(
+      `Basic ${Buffer.from("elastic:SEC\nRETKEY", "utf8").toString("base64")}`,
+    );
+  });
+
+  it("propagates network errors from fetch unchanged", async () => {
+    const networkError = new TypeError("fetch failed");
+    (global.fetch as Mock).mockRejectedValue(networkError);
+    const exporter = new ElasticExporter({
+      endpoint: "https://es",
+      apiKey: "k",
+    });
+
+    await expect(exporter.export(makeRecord())).rejects.toBe(networkError);
   });
 
   it("flush resolves without requests", async () => {

@@ -73,14 +73,23 @@ export class ElasticExporter implements TelemetryExporter {
 
   async export(record: DurableExecutionTelemetryRecord): Promise<void> {
     const docId = encodeURIComponent(record.executionArn);
+    let headers: Headers;
+    try {
+      headers = new Headers({
+        "Content-Type": "application/json",
+        Authorization: this.#authorization,
+      });
+    } catch {
+      // The runtime's error quotes the header value, so do not chain it.
+      throw new Error(
+        "Elastic request could not be built: the Authorization header value is not valid in an HTTP header",
+      );
+    }
     const response = await fetch(
       `${this.endpoint}/${this.indexName}/_doc/${docId}`,
       {
         method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: this.#authorization,
-        },
+        headers,
         body: JSON.stringify(record),
       },
     );
