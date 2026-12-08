@@ -7,6 +7,10 @@ if (!handlerFile) {
   console.error("Usage: node package.js <handler-file>");
   process.exit(1);
 }
+if (path.basename(handlerFile) !== handlerFile) {
+  console.error("Error: <handler-file> must be a file name, not a path");
+  process.exit(1);
+}
 
 // Extract just the file name without .handler suffix
 const fileName = handlerFile.replace(".handler", "");
