@@ -1,4 +1,5 @@
 import { vi, describe, it, expect, beforeEach, type Mock } from "vitest";
+import { inspect } from "node:util";
 import { ElasticExporter } from "./elastic-exporter";
 import { makeRecord } from "../test-utils/make-record";
 
@@ -62,6 +63,43 @@ describe("ElasticExporter", () => {
 
     const [, init] = (global.fetch as Mock).mock.calls[0];
     expect(init.headers.Authorization).toBe("Basic " + btoa("elastic:secret"));
+  });
+
+  it("does not expose the API key to JSON.stringify or util.inspect", async () => {
+    const apiKey = "super-secret-api-key";
+    const exporter = new ElasticExporter({
+      endpoint: "https://es.example.com",
+      apiKey,
+    });
+
+    expect(JSON.stringify(exporter)).not.toContain(apiKey);
+    expect(inspect(exporter)).not.toContain(apiKey);
+
+    await exporter.export(makeRecord());
+    const [, init] = (global.fetch as Mock).mock.calls[0];
+    expect(init.headers.Authorization).toBe(`ApiKey ${apiKey}`);
+  });
+
+  it("does not expose the basic password to JSON.stringify or util.inspect", async () => {
+    const password = "super-secret-password";
+    const exporter = new ElasticExporter({
+      endpoint: "https://es.example.com",
+      auth: "basic",
+      username: "elastic",
+      password,
+    });
+
+    const encoded = Buffer.from(`elastic:${password}`, "utf8").toString(
+      "base64",
+    );
+    expect(JSON.stringify(exporter)).not.toContain(password);
+    expect(JSON.stringify(exporter)).not.toContain(encoded);
+    expect(inspect(exporter)).not.toContain(password);
+    expect(inspect(exporter)).not.toContain(encoded);
+
+    await exporter.export(makeRecord());
+    const [, init] = (global.fetch as Mock).mock.calls[0];
+    expect(init.headers.Authorization).toBe(`Basic ${encoded}`);
   });
 
   it.each([

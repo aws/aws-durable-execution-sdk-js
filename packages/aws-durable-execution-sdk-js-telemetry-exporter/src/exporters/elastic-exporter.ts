@@ -48,8 +48,8 @@ export interface ElasticExporterConfig {
 export class ElasticExporter implements TelemetryExporter {
   private readonly endpoint: string;
   private readonly indexName: string;
-  private readonly authorization: string;
   readonly maxRecordSizeBytes: number;
+  #authorization: string;
 
   constructor(config: ElasticExporterConfig) {
     this.endpoint = config.endpoint.replace(/\/$/, "");
@@ -62,12 +62,12 @@ export class ElasticExporter implements TelemetryExporter {
           'ElasticExporter: auth "basic" requires username and password.',
         );
       }
-      this.authorization = `Basic ${Buffer.from(`${config.username}:${config.password}`, "utf8").toString("base64")}`;
+      this.#authorization = `Basic ${Buffer.from(`${config.username}:${config.password}`, "utf8").toString("base64")}`;
     } else {
       if (!config.apiKey) {
         throw new Error('ElasticExporter: auth "apiKey" requires apiKey.');
       }
-      this.authorization = `ApiKey ${config.apiKey}`;
+      this.#authorization = `ApiKey ${config.apiKey}`;
     }
   }
 
@@ -79,7 +79,7 @@ export class ElasticExporter implements TelemetryExporter {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          Authorization: this.authorization,
+          Authorization: this.#authorization,
         },
         body: JSON.stringify(record),
       },

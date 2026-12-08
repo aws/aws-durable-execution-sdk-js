@@ -816,11 +816,11 @@ The index is auto-created on first write. No manual index creation needed (unles
 
 **Resource:** An Elastic Cloud deployment or self-managed Elasticsearch cluster.
 
-**API key privileges:** Grant `create_doc` or `index` on the index. If Elasticsearch auto-creates the index on the first write, also grant `auto_configure` or `create_index`.
+**API key privileges:** Grant `index` (or `write`) on the index. `create_doc` is not enough: the exporter writes with `PUT {index}/_doc/{id}`, which overwrites an existing document. If Elasticsearch auto-creates the index on the first write, also grant `auto_configure` or `create_index`.
 
 **Network:** The Lambda needs network egress to the Elasticsearch endpoint.
 
-**`indexName`:** Use a literal regular index name or an alias. Do not use a data stream or a date-math expression: the name is placed in the URL path as given, and a data stream does not support the overwrite-by-id upsert.
+**`indexName`:** Use a literal regular index name or an alias. Do not use a data stream or a date-math expression: the name is placed in the URL path as given, and a data stream does not support the overwrite-by-id upsert. The name must not contain `/`, `?`, or `#`.
 
 #### FirehoseExporter
 
@@ -1360,7 +1360,11 @@ const telemetry2 = durableExecutionTelemetry({
 });
 ```
 
-The constructor throws if the credentials for the chosen `auth` are missing.
+The constructor throws if the credentials for the chosen `auth` are missing. It does not validate the other config values:
+
+- `endpoint` must be a valid `http(s)` URL.
+- `indexName` must be a literal valid Elasticsearch index or alias name, with no `/`, `?`, or `#`. Data streams and date-math expressions are not supported.
+- `maxRecordSizeBytes` must be positive.
 
 **Upsert behavior:** Document `_id` = `executionArn` — updates overwrite.
 
