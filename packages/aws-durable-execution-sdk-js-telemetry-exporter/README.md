@@ -1429,7 +1429,8 @@ PUT _index_template/durable-execution-telemetry
         "error": {
           "properties": {
             "name": {
-              "type": "keyword"
+              "type": "keyword",
+              "ignore_above": 8191
             },
             "message": {
               "type": "text"
@@ -1474,7 +1475,8 @@ PUT _index_template/durable-execution-telemetry
             "error": {
               "properties": {
                 "name": {
-                  "type": "keyword"
+                  "type": "keyword",
+                  "ignore_above": 8191
                 },
                 "message": {
                   "type": "text"
@@ -1488,6 +1490,8 @@ PUT _index_template/durable-execution-telemetry
   }
 }
 ```
+
+`error.name` and `operations[].error.name` use `ignore_above: 8191`. A longer value stays in `_source` but is not indexed, so it cannot make Elasticsearch reject the record.
 
 The template applies to indices named `durable-execution-telemetry*`. If you set another `indexName`, change `index_patterns` to match it.
 
