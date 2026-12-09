@@ -586,7 +586,7 @@ Per-exporter defaults (override via each exporter's `maxRecordSizeBytes`):
 | DynamoDB                                      | 400 KB  |
 | Aurora, Redshift, Firehose, OTel              | 1 MB    |
 | S3                                            | 5 MB    |
-| OpenSearch                                    | 10 MB   |
+| OpenSearch, Elastic                           | 10 MB   |
 | HTTP, File                                    | none¹   |
 
 ¹ No default — truncation is disabled unless you set `maxRecordSizeBytes`.
@@ -604,6 +604,7 @@ Per-exporter defaults (override via each exporter's `maxRecordSizeBytes`):
 | `AuroraExporter`         | Aurora MySQL/PostgreSQL         | Yes (UPSERT)  | SQL              | Cluster + Data API | Relational queries, joins           |
 | `RedshiftExporter`       | Amazon Redshift                 | Yes (MERGE)   | SQL              | Cluster/Serverless | Large-scale analytics               |
 | `OpenSearchExporter`     | Amazon OpenSearch               | Yes (by \_id) | Full-text / DSL  | Domain             | Search, dashboards                  |
+| `ElasticExporter`        | Elastic (Cloud or self-managed) | Yes (by \_id) | Full-text / DSL  | Deployment         | Search, Kibana dashboards           |
 | `FirehoseExporter`       | Kinesis Firehose → anywhere     | N/A           | Depends on dest. | Delivery stream    | Fan-out to S3/Redshift/Splunk       |
 | `EventBridgeExporter`    | Amazon EventBridge              | N/A           | Rules/patterns   | Event bus          | Event-driven reactions              |
 | `SQSExporter`            | Amazon SQS                      | N/A           | Consumer         | Queue              | Decoupled processing                |
@@ -810,6 +811,18 @@ The index is auto-created on first write. No manual index creation needed (unles
 ```
 
 **Network:** If the OpenSearch domain is in a VPC, your Lambda must be in the same VPC (or a peered one) with a security group allowing HTTPS to the domain.
+
+#### ElasticExporter
+
+**Resource:** An Elastic Cloud deployment or self-managed Elasticsearch cluster.
+
+**API key privileges:** Grant `index` (or `write`) on the index. `create_doc` is not enough: the exporter writes with `PUT {index}/_doc/{id}`, which overwrites an existing document. If Elasticsearch auto-creates the index on the first write, also grant `auto_configure` or `create_index`.
+
+**Index template:** Create the index template from the ElasticExporter reference section before the first export. Without it, records whose `input`, `output` or operation results change type are rejected and dropped.
+
+**Network:** The Lambda needs network egress to the Elasticsearch endpoint.
+
+**`indexName`:** Use a literal regular index name or an alias. Do not use a data stream or a date-math expression: the name is placed in the URL path as given, and a data stream does not support the overwrite-by-id upsert. The name must not contain `/`, `?`, or `#`.
 
 #### FirehoseExporter
 
@@ -1312,6 +1325,186 @@ const telemetry2 = durableExecutionTelemetry({
 **IAM required (SigV4):** `es:ESHttpPut` on the domain.
 
 **When to use:** Full-text search across executions, OpenSearch Dashboards/Kibana visualizations, complex filtering.
+
+---
+
+### ElasticExporter
+
+Indexes records to Elastic (Elastic Cloud Hosted, Elastic Cloud Serverless, or self-managed Elasticsearch) with the Index API. It does not use AWS SigV4.
+
+```typescript
+import {
+  durableExecutionTelemetry,
+  ElasticExporter,
+} from "@aws/durable-execution-sdk-js-telemetry-exporter";
+
+// API key (default). apiKey is the base64 "encoded" value from POST /_security/api_key.
+const telemetry = durableExecutionTelemetry({
+  exporters: [
+    new ElasticExporter({
+      endpoint: "https://my-deployment.es.us-west-2.aws.elastic-cloud.com",
+      indexName: "durable-execution-telemetry", // optional (default)
+      apiKey: process.env.ELASTIC_API_KEY!,
+    }),
+  ],
+});
+
+// Basic auth (self-managed)
+const telemetry2 = durableExecutionTelemetry({
+  exporters: [
+    new ElasticExporter({
+      endpoint: "https://elastic.internal:9200",
+      auth: "basic",
+      username: "elastic",
+      password: process.env.ELASTIC_PASSWORD!,
+    }),
+  ],
+});
+```
+
+The constructor throws if the credentials for the chosen `auth` are missing. It does not validate the other config values:
+
+- `endpoint` must be a valid `http(s)` URL.
+- `indexName` must be a literal valid Elasticsearch index or alias name, with no `/`, `?`, or `#`. Data streams and date-math expressions are not supported.
+- `maxRecordSizeBytes` must be positive.
+
+**Upsert behavior:** Document `_id` = `executionArn` — updates overwrite.
+
+**Request timeout:** `timeoutMs` (default `10000`) aborts a request that gets no response, so an unresponsive Elasticsearch cannot block the end of an invocation. The export then fails with an `AbortError`.
+
+**Not included:** index creation, lifecycle policies, retries and batching.
+
+**Index template (required):** Create this index template before the first export. `input`, `output` and `operations[].result` hold arbitrary JSON. Without the template, Elasticsearch dynamic mapping fixes each field's type from its first value. A later record whose `input`, `output` or operation result has another type (string, object, number) is rejected with a 400 error and dropped. The template sets `"dynamic": false`, maps the known scalar fields explicitly, and keeps every other field in `_source` without indexing it, so its type can vary.
+
+```json
+PUT _index_template/durable-execution-telemetry
+{
+  "index_patterns": [
+    "durable-execution-telemetry*"
+  ],
+  "priority": 100,
+  "template": {
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "recordType": {
+          "type": "keyword"
+        },
+        "schemaVersion": {
+          "type": "keyword"
+        },
+        "emittedAt": {
+          "type": "date"
+        },
+        "executionArn": {
+          "type": "keyword"
+        },
+        "executionName": {
+          "type": "keyword"
+        },
+        "functionName": {
+          "type": "keyword"
+        },
+        "functionQualifier": {
+          "type": "keyword"
+        },
+        "region": {
+          "type": "keyword"
+        },
+        "accountId": {
+          "type": "keyword"
+        },
+        "status": {
+          "type": "keyword"
+        },
+        "startTime": {
+          "type": "date"
+        },
+        "endTime": {
+          "type": "date"
+        },
+        "durationMs": {
+          "type": "long"
+        },
+        "error": {
+          "properties": {
+            "name": {
+              "type": "keyword",
+              "ignore_above": 8191
+            },
+            "message": {
+              "type": "text"
+            }
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "operations": {
+          "properties": {
+            "id": {
+              "type": "keyword"
+            },
+            "name": {
+              "type": "keyword"
+            },
+            "type": {
+              "type": "keyword"
+            },
+            "subType": {
+              "type": "keyword"
+            },
+            "parentId": {
+              "type": "keyword"
+            },
+            "status": {
+              "type": "keyword"
+            },
+            "startTime": {
+              "type": "date"
+            },
+            "endTime": {
+              "type": "date"
+            },
+            "durationMs": {
+              "type": "long"
+            },
+            "attempt": {
+              "type": "long"
+            },
+            "error": {
+              "properties": {
+                "name": {
+                  "type": "keyword",
+                  "ignore_above": 8191
+                },
+                "message": {
+                  "type": "text"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+`error.name` and `operations[].error.name` use `ignore_above: 8191`. A longer value stays in `_source` but is not indexed, so it cannot make Elasticsearch reject the record.
+
+The template applies to indices named `durable-execution-telemetry*`. If you set another `indexName`, change `index_patterns` to match it.
+
+**Querying by execution ARN:** With the template, `executionArn` is a `keyword` field. Use it directly for exact-match queries and aggregations:
+
+```json
+GET durable-execution-telemetry/_search
+{
+  "query": { "term": { "executionArn": "arn:aws:lambda:us-east-1:123456789012:function:order-processor:durable-execution/abc123/inv456" } }
+}
+```
+
+**When to use:** Elastic users who want full-text search across executions and Kibana dashboards.
 
 ---
 
