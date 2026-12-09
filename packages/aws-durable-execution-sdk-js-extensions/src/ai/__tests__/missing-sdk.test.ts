@@ -58,6 +58,19 @@ it("fails ask with an AiError that names the missing package, and keeps decider(
   expect(rootCause(error)).toBe(missing);
 });
 
+it("runs ask through a custom transport without the Bedrock package", async () => {
+  const ai = await loadWithout(
+    "@aws-sdk/client-bedrock-runtime",
+    missingModule(),
+  );
+
+  const reply = await ai
+    .llm({ transport: async () => ({ text: "ok", stopReason: "end" }) })
+    .ask(ctx, "Q?");
+
+  expect(reply).toBe("ok");
+});
+
 it("says the package could not be loaded when it is there but fails", async () => {
   const broken = new SyntaxError("Unexpected token");
   const ai = await loadWithout("@aws-sdk/client-bedrock-runtime", broken);

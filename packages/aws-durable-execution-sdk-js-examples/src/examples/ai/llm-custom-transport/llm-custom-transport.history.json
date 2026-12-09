@@ -1,0 +1,58 @@
+[
+  {
+    "EventType": "ExecutionStarted",
+    "EventId": 1,
+    "Id": "12e7b0e9-fa48-4f86-97cb-d34b2677115b",
+    "EventTimestamp": "2026-12-01T17:31:01.508Z",
+    "ExecutionStartedDetails": {
+      "Input": {
+        "Payload": "{\"ticket\":\"My invoice was charged twice. Please refund one of them.\"}"
+      }
+    }
+  },
+  {
+    "EventType": "StepStarted",
+    "SubType": "LlmAsk",
+    "EventId": 2,
+    "Id": "c4ca4238a0b92382",
+    "Name": "llm.ask",
+    "EventTimestamp": "2026-12-01T17:31:01.624Z",
+    "StepStartedDetails": {}
+  },
+  {
+    "EventType": "StepSucceeded",
+    "SubType": "LlmAsk",
+    "EventId": 3,
+    "Id": "c4ca4238a0b92382",
+    "Name": "llm.ask",
+    "EventTimestamp": "2026-12-01T17:31:01.624Z",
+    "StepSucceededDetails": {
+      "Result": {
+        "Payload": "\"My invoice was charged twice.\""
+      },
+      "RetryDetails": {}
+    }
+  },
+  {
+    "EventType": "InvocationCompleted",
+    "EventId": 4,
+    "EventTimestamp": "2026-12-01T17:31:01.625Z",
+    "InvocationCompletedDetails": {
+      "StartTimestamp": "2026-12-01T17:31:01.508Z",
+      "EndTimestamp": "2026-12-01T17:31:01.625Z",
+      "Error": {},
+      "RequestId": "88707bc9-58f3-4c94-aa2d-9491584b655a"
+    }
+  },
+  {
+    "EventType": "ExecutionSucceeded",
+    "EventId": 5,
+    "Id": "12e7b0e9-fa48-4f86-97cb-d34b2677115b",
+    "EventTimestamp": "2026-12-01T17:31:01.626Z",
+    "ExecutionSucceededDetails": {
+      "Result": {
+        "Payload": "{\"summary\":\"My invoice was charged twice.\"}"
+      }
+    }
+  }
+]

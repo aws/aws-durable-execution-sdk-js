@@ -115,7 +115,10 @@ export class LlmStoppedError extends AiError {
     );
   }
 
-  /** The Converse `stopReason`, such as `guardrail_intervened`. */
+  /**
+   * Why the model stopped: the Converse `stopReason` on Bedrock, such as
+   * `guardrail_intervened`, or the transport's `stopReason`.
+   */
   get stopReason(): string {
     const reason = dataField(this.errorData, "stopReason");
     return typeof reason === "string" ? reason : "";

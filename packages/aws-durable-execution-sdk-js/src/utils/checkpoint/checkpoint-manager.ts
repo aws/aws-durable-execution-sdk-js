@@ -25,7 +25,6 @@ import {
 import type { DurableLogger } from "../../types/durable-logger";
 import type { Checkpoint, CheckpointOptions } from "./checkpoint-helper";
 import {
-  CHECKPOINT_TERMINATION_COOLDOWN_MS,
   MAX_TIMER_DELAY_MS,
   MIN_REMAINING_TIME_TO_POLL_MS,
   INITIAL_POLL_DELAY_MS,
@@ -106,8 +105,8 @@ export class CheckpointManager implements Checkpoint {
   // resolveWaitingOperation O(1) instead of hashing every tracked operation.
   private hashedIdIndex = new Map<string, string>();
 
-  // Termination cooldown
-  private terminationTimer: NodeJS.Timeout | null = null;
+  // Termination check scheduled for the next event-loop turn
+  private terminationImmediate: NodeJS.Immediate | null = null;
   private terminationReason: TerminationReason | null = null;
 
   constructor(
@@ -181,9 +180,9 @@ export class CheckpointManager implements Checkpoint {
     // Close admission while processQueue abandons queued work after any active batch.
     this.setTerminating();
 
-    if (this.terminationTimer) {
-      clearTimeout(this.terminationTimer);
-      this.terminationTimer = null;
+    if (this.terminationImmediate) {
+      clearImmediate(this.terminationImmediate);
+      this.terminationImmediate = null;
       this.terminationReason = null;
     }
 
@@ -609,8 +608,8 @@ export class CheckpointManager implements Checkpoint {
         // Queue is empty and processing is done - notify all waiting promises
         this.notifyQueueCompletion();
         // Re-evaluate termination now that the queue is empty, unless
-        // a termination cooldown is already in progress.
-        if (!this.terminationTimer) {
+        // a termination check is already scheduled.
+        if (!this.terminationImmediate) {
           this.checkAndTerminate();
         }
       }
@@ -1081,10 +1080,11 @@ export class CheckpointManager implements Checkpoint {
 
   private checkAndTerminate(): void {
     // The invocation is already ending, and every reason this would schedule is a suspend
-    // the termination manager would discard. Arming a cooldown timer for it only leaves a
-    // timer pending past the invocation.
-    // After dispose, the invocation has ended. A timer armed now would call terminate()
-    // on it, for example when a checkpoint that was in flight at dispose completes.
+    // the termination manager would discard. Scheduling a check for it only leaves a
+    // callback pending past the invocation.
+    // After dispose, the invocation has ended. A callback scheduled now would call
+    // terminate() on it, for example when a checkpoint that was in flight at dispose
+    // completes.
     if (this.checkpointTokenRevoked || this.disposed) {
       return;
     }
@@ -1100,9 +1100,9 @@ export class CheckpointManager implements Checkpoint {
   }
 
   private abortTermination(): void {
-    if (this.terminationTimer) {
-      clearTimeout(this.terminationTimer);
-      this.terminationTimer = null;
+    if (this.terminationImmediate) {
+      clearImmediate(this.terminationImmediate);
+      this.terminationImmediate = null;
       this.terminationReason = null;
       log("🔄", "Termination aborted - conditions changed");
     }
@@ -1110,38 +1110,37 @@ export class CheckpointManager implements Checkpoint {
 
   private scheduleTermination(reason: TerminationReason): void {
     // If already scheduled with same reason, don't reschedule
-    if (this.terminationTimer && this.terminationReason === reason) {
+    if (this.terminationImmediate && this.terminationReason === reason) {
       return;
     }
 
-    // Clear any existing timer
+    // Clear any existing scheduled check
     this.abortTermination();
 
     // Schedule new termination
     this.terminationReason = reason;
     log("⏱️", "Scheduling termination", {
       reason,
-      cooldownMs: CHECKPOINT_TERMINATION_COOLDOWN_MS,
     });
 
-    this.terminationTimer = setTimeout(() => {
+    this.terminationImmediate = setImmediate(() => {
       if (!this.shouldTerminate()) {
         log(
           "🔄",
-          "Termination conditions no longer valid after cooldown, aborting termination",
+          "Termination conditions no longer valid, aborting scheduled termination",
         );
         this.abortTermination();
         return;
       }
       this.executeTermination(reason);
-    }, CHECKPOINT_TERMINATION_COOLDOWN_MS);
+    });
   }
 
   private executeTermination(reason: TerminationReason): void {
-    log("🛑", "Executing termination after cooldown", { reason });
+    log("🛑", "Executing scheduled termination", { reason });
 
-    // Clear timer
-    this.terminationTimer = null;
+    // Clear the handle
+    this.terminationImmediate = null;
     this.terminationReason = null;
 
     // Cleanup all operations before terminating

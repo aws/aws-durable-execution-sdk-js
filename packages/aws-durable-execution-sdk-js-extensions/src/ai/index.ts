@@ -1,5 +1,5 @@
 export { agentCoreTransport } from "./agentcore";
-export { DEFAULT_LLM_MODEL_ID } from "./bedrock";
+export { bedrockTransport, DEFAULT_LLM_MODEL_ID } from "./bedrock";
 export { decider } from "./decider";
 export {
   AiError,
@@ -28,5 +28,8 @@ export type {
   Llm,
   LlmCallOptions,
   LlmConfig,
+  LlmReply,
+  LlmRequest,
+  LlmTransport,
   SageMakerConfig,
 } from "./types";

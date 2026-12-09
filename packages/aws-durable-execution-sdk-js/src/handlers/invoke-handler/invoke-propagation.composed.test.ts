@@ -138,12 +138,13 @@ const invoke = async (_: unknown, ctx: DurableContext) =>
   ctx.invoke("call", "callee:1", { input: "original" }, { tenantId: "tenant" });
 
 describe("invoke START propagation through the public SDK", () => {
-  let warn: MockInstance;
+  // The SDK logger writes warnings to stderr; capture them there.
+  let stderr: MockInstance;
   beforeEach(() => {
-    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   });
   afterEach(() => {
-    warn.mockRestore();
+    stderr.mockRestore();
   });
 
   it("collects the stable identity before serializing the START and preserves the request", async () => {
@@ -268,7 +269,9 @@ describe("invoke START propagation through the public SDK", () => {
       { providePropagationMetadata: () => ({ xAmznTraceId: "later" }) },
     ]);
     expect(service.starts[0].ChainedInvokeOptions?.XAmznTraceId).toBe(header);
-    expect(warn).toHaveBeenCalled();
+    expect(stderr.mock.calls.map((call) => String(call[0])).join("")).toContain(
+      "Ignoring invalid propagation metadata from plugin",
+    );
   });
 
   it("uses the hashed child identity and keeps distinct metadata in one batch", async () => {
