@@ -1,10 +1,14 @@
 const fs = require("fs");
 const path = require("path");
-const { execSync } = require("child_process");
+const { execFileSync } = require("child_process");
 
 const handlerFile = process.argv[2];
 if (!handlerFile) {
   console.error("Usage: node package.js <handler-file>");
+  process.exit(1);
+}
+if (path.basename(handlerFile) !== handlerFile) {
+  console.error("Error: <handler-file> must be a file name, not a path");
   process.exit(1);
 }
 
@@ -18,7 +22,7 @@ const tempDir = path.resolve(__dirname, `../temp-package-${fileName}`);
 
 // Clean up any existing temp directory
 if (fs.existsSync(tempDir)) {
-  execSync(`rm -rf ${tempDir}`);
+  fs.rmSync(tempDir, { recursive: true, force: true });
 }
 
 // Create temp directory
@@ -50,9 +54,11 @@ try {
 
 // Create zip file with quiet mode to avoid buffer overflow
 const zipFile = `${handlerFile}.zip`;
-execSync(`cd ${tempDir} && zip -q -r ../${zipFile} .`);
+execFileSync("zip", ["-q", "-r", path.join("..", zipFile), "."], {
+  cwd: tempDir,
+});
 
 // Clean up
-execSync(`rm -rf ${tempDir}`);
+fs.rmSync(tempDir, { recursive: true, force: true });
 
 console.log(`Created: ${zipFile}`);
