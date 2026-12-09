@@ -128,7 +128,10 @@ async function runHandler<
   const plugin: DurableInstrumentationPlugin = createInvocationPluginRunner(
     pluginFactories,
     invocationInfo,
-    { getRemainingTimeMs: executionContext.getRemainingTimeMs },
+    {
+      getRemainingTimeMs: executionContext.getRemainingTimeMs,
+      logger: createDefaultLogger(executionContext),
+    },
   );
 
   // Create checkpoint manager and step data emitter
