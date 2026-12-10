@@ -697,6 +697,28 @@ function validateDurableExecutionEvent(event: unknown): void {
 }
 
 /**
+ * Writes an ERROR diagnostic for a plugin loading failure. The invocation returns FAILED
+ * with the same error, so this only makes the failure visible in the function's logs. It uses
+ * the default logger, built from the event and context the same way initializeExecutionContext
+ * builds its init logger. Building or writing the diagnostic never changes the invocation result.
+ */
+function logPluginLoadFailure(
+  error: unknown,
+  event: DurableExecutionInvocationInput,
+  context: Context,
+): void {
+  try {
+    createDefaultLogger({
+      durableExecutionArn: event.DurableExecutionArn,
+      requestId: context.awsRequestId,
+      tenantId: context.tenantId,
+    }).error("Plugin loading failed; failing the invocation.", error);
+  } catch {
+    // A diagnostic failure must not replace the original durable failure.
+  }
+}
+
+/**
  * Wraps a durable handler function to create a handler with automatic state persistence,
  * retry logic, and workflow orchestration capabilities.
  *
@@ -812,6 +834,7 @@ export const withDurableExecution = <
       // the invocation is described.
       pluginFactories = await pluginFactoriesPromise;
     } catch (error) {
+      logPluginLoadFailure(error, event, context);
       return {
         Status: InvocationStatus.FAILED,
         Error: createErrorObjectFromError(error),
