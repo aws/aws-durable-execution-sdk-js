@@ -170,6 +170,16 @@ await context.step("call-api", async () => callApi(), {
 
 `retryStrategy` can also be a function `(error, attemptCount) => ({ shouldRetry, delay })`. `retryPresets` has ready-made strategies. A step that fails after its last attempt throws `StepError`.
 
+To set one default for every step, pass `defaultRetryStrategy` to `withDurableExecution`. This example makes retries opt-in. A step's own `retryStrategy` still wins:
+
+```typescript
+export const handler = withDurableExecution(myHandler, {
+  defaultRetryStrategy: retryPresets.noRetry,
+});
+```
+
+The default applies to steps in child contexts, `map` items, `parallel` branches, and SDK extensions unless those steps set their own strategy.
+
 ### Pause after repeated failures
 
 A retry decision can ask to pause the execution (experimental). When the retry strategy returns `pause: true` together with `shouldRetry: true`, the SDK saves the retry and pauses the execution. An operator then checks the problem and resumes the execution with the Lambda `ResumeDurableExecution` API. After the resume, the next attempt runs.

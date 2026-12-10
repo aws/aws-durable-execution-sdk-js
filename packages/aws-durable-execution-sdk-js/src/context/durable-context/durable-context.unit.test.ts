@@ -202,6 +202,60 @@ describe("DurableContext", () => {
     });
   });
 
+  describe("defaultRetryStrategy", () => {
+    it("passes the execution's default retry strategy to the step handler", async () => {
+      const defaultRetryStrategy = () => ({ shouldRetry: false });
+      const context = createDurableContext(
+        createMockExecutionContext(),
+        mockContext,
+        DurableExecutionMode.ExecutionMode,
+        mockLogger,
+        undefined,
+        {
+          ...mockDurableExecution,
+          defaultRetryStrategy,
+        },
+      );
+
+      await context.step(async (): Promise<string> => "result");
+
+      const createStepHandler = mod_step_handler.createStepHandler as Mock;
+      expect(createStepHandler.mock.calls[0][11]).toBe(defaultRetryStrategy);
+    });
+
+    it("passes the default retry strategy to child contexts", async () => {
+      const defaultRetryStrategy = () => ({ shouldRetry: false });
+      const context = createDurableContext(
+        createMockExecutionContext(),
+        mockContext,
+        DurableExecutionMode.ExecutionMode,
+        mockLogger,
+        undefined,
+        {
+          ...mockDurableExecution,
+          defaultRetryStrategy,
+        },
+      );
+      const runInChildContext =
+        mod_run_in_child_context_handler.createRunInChildContextHandler as Mock;
+      runInChildContext.mockReturnValue(vi.fn());
+
+      await context.runInChildContext("child", async () => "result");
+
+      const createChildContext = runInChildContext.mock.calls[0][5];
+      const child = createChildContext(
+        createMockExecutionContext(),
+        mockContext,
+        DurableExecutionMode.ExecutionMode,
+        mockLogger,
+      );
+      await child.step(async (): Promise<string> => "result");
+
+      const createStepHandler = mod_step_handler.createStepHandler as Mock;
+      expect(createStepHandler.mock.calls[0][11]).toBe(defaultRetryStrategy);
+    });
+  });
+
   describe("withModeManagement", () => {
     it("should execute operation in ExecutionMode", async () => {
       const executionContext = createMockExecutionContext();

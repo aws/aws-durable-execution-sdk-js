@@ -9,6 +9,7 @@ import {
   DurablePromise,
   DurableExecutionMode,
   OperationLifecycleState,
+  type RetryDecision,
 } from "../../types";
 import { durationToSeconds } from "../../utils/duration/duration";
 import { terminateForUnrecoverableError } from "../../utils/termination-helper/termination-helper";
@@ -67,6 +68,8 @@ export const createStepHandler = <Logger extends DurableLogger>(
   signal: AbortSignal = new AbortController().signal,
   // From DurableExecutionConfig.defaultStepSemantics. Used when the step sets no semantics.
   defaultSemantics: StepSemantics = StepSemantics.AtLeastOnce,
+  // From DurableExecutionConfig.defaultRetryStrategy. Used when the step sets no retry strategy.
+  defaultRetryStrategy?: (error: Error, attemptCount: number) => RetryDecision,
 ) => {
   return <T>(
     nameOrFn: string | undefined | StepFunc<T, Logger>,
@@ -95,6 +98,9 @@ export const createStepHandler = <Logger extends DurableLogger>(
     const serdes =
       options?.serdes ||
       (getDefaultSerdes ? getDefaultSerdes() : defaultSerdes);
+    const decideRetry = (error: Error, attemptCount: number): RetryDecision =>
+      (options?.retryStrategy ?? defaultRetryStrategy)?.(error, attemptCount) ??
+      retryPresets.default(error, attemptCount);
 
     // Phase 1: Execute step
     const phase1Promise = (async (): Promise<T> => {
@@ -189,9 +195,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
       ) {
         const error = new StepInterruptedError(stepId, name);
         const currentAttempt = (stepData.StepDetails?.Attempt || 0) + 1;
-        const retryDecision =
-          options?.retryStrategy?.(error, currentAttempt) ??
-          retryPresets.default(error, currentAttempt);
+        const retryDecision = decideRetry(error, currentAttempt);
 
         if (!retryDecision.shouldRetry) {
           await checkpoint.checkpoint(stepId, {
@@ -420,15 +424,10 @@ export const createStepHandler = <Logger extends DurableLogger>(
 
           stepData = context.getStepData(stepId);
           const currentAttempt = (stepData?.StepDetails?.Attempt || 0) + 1;
-          const retryDecision =
-            options?.retryStrategy?.(
-              error instanceof Error ? error : new Error("Unknown Error"),
-              currentAttempt,
-            ) ??
-            retryPresets.default(
-              error instanceof Error ? error : new Error("Unknown Error"),
-              currentAttempt,
-            );
+          const retryDecision = decideRetry(
+            error instanceof Error ? error : new Error("Unknown Error"),
+            currentAttempt,
+          );
 
           if (!retryDecision.shouldRetry) {
             await checkpoint.checkpoint(stepId, {

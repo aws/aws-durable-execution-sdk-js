@@ -128,6 +128,20 @@ describe("withDurableExecution", () => {
     );
   });
 
+  it("passes defaultRetryStrategy to the root context", async () => {
+    mockTerminationManager.getTerminationPromise.mockReturnValue(
+      new Promise(() => {}),
+    );
+    const defaultRetryStrategy = () => ({ shouldRetry: false });
+
+    await withDurableExecution(vi.fn().mockResolvedValue({ ok: true }), {
+      defaultRetryStrategy,
+    })(mockEvent, mockContext);
+
+    const durableExecution = (createDurableContext as Mock).mock.calls[0][5];
+    expect(durableExecution.defaultRetryStrategy).toBe(defaultRetryStrategy);
+  });
+
   it("disposes the checkpoint manager on the normal-completion path", async () => {
     // The path that never terminates, and therefore never reached any cleanup before:
     // without disposal the invocation returns with its poll timers still armed.
