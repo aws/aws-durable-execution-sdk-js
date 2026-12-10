@@ -5,12 +5,14 @@ import {
   StepSemantics,
   OperationLifecycleState,
   OperationSubType,
+  type RetryDecision,
 } from "../../types";
 import { OperationStatus, OperationType } from "../../types/wire";
 import { Context } from "aws-lambda";
 import { createDefaultLogger } from "../../utils/logger/default-logger";
 import { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
+import { StepInterruptedError } from "../../errors/step-errors/step-errors";
 
 describe("Step Handler", () => {
   let mockContext: ExecutionContext;
@@ -228,6 +230,126 @@ describe("Step Handler", () => {
   it("keeps the deprecated names equal to the new ones", () => {
     expect(StepSemantics.AtLeastOncePerRetry).toBe(StepSemantics.AtLeastOnce);
     expect(StepSemantics.AtMostOncePerRetry).toBe(StepSemantics.AtMostOnce);
+  });
+
+  describe("default retry strategy", () => {
+    const handlerWithDefaults = (
+      defaultRetryStrategy?: (
+        error: Error,
+        attemptCount: number,
+      ) => RetryDecision,
+      defaultSemantics?: StepSemantics,
+    ): ReturnType<typeof createStepHandler> =>
+      createStepHandler(
+        mockContext,
+        mockCheckpoint,
+        mockParentContext,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        defaultSemantics,
+        defaultRetryStrategy,
+      );
+
+    it("uses the handler default when the step sets no retry strategy", async () => {
+      const defaultRetryStrategy = vi
+        .fn()
+        .mockReturnValue({ shouldRetry: false });
+      const stepFn = vi.fn().mockRejectedValue(new Error("boom"));
+
+      await expect(
+        handlerWithDefaults(defaultRetryStrategy)("test-step", stepFn),
+      ).rejects.toThrow();
+
+      expect(defaultRetryStrategy).toHaveBeenCalledTimes(1);
+      expect(defaultRetryStrategy).toHaveBeenCalledWith(expect.any(Error), 1);
+    });
+
+    it("lets the step's own retry strategy win over the default", async () => {
+      const defaultRetryStrategy = vi
+        .fn()
+        .mockReturnValue({ shouldRetry: false });
+      const retryStrategy = vi.fn().mockReturnValue({ shouldRetry: false });
+      const stepFn = vi.fn().mockRejectedValue(new Error("boom"));
+
+      await expect(
+        handlerWithDefaults(defaultRetryStrategy)("test-step", stepFn, {
+          retryStrategy,
+        }),
+      ).rejects.toThrow();
+
+      expect(retryStrategy).toHaveBeenCalledTimes(1);
+      expect(defaultRetryStrategy).not.toHaveBeenCalled();
+    });
+
+    it("uses the SDK retry default when no strategy is configured", async () => {
+      const stepFn = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("boom"))
+        .mockResolvedValueOnce("recovered");
+
+      const result = await handlerWithDefaults()("test-step", stepFn);
+
+      expect(result).toBe("recovered");
+      expect(stepFn).toHaveBeenCalledTimes(2);
+      expect(mockCheckpoint.checkpoint).toHaveBeenCalledWith(
+        "step-1",
+        expect.objectContaining({
+          Action: "RETRY",
+          StepOptions: {
+            NextAttemptDelaySeconds: expect.any(Number),
+          },
+        }),
+      );
+      expect(mockCheckpoint.checkpoint).not.toHaveBeenCalledWith(
+        "step-1",
+        expect.objectContaining({ Action: "FAIL" }),
+      );
+    });
+
+    it("falls back to the SDK default when a strategy returns no decision", async () => {
+      const stepFn = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("boom"))
+        .mockResolvedValueOnce("recovered");
+
+      const result = await handlerWithDefaults()("test-step", stepFn, {
+        retryStrategy: () => undefined as unknown as RetryDecision,
+      });
+
+      expect(result).toBe("recovered");
+      expect(stepFn).toHaveBeenCalledTimes(2);
+    });
+
+    it("uses the handler default for an interrupted AtMostOnce step", async () => {
+      const hashedStepId = hashId("step-1");
+      (mockContext.getStepData as Mock).mockReturnValue({
+        Id: hashedStepId,
+        Status: OperationStatus.STARTED,
+        StepDetails: { Attempt: 0 },
+      });
+      const defaultRetryStrategy = vi
+        .fn()
+        .mockReturnValue({ shouldRetry: false });
+      const stepFn = vi.fn().mockResolvedValue("never-runs");
+
+      await expect(
+        handlerWithDefaults(defaultRetryStrategy, StepSemantics.AtMostOnce)(
+          "test-step",
+          stepFn,
+        ),
+      ).rejects.toBeDefined();
+
+      expect(defaultRetryStrategy).toHaveBeenCalledWith(
+        expect.any(StepInterruptedError),
+        1,
+      );
+      expect(stepFn).not.toHaveBeenCalled();
+    });
   });
 
   describe("AT_LEAST_ONCE_ASYNC semantics", () => {

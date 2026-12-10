@@ -199,7 +199,12 @@ export enum JitterStrategy {
  * @public
  */
 export interface StepConfig<T> {
-  /** Strategy for retrying failed step executions */
+  /**
+   * Strategy for retrying failed step executions.
+   *
+   * @defaultValue `DurableExecutionConfig.defaultRetryStrategy`, or `retryPresets.default`
+   * when that is not set.
+   */
   retryStrategy?: (error: Error, attemptCount: number) => RetryDecision;
   /**
    * Execution semantics for the step (at-most-once or at-least-once per retry).

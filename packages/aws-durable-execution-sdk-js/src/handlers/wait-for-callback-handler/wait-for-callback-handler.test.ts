@@ -437,6 +437,34 @@ describe("waitForCallback handler", () => {
     expect(submitterConfig).toEqual({ retryStrategy, onPause });
   });
 
+  it("should pass onPause to submitter step without a retryStrategy", async () => {
+    const submitter = vi.fn().mockResolvedValue(undefined);
+    const onPause = vi.fn();
+    let submitterConfig: unknown;
+
+    mockRunInChildContext.mockImplementation(async (_name: any, fn: any) => {
+      const mockChildCtx = makeMockChildCtx({
+        callbackResult: "result",
+        callbackId: "callback-on-pause-default-retry",
+        onStep: (_pluginOperationName, config) => {
+          submitterConfig = config;
+        },
+      });
+
+      return await fn(mockChildCtx);
+    });
+
+    const handler = createWaitForCallbackHandler(
+      mockExecutionContext,
+      mockCheckpoint,
+      mockGetNextStepId,
+      mockRunInChildContext,
+    );
+
+    await handler(submitter, { onPause });
+    expect(submitterConfig).toEqual({ onPause });
+  });
+
   describe("serdes parameter usage", () => {
     const customSerdes = {
       serialize: vi.fn().mockResolvedValue("serialized-data"),

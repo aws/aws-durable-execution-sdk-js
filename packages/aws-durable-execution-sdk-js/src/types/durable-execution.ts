@@ -17,7 +17,7 @@ import type {
   DurableExecutionInvocationOutput,
 } from "./core";
 import type { DurableInstrumentationPluginFactory } from "./plugin";
-import type { StepSemantics } from "./step";
+import type { RetryDecision, StepSemantics } from "./step";
 
 /**
  * A handler function type for a durable execution that provides automatic state persistence,
@@ -284,6 +284,25 @@ export interface DurableExecutionConfig {
    * @defaultValue `StepSemantics.AtLeastOnce`
    */
   defaultStepSemantics?: StepSemantics;
+
+  /**
+   * The retry strategy for every step that does not set `StepConfig.retryStrategy`.
+   *
+   * @remarks
+   * Applies to the steps of every context in the execution, including child contexts,
+   * `map` items and `parallel` branches. It also applies to steps that SDK extensions create,
+   * unless the extension sets `retryStrategy` itself. A step's own `retryStrategy` wins over
+   * this value.
+   *
+   * ```typescript
+   * export const handler = withDurableExecution(myHandler, {
+   *   defaultRetryStrategy: () => ({ shouldRetry: false }),
+   * });
+   * ```
+   *
+   * @defaultValue `retryPresets.default`
+   */
+  defaultRetryStrategy?: (error: Error, attemptCount: number) => RetryDecision;
 }
 
 /**

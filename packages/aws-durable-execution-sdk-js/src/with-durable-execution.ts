@@ -197,6 +197,7 @@ async function runHandler<
     plugin,
     setTerminating: (): void => checkpointManager.setTerminating(),
     defaultStepSemantics: config?.defaultStepSemantics,
+    defaultRetryStrategy: config?.defaultRetryStrategy,
   };
 
   // Config was validated above; map childOperationsDepth to the root budget.
