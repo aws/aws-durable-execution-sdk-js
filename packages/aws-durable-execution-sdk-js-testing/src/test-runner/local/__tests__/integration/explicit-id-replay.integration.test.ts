@@ -70,7 +70,16 @@ async function runOperationWithHookRecording(
           : operation();
       switch (kind) {
         case "step":
-          await run(() => context.step("op", async () => "step-result"));
+          // Fail the first attempt so the step is still STARTED when the invocation
+          // ends. The retry attempt then replays the operation and emits its hook.
+          await run(() =>
+            context.step("op", async (stepContext) => {
+              if (stepContext.attempt === 1) {
+                throw new Error("retry once to span an invocation");
+              }
+              return "step-result";
+            }),
+          );
           break;
         case "wait":
           await run(() => context.wait("op", { seconds: 1 }));
@@ -79,17 +88,29 @@ async function runOperationWithHookRecording(
           await run(() => context.invoke("op", "fn", { value: 1 }));
           break;
         case "waitForCondition":
+          // Continue once so the condition is still STARTED when the invocation
+          // ends. The next attempt replays the operation and emits its hook.
           await run(() =>
-            context.waitForCondition("op", async () => ({ attempts: 1 }), {
-              initialState: { attempts: 0 },
-              waitStrategy: () => ({ shouldContinue: false }),
-            }),
+            context.waitForCondition(
+              "op",
+              async (state: { attempts: number }) => ({
+                attempts: state.attempts + 1,
+              }),
+              {
+                initialState: { attempts: 0 },
+                waitStrategy: (_state, attempt) =>
+                  attempt < 2
+                    ? { shouldContinue: true, delay: { seconds: 1 } }
+                    : { shouldContinue: false },
+              },
+            ),
           );
           break;
         case "child":
           await run(() =>
             context.runInChildContext("op", async (child) => {
-              await child.step("inner", async () => 1);
+              // The wait keeps the child in flight past the first invocation.
+              await child.wait("inner-wait", { seconds: 1 });
               return 1;
             }),
           );
@@ -97,7 +118,8 @@ async function runOperationWithHookRecording(
         case "map":
           await run(() =>
             context.map("op", [1], async (child, item) => {
-              await child.step("item-step", async () => item);
+              // The wait keeps the map iteration in flight past the first invocation.
+              await child.wait("item-wait", { seconds: 1 });
               return item;
             }),
           );
@@ -106,7 +128,8 @@ async function runOperationWithHookRecording(
           await run(() =>
             context.parallel("op", [
               async (child) => {
-                await child.step("branch-step", async () => 1);
+                // The wait keeps the branch in flight past the first invocation.
+                await child.wait("branch-wait", { seconds: 1 });
                 return 1;
               },
             ]),
@@ -317,6 +340,12 @@ describe("explicit-ID operation replay hooks", () => {
       expect(native.invocationCount).toBeGreaterThanOrEqual(2);
       expect(explicit.invocationCount).toBeGreaterThanOrEqual(2);
       expect(explicit.events).toEqual(native.events);
+      // The explicit operation must emit a replay hook, or the comparison above
+      // cannot catch an explicit operation whose isReplay value is wrong.
+      const replayEvents = (run: OperationHookRun) =>
+        run.events.filter((event) => event.name === "op" && event.isReplay);
+      expect(replayEvents(native)).not.toEqual([]);
+      expect(replayEvents(explicit)).not.toEqual([]);
     });
   }
 });
@@ -338,6 +367,22 @@ describe("explicit-ID callback replay hooks", () => {
         }));
     expect(replayFlags(explicit)).toEqual(replayFlags(native));
     expect(replayFlags(explicit)).toContainEqual({
+      hook: "start",
+      isReplay: true,
+    });
+
+    // The explicit outer Callback container is a separate operation from the
+    // native inner WaitForCallback context. It must replay as well.
+    const outerContainerReplayFlags = (run: CallbackHookRun) =>
+      run.events
+        .filter(
+          (event) => event.type === "CONTEXT" && event.subType === "Callback",
+        )
+        .map((event) => ({
+          hook: event.hook,
+          isReplay: event.isReplay,
+        }));
+    expect(outerContainerReplayFlags(explicit)).toContainEqual({
       hook: "start",
       isReplay: true,
     });
