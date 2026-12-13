@@ -30,6 +30,216 @@ function hashId(input: string): string {
   return createHash("md5").update(input).digest("hex").substring(0, 16);
 }
 
+type OperationKind =
+  | "step"
+  | "wait"
+  | "invoke"
+  | "waitForCondition"
+  | "child"
+  | "map"
+  | "parallel"
+  | "callback";
+
+interface OperationHookEvent {
+  invocation: number;
+  hook: "start" | "end";
+  name: string | undefined;
+  type: string;
+  subType: string | undefined;
+  isReplay: boolean;
+}
+
+interface OperationHookRun {
+  invocationCount: number;
+  events: OperationHookEvent[];
+}
+
+async function runOperationWithHookRecording(
+  kind: OperationKind,
+  explicit: boolean,
+): Promise<OperationHookRun> {
+  const events: OperationHookEvent[] = [];
+  let invocationCount = 0;
+  let activeInvocation = 0;
+  const handler = withDurableExecution(
+    async (_event: unknown, context: DurableContext) => {
+      activeInvocation = invocationCount++;
+      const run = <T>(operation: () => DurablePromise<T>) =>
+        explicit
+          ? internal(context)._runWithExplicitId("task-op", operation)
+          : operation();
+      switch (kind) {
+        case "step":
+          await run(() => context.step("op", async () => "step-result"));
+          break;
+        case "wait":
+          await run(() => context.wait("op", { seconds: 1 }));
+          break;
+        case "invoke":
+          await run(() => context.invoke("op", "fn", { value: 1 }));
+          break;
+        case "waitForCondition":
+          await run(() =>
+            context.waitForCondition("op", async () => ({ attempts: 1 }), {
+              initialState: { attempts: 0 },
+              waitStrategy: () => ({ shouldContinue: false }),
+            }),
+          );
+          break;
+        case "child":
+          await run(() =>
+            context.runInChildContext("op", async (child) => {
+              await child.step("inner", async () => 1);
+              return 1;
+            }),
+          );
+          break;
+        case "map":
+          await run(() =>
+            context.map("op", [1], async (child, item) => {
+              await child.step("item-step", async () => item);
+              return item;
+            }),
+          );
+          break;
+        case "parallel":
+          await run(() =>
+            context.parallel("op", [
+              async (child) => {
+                await child.step("branch-step", async () => 1);
+                return 1;
+              },
+            ]),
+          );
+          break;
+        case "callback": {
+          const [promise] = await run(() => context.createCallback("op"));
+          await promise;
+          break;
+        }
+      }
+      await context.wait("pause", { seconds: 1 });
+      return "done";
+    },
+    {
+      plugins: [
+        {
+          createPlugin: () => ({
+            onOperationStart: async (info) => {
+              events.push({
+                invocation: activeInvocation,
+                hook: "start",
+                name: info.name,
+                type: info.type,
+                subType: info.subType,
+                isReplay: info.isReplay,
+              });
+            },
+            onOperationEnd: async (info) => {
+              events.push({
+                invocation: activeInvocation,
+                hook: "end",
+                name: info.name,
+                type: info.type,
+                subType: info.subType,
+                isReplay: info.isReplay,
+              });
+            },
+          }),
+        },
+      ],
+    },
+  );
+  const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+  if (kind === "invoke") {
+    runner.registerDurableFunction(
+      "fn",
+      withDurableExecution(async () => "child-result"),
+    );
+  }
+  const running = runner.run({ payload: {} });
+  if (kind === "callback") {
+    const callback = runner.getOperationById(
+      hashId(explicit ? "task-op" : "1"),
+    );
+    await callback.waitForData(WaitingOperationStatus.STARTED);
+    await callback.sendCallbackSuccess("callback-result");
+  }
+  const result = await running;
+  expect(result.getStatus()).toBe("SUCCEEDED");
+  return { invocationCount, events };
+}
+
+interface CallbackHookRun {
+  invocationStarts: InvocationInfo[];
+  events: OperationHookEvent[];
+}
+
+async function runWaitForCallbackWithHookRecording(
+  explicit: boolean,
+): Promise<CallbackHookRun> {
+  const events: OperationHookEvent[] = [];
+  const invocationStarts: InvocationInfo[] = [];
+  let activeInvocation = 0;
+  const handler = withDurableExecution(
+    async (_event: unknown, context: DurableContext) => {
+      activeInvocation++;
+      if (explicit) {
+        await internal(context)._waitForCallbackWithExplicitId(
+          "task-callback",
+          "task",
+          async () => undefined,
+        );
+      } else {
+        await context.waitForCallback("task", async () => undefined);
+      }
+      await context.wait("pause", { seconds: 1 });
+      return "done";
+    },
+    {
+      plugins: [
+        {
+          createPlugin: () => ({
+            onInvocationStart: async (info) => {
+              invocationStarts.push(info);
+            },
+            onOperationStart: async (info) => {
+              events.push({
+                invocation: activeInvocation,
+                hook: "start",
+                name: info.name,
+                type: info.type,
+                subType: info.subType,
+                isReplay: info.isReplay,
+              });
+            },
+            onOperationEnd: async (info) => {
+              events.push({
+                invocation: activeInvocation,
+                hook: "end",
+                name: info.name,
+                type: info.type,
+                subType: info.subType,
+                isReplay: info.isReplay,
+              });
+            },
+          }),
+        },
+      ],
+    },
+  );
+  const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+  const running = runner.run({ payload: {} });
+  const callback = runner.getOperationById(
+    hashId(explicit ? "task-callback-1" : "1"),
+  );
+  await callback.waitForData(WaitingOperationStatus.SUBMITTED);
+  await callback.sendCallbackSuccess("result");
+  const result = await running;
+  expect(result.getStatus()).toBe("SUCCEEDED");
+  return { invocationStarts, events };
+}
+
 beforeAll(async () => {
   await LocalDurableTestRunner.setupTestEnvironment({ skipTime: true });
 });
@@ -84,6 +294,53 @@ describe("explicit-ID replay state", () => {
     expect(invocations[0].isFirstInvocation).toBe(true);
     expect(invocations[1].isFirstInvocation).toBe(false);
     expect(info).not.toHaveBeenCalledWith("after replay");
+  });
+});
+
+describe("explicit-ID operation replay hooks", () => {
+  const kinds: OperationKind[] = [
+    "step",
+    "wait",
+    "invoke",
+    "waitForCondition",
+    "child",
+    "map",
+    "parallel",
+    "callback",
+  ];
+
+  for (const kind of kinds) {
+    it(`matches native operation-hook isReplay values for ${kind} on a second invocation`, async () => {
+      const native = await runOperationWithHookRecording(kind, false);
+      const explicit = await runOperationWithHookRecording(kind, true);
+
+      expect(native.invocationCount).toBeGreaterThanOrEqual(2);
+      expect(explicit.invocationCount).toBeGreaterThanOrEqual(2);
+      expect(explicit.events).toEqual(native.events);
+    });
+  }
+});
+
+describe("explicit-ID callback replay hooks", () => {
+  it("matches native waitForCallback isReplay values on a second invocation", async () => {
+    const native = await runWaitForCallbackWithHookRecording(false);
+    const explicit = await runWaitForCallbackWithHookRecording(true);
+
+    expect(explicit.invocationStarts[0].isFirstInvocation).toBe(true);
+    expect(explicit.invocationStarts.length).toBeGreaterThanOrEqual(2);
+
+    const replayFlags = (run: CallbackHookRun) =>
+      run.events
+        .filter((event) => event.subType === "WaitForCallback")
+        .map((event) => ({
+          hook: event.hook,
+          isReplay: event.isReplay,
+        }));
+    expect(replayFlags(explicit)).toEqual(replayFlags(native));
+    expect(replayFlags(explicit)).toContainEqual({
+      hook: "start",
+      isReplay: true,
+    });
   });
 });
 
