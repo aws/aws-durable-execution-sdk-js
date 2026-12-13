@@ -513,10 +513,10 @@ export function buildOperations(
       continue;
     }
 
-    // Each payload carries its own truncation flag. A new payload replaces
-    // the old one together with its flag.
+    // A successful check returning undefined has a Result with no Payload.
+    // It still replaces the previous check's result and truncation flag.
     const result = details?.Result;
-    if (result?.Payload !== undefined) {
+    if (result) {
       node.result = result.Payload;
       node.resultTruncated = result.Truncated;
     }
