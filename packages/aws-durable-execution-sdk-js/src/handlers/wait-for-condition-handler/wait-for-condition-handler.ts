@@ -43,6 +43,7 @@ import {
   toOperationInfo,
 } from "../../utils/operation/operation";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
+import { validateReplayConsistency } from "../../utils/replay-validation/replay-validation";
 
 export const createWaitForConditionHandler = <Logger extends DurableLogger>(
   context: ExecutionContext,
@@ -53,6 +54,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
 
   getDefaultSerdes?: () => AnySerdes,
   plugin: DurableInstrumentationPlugin = {},
+  validateExplicitReplayConsistency: boolean = false,
 ) => {
   return <T>(
     nameOrCheck: string | undefined | WaitForConditionCheckFunc<T, Logger>,
@@ -86,6 +88,22 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
 
     const phase1Promise = (async (): Promise<T> => {
       let stepData = context.getStepData(stepId);
+
+      // Native waitForCondition does not validate replay consistency yet.
+      // An explicit-ID call must still detect a changed name, type, or subtype,
+      // so run the same check as the other explicit-ID operations.
+      if (validateExplicitReplayConsistency) {
+        validateReplayConsistency(
+          stepId,
+          {
+            type: OperationType.STEP,
+            name,
+            subType: OperationSubType.WAIT_FOR_CONDITION,
+          },
+          stepData,
+          context,
+        );
+      }
 
       const opInfo = {
         id: hashId(stepId),

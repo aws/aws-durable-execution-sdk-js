@@ -1,0 +1,235 @@
+import { createHash } from "crypto";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  type DurableContext,
+  type DurablePromise,
+  type InvocationInfo,
+  withDurableExecution,
+} from "@aws/durable-execution-sdk-js";
+import { LocalDurableTestRunner } from "../../local-durable-test-runner";
+import { WaitingOperationStatus } from "../../../types/durable-operation";
+
+interface InternalContext extends DurableContext {
+  _runWithExplicitId<T>(
+    explicitId: string,
+    operation: () => DurablePromise<T>,
+  ): DurablePromise<T>;
+  _waitForCallbackWithExplicitId<T>(
+    explicitId: string,
+    nameOrSubmitter?: string | ((...args: never[]) => Promise<void>),
+    submitterOrConfig?: unknown,
+    maybeConfig?: unknown,
+  ): DurablePromise<T>;
+}
+
+function internal(context: DurableContext): InternalContext {
+  return context as InternalContext;
+}
+
+function hashId(input: string): string {
+  return createHash("md5").update(input).digest("hex").substring(0, 16);
+}
+
+beforeAll(async () => {
+  await LocalDurableTestRunner.setupTestEnvironment({ skipTime: true });
+});
+
+afterAll(async () => {
+  await LocalDurableTestRunner.teardownTestEnvironment();
+});
+
+describe("explicit-ID replay state", () => {
+  it("enters replay mode on the second invocation of an explicit-only context", async () => {
+    const invocations: InvocationInfo[] = [];
+    const info = vi.fn();
+    const handler = withDurableExecution(
+      async (_event: unknown, context: DurableContext) => {
+        context.configureLogger({
+          customLogger: {
+            info,
+            warn: vi.fn(),
+            error: vi.fn(),
+            debug: vi.fn(),
+            log: vi.fn(),
+          },
+        });
+        const step = await internal(context)._runWithExplicitId(
+          "task-step",
+          () => context.step("explicit", async () => "step-result"),
+        );
+        await internal(context)._runWithExplicitId("task-wait", () =>
+          context.wait("pause", { seconds: 1 }),
+        );
+        context.logger.info("after replay");
+        return step;
+      },
+      {
+        plugins: [
+          {
+            createPlugin: () => ({
+              onInvocationStart: async (invocation) => {
+                invocations.push(invocation);
+              },
+            }),
+          },
+        ],
+      },
+    );
+    const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+
+    const result = await runner.run({ payload: {} });
+
+    expect(result.getResult()).toBe("step-result");
+    expect(invocations.length).toBeGreaterThanOrEqual(2);
+    expect(invocations[0].isFirstInvocation).toBe(true);
+    expect(invocations[1].isFirstInvocation).toBe(false);
+    expect(info).not.toHaveBeenCalledWith("after replay");
+  });
+});
+
+describe("explicit-ID callback failures", () => {
+  async function runNativeFailure(kind: "failure" | "timeout") {
+    const handler = withDurableExecution(
+      async (_event: unknown, context: DurableContext) => {
+        try {
+          await context.waitForCallback("task", async () => undefined, {
+            ...(kind === "timeout" && { timeout: { seconds: 1 } }),
+          });
+          return { name: "NO ERROR" };
+        } catch (error) {
+          const typed = error as Error;
+          return {
+            name: typed.constructor.name,
+            errorType: (typed as Error & { errorType?: string }).errorType,
+            isExternal:
+              typed instanceof Error && typed.name === "CallbackExternalError",
+            isTimeout:
+              typed instanceof Error && typed.name === "CallbackTimeoutError",
+          };
+        }
+      },
+    );
+    const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+    const running = runner.run({ payload: {} });
+    if (kind === "failure") {
+      const callback = runner.getOperationById(hashId("1"));
+      await callback.waitForData(WaitingOperationStatus.SUBMITTED);
+      await callback.sendCallbackFailure({
+        ErrorMessage: "external failure",
+        ErrorType: "ExternalFailure",
+      });
+    }
+    const result = await running;
+    return result.getResult();
+  }
+
+  async function runExplicitFailure(kind: "failure" | "timeout") {
+    const handler = withDurableExecution(
+      async (_event: unknown, context: DurableContext) => {
+        try {
+          await internal(context)._waitForCallbackWithExplicitId(
+            "task-callback",
+            "task",
+            async () => undefined,
+            {
+              ...(kind === "timeout" && { timeout: { seconds: 1 } }),
+            },
+          );
+          return { name: "NO ERROR" };
+        } catch (error) {
+          const typed = error as Error;
+          return {
+            name: typed.constructor.name,
+            errorType: (typed as Error & { errorType?: string }).errorType,
+            isExternal:
+              typed instanceof Error && typed.name === "CallbackExternalError",
+            isTimeout:
+              typed instanceof Error && typed.name === "CallbackTimeoutError",
+          };
+        }
+      },
+    );
+    const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+    const running = runner.run({ payload: {} });
+    if (kind === "failure") {
+      const callback = runner.getOperationById(hashId("task-callback-1"));
+      await callback.waitForData(WaitingOperationStatus.SUBMITTED);
+      await callback.sendCallbackFailure({
+        ErrorMessage: "external failure",
+        ErrorType: "ExternalFailure",
+      });
+    }
+    const result = await running;
+    return result.getResult();
+  }
+
+  it("matches the native error type for an externally failed callback", async () => {
+    const native = await runNativeFailure("failure");
+    const explicit = await runExplicitFailure("failure");
+
+    expect(explicit).toEqual(native);
+    expect(explicit).toMatchObject({
+      name: "CallbackExternalError",
+      errorType: "CallbackExternalError",
+      isExternal: true,
+    });
+  });
+
+  it("matches the native error type for a timed-out callback", async () => {
+    const native = await runNativeFailure("timeout");
+    const explicit = await runExplicitFailure("timeout");
+
+    expect(explicit).toEqual(native);
+    expect(explicit).toMatchObject({
+      name: "CallbackTimeoutError",
+      errorType: "CallbackTimeoutError",
+      isTimeout: true,
+    });
+  });
+
+  it("matches the native error type when the submitter fails", async () => {
+    const run = async (explicitId: string | undefined) => {
+      const handler = withDurableExecution(
+        async (_event: unknown, context: DurableContext) => {
+          const submitter = async () => {
+            throw new Error("submitter failed");
+          };
+          const config = {
+            retryStrategy: () => ({ shouldRetry: false }),
+          } as const;
+          try {
+            if (explicitId === undefined) {
+              await context.waitForCallback("task", submitter, config);
+            } else {
+              await internal(context)._waitForCallbackWithExplicitId(
+                explicitId,
+                "task",
+                submitter,
+                config,
+              );
+            }
+            return { name: "NO ERROR" };
+          } catch (error) {
+            const typed = error as Error;
+            return {
+              name: typed.constructor.name,
+              errorType: (typed as Error & { errorType?: string }).errorType,
+            };
+          }
+        },
+      );
+      const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+      const result = await runner.run({ payload: {} });
+      return result.getResult();
+    };
+
+    const native = await run(undefined);
+    const explicit = await run("task-callback");
+
+    expect(explicit).toEqual(native);
+    expect(explicit).toMatchObject({
+      name: "CallbackSubmitterError",
+      errorType: "CallbackSubmitterError",
+    });
+  });
+});

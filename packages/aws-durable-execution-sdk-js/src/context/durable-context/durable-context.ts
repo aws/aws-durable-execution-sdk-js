@@ -47,7 +47,7 @@ import { createMapHandler } from "../../handlers/map-handler/map-handler";
 import { createParallelHandler } from "../../handlers/parallel-handler/parallel-handler";
 import { createPromiseHandler } from "../../handlers/promise-handler/promise-handler";
 import { createConcurrentExecutionHandler } from "../../handlers/concurrent-execution-handler/concurrent-execution-handler";
-import { OperationStatus } from "../../types/wire";
+import { OperationStatus, OperationType } from "../../types/wire";
 import { ModeManagement } from "./mode-management/mode-management";
 import {
   getActiveContext,
@@ -59,6 +59,8 @@ import type {
   DurableLoggingContext,
 } from "../../types/durable-logger";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
+import { completeAfter } from "../../utils/checkpoint/complete-after";
+import { safeDeserialize } from "../../errors/serdes-errors/serdes-errors";
 import {
   type SerdesConfig,
   defaultSerdes,
@@ -115,7 +117,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
 
   /**
    * Set while {@link _runWithExplicitId} runs one operation. `pending` is true
-   * until the operation mints its ID. The ID is caller-supplied and already
+   * until the operation claims its ID. The ID is caller-supplied and already
    * fully scoped, so it is used as-is: no step prefix and no counter advance.
    */
   private _explicitId: { id: string; pending: boolean } | undefined;
@@ -304,9 +306,9 @@ export class DurableContextImpl<Logger extends DurableLogger>
     const explicit = this._explicitId;
     if (explicit?.pending) {
       explicit.pending = false;
-      // The caller supplies a complete logical ID (for example a DAG task ID
-      // that already contains its DAG container ID). Prefixing it with this
-      // context's step prefix would scope it twice.
+      // The caller supplies a complete logical ID (for example a task ID that
+      // already contains its container ID). Prefixing it with this context's
+      // step prefix would scope it twice.
       return explicit.id;
     }
     this._stepCounter++;
@@ -316,7 +318,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
   }
 
   /**
-   * Returns the step ID that the next {@link createStepId} call will mint,
+   * Returns the step ID that the next {@link createStepId} call will return,
    * WITHOUT advancing the counter. At operation boundaries (before the current
    * operation has claimed its ID) this is the ID of the current pending
    * operation — the one about to run.
@@ -375,7 +377,11 @@ export class DurableContextImpl<Logger extends DurableLogger>
     const previous = this._explicitId;
     this._explicitId = { id: explicitId, pending: true };
     try {
-      return this.withDurableModeManagement(operation);
+      // The operation's own withDurableModeManagement call performs the replay
+      // checks. It must be the call that decides replay mode, because only the
+      // operation knows whether it is checkpointed itself or is a virtual
+      // context whose first child holds the checkpoint.
+      return operation();
     } finally {
       this._explicitId = previous;
     }
@@ -384,10 +390,9 @@ export class DurableContextImpl<Logger extends DurableLogger>
   /**
    * `waitForCallback` variant that runs under a caller-supplied ID.
    *
-   * The supplied ID belongs to an outer callback container, as in DAG spec
-   * section 7.3. The native wait-for-callback context, its callback operation
-   * and its submitter step keep their native shape and counter IDs inside
-   * that container.
+   * The supplied ID belongs to an outer callback container. The native
+   * wait-for-callback context, its callback operation and its submitter step
+   * keep their native shape and counter IDs inside that container.
    *
    * @internal
    */
@@ -402,24 +407,61 @@ export class DurableContextImpl<Logger extends DurableLogger>
     const name =
       typeof nameOrSubmitter === "string" ? nameOrSubmitter : undefined;
 
-    return this._runWithExplicitId(explicitId, () =>
-      this.runInChildContext<T>(
+    let config: WaitForCallbackConfig<T> | undefined;
+    if (typeof nameOrSubmitter === "function") {
+      config = submitterOrConfig as WaitForCallbackConfig<T> | undefined;
+    } else {
+      config =
+        typeof submitterOrConfig === "function" ? maybeConfig : undefined;
+    }
+
+    // The inner waitForCallback must return the raw callback result string.
+    // The outer container has no serializer for a value that the callback
+    // serdes already deserialized, so it must round-trip the raw string and
+    // apply the callback serdes once, after the container.
+    const passThrough = createPassThroughSerdes<string>();
+    const innerConfig: WaitForCallbackConfig<string> = {
+      ...(config?.timeout !== undefined && { timeout: config.timeout }),
+      ...(config?.heartbeatTimeout !== undefined && {
+        heartbeatTimeout: config.heartbeatTimeout,
+      }),
+      ...(config?.retryStrategy !== undefined && {
+        retryStrategy: config.retryStrategy,
+      }),
+      onPause: config?.onPause,
+      serdes: passThrough,
+    };
+    const resultDeserializer: Pick<AnySerdes, "deserialize"> =
+      config?.serdes ??
+      (this._customCallbackDeserializerSet
+        ? this._defaultCallbackDeserializer
+        : passThrough);
+
+    const outer = this._runWithExplicitId(explicitId, () =>
+      this.runInChildContext<string>(
         name,
         (childCtx) => {
           if (typeof nameOrSubmitter === "function") {
-            return childCtx.waitForCallback<T>(
+            return childCtx.waitForCallback<string>(
               nameOrSubmitter,
-              submitterOrConfig as WaitForCallbackConfig<T> | undefined,
+              innerConfig,
             );
           }
-          return childCtx.waitForCallback<T>(
+          return childCtx.waitForCallback<string>(
             nameOrSubmitter,
             submitterOrConfig as WaitForCallbackSubmitterFunc<Logger>,
-            maybeConfig,
+            innerConfig,
           );
         },
         {
           subType: OperationSubType.CALLBACK,
+          // Match the native wait-for-callback container: when a default
+          // callback deserializer is configured, keep the raw callback string
+          // through the container with passthrough serdes. Otherwise the
+          // context default serdes round-trips the raw string as JSON.
+          ...(this._customCallbackDeserializerSet && {
+            serdes: passThrough,
+          }),
           // The inner waitForCallback already maps callback and submitter
           // errors to their native callback error types. Do not wrap them in
           // another ChildContextError at this container.
@@ -427,6 +469,30 @@ export class DurableContextImpl<Logger extends DurableLogger>
         },
       ),
     );
+
+    return new DurablePromise<T>(async () => {
+      const rawResult = await outer;
+      return (await completeAfter(
+        this.checkpoint,
+        explicitId,
+        () =>
+          safeDeserialize(
+            resultDeserializer,
+            rawResult,
+            explicitId,
+            name,
+            this._executionContext.terminationManager,
+            this._executionContext.durableExecutionArn,
+          ),
+        {
+          stepId: explicitId,
+          name,
+          type: OperationType.CONTEXT,
+          subType: OperationSubType.CALLBACK,
+          parentId: this._parentId,
+        },
+      )) as T;
+    });
   }
 
   /**
@@ -446,13 +512,14 @@ export class DurableContextImpl<Logger extends DurableLogger>
     this._stepCounter++;
   }
 
-  private checkAndUpdateReplayMode(explicitId?: string): void {
+  private checkAndUpdateReplayMode(
+    explicitId?: string,
+    allowChildProbe = false,
+  ): void {
     if (this.durableExecutionMode === DurableExecutionMode.ReplayMode) {
       // An explicit-ID call must not consult the counter: the next counter ID
       // belongs to an unrelated operation, so it can switch replay mode on
-      // the wrong checkpoint. The virtual-context child probe is also
-      // counter-specific, because it guesses the ID of a virtual container's
-      // first child. An explicit ID names the operation itself.
+      // the wrong checkpoint.
       const pendingStepId = explicitId ?? this.peekStepId();
       const pendingStepData = this._executionContext.getStepData(pendingStepId);
       // A virtual context (runInChildContext with virtualContext: true) is not
@@ -462,8 +529,14 @@ export class DurableContextImpl<Logger extends DurableLogger>
       // concluding replay has finished. Without this check, replay mode is
       // prematurely switched to execution mode after a virtual context (issue
       // #578).
+      //
+      // The probe also applies to an explicit-ID virtual child context, which
+      // has no checkpoint of its own either. Explicit operations that are
+      // checkpointed themselves pass allowChildProbe = false: their own
+      // checkpoint decides replay mode, and a child ID that happens to exist
+      // must not keep replay mode on for a new operation.
       const hasCheckpointedChild =
-        explicitId === undefined &&
+        (explicitId === undefined || allowChildProbe) &&
         !pendingStepData &&
         this._executionContext.getStepData(`${pendingStepId}-1`) !== undefined;
       if (!pendingStepData && !hasCheckpointedChild) {
@@ -514,19 +587,25 @@ export class DurableContextImpl<Logger extends DurableLogger>
     return null;
   }
 
-  private withModeManagement<T>(operation: () => Promise<T>): Promise<T> {
+  private withModeManagement<T>(
+    operation: () => Promise<T>,
+    allowChildProbe = false,
+  ): Promise<T> {
     return this.modeManagement.withModeManagement(
       operation,
       this.currentExplicitId(),
+      allowChildProbe,
     );
   }
 
   private withDurableModeManagement<T>(
     operation: () => DurablePromise<T>,
+    allowChildProbe = false,
   ): DurablePromise<T> {
     return this.modeManagement.withDurableModeManagement(
       operation,
       this.currentExplicitId(),
+      allowChildProbe,
     );
   }
 
@@ -631,6 +710,12 @@ export class DurableContextImpl<Logger extends DurableLogger>
       "runInChildContext",
       this._executionContext.terminationManager,
     );
+    const { options: childOptions } = resolveChildArgs<T, Logger>(
+      nameOrFn,
+      fnOrOptions,
+      maybeOptions,
+    );
+    const isVirtualChild = childOptions?.virtualContext === true;
     return this.withDurableModeManagement(() => {
       // Budget handed to the child context we're about to run: one level less
       // than ours (Infinity stays Infinity, and it never goes below 0). This
@@ -645,12 +730,6 @@ export class DurableContextImpl<Logger extends DurableLogger>
       // up short (off-by-one) for contexts nested inside a FLAT item. So pass
       // the budget through unchanged for a virtual child, keeping the depth
       // aligned with the visible operation tree.
-      const { options: childOptions } = resolveChildArgs<T, Logger>(
-        nameOrFn,
-        fnOrOptions,
-        maybeOptions,
-      );
-      const isVirtualChild = childOptions?.virtualContext === true;
       const childPreserveDepth = isVirtualChild
         ? this._preserveChildDepth
         : this._preserveChildDepth === Infinity
@@ -701,7 +780,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
         childPreserveDepth,
       );
       return blockHandler(nameOrFn, fnOrOptions, maybeOptions);
-    });
+    }, isVirtualChild);
   }
 
   wait(
@@ -863,6 +942,10 @@ export class DurableContextImpl<Logger extends DurableLogger>
       this._executionContext.terminationManager,
     );
     return this.withDurableModeManagement(() => {
+      // The handler validates replay consistency for an explicit-ID call. A
+      // native waitForCondition does not run this check yet, so leave native
+      // behavior unchanged.
+      const isExplicit = this.currentExplicitId() !== undefined;
       const waitForConditionHandler = createWaitForConditionHandler(
         this._executionContext,
         this.checkpoint,
@@ -871,6 +954,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
         this._parentId,
         () => this._defaultSerdes,
         this.durableExecution.plugin,
+        isExplicit,
       );
 
       return typeof nameOrCheckFunc === "string" ||
