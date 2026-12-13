@@ -1,5 +1,10 @@
 import type { StepFunc, StepConfig } from "./step";
-import type { CreateCallbackConfig, CreateCallbackResult } from "./callback";
+import type {
+  CreateCallbackConfig,
+  CreateCallbackResult,
+  WaitForCallbackConfig,
+  WaitForCallbackSubmitterFunc,
+} from "./callback";
 import { DurablePromise } from "./durable-promise";
 import type { DurableLogger } from "./durable-logger";
 
@@ -8,10 +13,9 @@ import type { DurableLogger } from "./durable-logger";
  * of the public `DurableContext` contract.
  *
  * @remarks
- * Used by `waitForCallback` to label its inner CALLBACK / submitter STEP
- * spans with a plugin-only name. Never checkpointed, no effect on replay or
- * user-facing names. Not exported publicly. Exists so `waitForCallback` and
- * `DurableContextImpl` share one compiler-checked contract instead of a cast.
+ * Holds the internal operation variants the SDK uses for plugin-only labels
+ * and for running an existing operation under a caller-supplied ID. They are
+ * never checkpointed as extra operations and are not exported publicly.
  *
  * @internal
  */
@@ -29,5 +33,30 @@ export interface InternalDurableContext<
     pluginOperationName: string | undefined,
     fn: StepFunc<TOutput, TLogger>,
     config?: StepConfig<TOutput>,
+  ): DurablePromise<TOutput>;
+
+  /**
+   * Runs one existing operation under a caller-supplied logical ID.
+   * The call does not advance the context's counter.
+   */
+  _runWithExplicitId<TOutput>(
+    explicitId: string,
+    operation: () => DurablePromise<TOutput>,
+  ): DurablePromise<TOutput>;
+
+  /**
+   * `waitForCallback` variant that wraps the native wait-for-callback shape in
+   * an outer callback container under the supplied ID.
+   */
+  _waitForCallbackWithExplicitId<TOutput>(
+    explicitId: string,
+    nameOrSubmitter?:
+      | string
+      | undefined
+      | WaitForCallbackSubmitterFunc<TLogger>,
+    submitterOrConfig?:
+      | WaitForCallbackSubmitterFunc<TLogger>
+      | WaitForCallbackConfig<TOutput>,
+    maybeConfig?: WaitForCallbackConfig<TOutput>,
   ): DurablePromise<TOutput>;
 }
