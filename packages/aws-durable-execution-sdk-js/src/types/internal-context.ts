@@ -1,10 +1,25 @@
 import type { StepFunc, StepConfig } from "./step";
+import type { ChildFunc, ChildConfig } from "./child-context";
 import type {
   CreateCallbackConfig,
   CreateCallbackResult,
   WaitForCallbackConfig,
   WaitForCallbackSubmitterFunc,
 } from "./callback";
+import type { InvokeConfig } from "./invoke";
+import type {
+  WaitForConditionCheckFunc,
+  WaitForConditionConfig,
+} from "./wait-condition";
+import type {
+  BatchResult,
+  MapConfig,
+  MapFunc,
+  NamedParallelBranch,
+  ParallelConfig,
+  ParallelFunc,
+} from "./batch";
+import type { Duration } from "./core";
 import { DurablePromise } from "./durable-promise";
 import type { DurableLogger } from "./durable-logger";
 
@@ -35,14 +50,93 @@ export interface InternalDurableContext<
     config?: StepConfig<TOutput>,
   ): DurablePromise<TOutput>;
 
-  /**
-   * Runs one existing operation under a caller-supplied logical ID.
-   * The call does not advance the context's counter.
-   */
-  _runWithExplicitId<TOutput>(
+  /** `step` variant that runs under a caller-supplied logical ID. */
+  _stepWithExplicitId<TOutput>(
     explicitId: string,
-    operation: () => DurablePromise<TOutput>,
+    nameOrFn: string | undefined | StepFunc<TOutput, TLogger>,
+    fnOrOptions?: StepFunc<TOutput, TLogger> | StepConfig<TOutput>,
+    maybeOptions?: StepConfig<TOutput>,
   ): DurablePromise<TOutput>;
+
+  /** `wait` variant that runs under a caller-supplied logical ID. */
+  _waitWithExplicitId(
+    explicitId: string,
+    nameOrDuration: string | Duration,
+    maybeDuration?: Duration,
+  ): DurablePromise<void>;
+
+  /** `invoke` variant that runs under a caller-supplied logical ID. */
+  _invokeWithExplicitId<I, O>(
+    explicitId: string,
+    nameOrFuncId: string,
+    funcIdOrInput?: string | I,
+    inputOrConfig?: I | InvokeConfig<I, O>,
+    maybeConfig?: InvokeConfig<I, O>,
+  ): DurablePromise<O>;
+
+  /** `waitForCondition` variant that runs under a caller-supplied logical ID. */
+  _waitForConditionWithExplicitId<TOutput>(
+    explicitId: string,
+    nameOrCheckFunc:
+      | string
+      | undefined
+      | WaitForConditionCheckFunc<TOutput, TLogger>,
+    checkFuncOrConfig?:
+      | WaitForConditionCheckFunc<TOutput, TLogger>
+      | WaitForConditionConfig<TOutput>,
+    maybeConfig?: WaitForConditionConfig<TOutput>,
+  ): DurablePromise<TOutput>;
+
+  /**
+   * `runInChildContext` variant that runs the child context under a
+   * caller-supplied logical ID.
+   */
+  _runInChildContextWithExplicitId<TOutput>(
+    explicitId: string,
+    nameOrFn: string | undefined | ChildFunc<TOutput, TLogger>,
+    fnOrOptions?: ChildFunc<TOutput, TLogger> | ChildConfig<TOutput>,
+    maybeOptions?: ChildConfig<TOutput>,
+  ): DurablePromise<TOutput>;
+
+  /** `map` variant that runs its container under a caller-supplied logical ID. */
+  _mapWithExplicitId<TInput, TOutput>(
+    explicitId: string,
+    nameOrItems: string | undefined | TInput[],
+    itemsOrMapFunc: TInput[] | MapFunc<TInput, TOutput, TLogger>,
+    mapFuncOrConfig?:
+      | MapFunc<TInput, TOutput, TLogger>
+      | MapConfig<TInput, TOutput>,
+    maybeConfig?: MapConfig<TInput, TOutput>,
+  ): DurablePromise<BatchResult<TOutput>>;
+
+  /**
+   * `parallel` variant that runs its container under a caller-supplied logical
+   * ID.
+   */
+  _parallelWithExplicitId<TOutput>(
+    explicitId: string,
+    nameOrBranches:
+      | string
+      | undefined
+      | (
+          | ParallelFunc<TOutput, TLogger>
+          | NamedParallelBranch<TOutput, TLogger>
+        )[],
+    branchesOrConfig?:
+      | (
+          | ParallelFunc<TOutput, TLogger>
+          | NamedParallelBranch<TOutput, TLogger>
+        )[]
+      | ParallelConfig<TOutput>,
+    maybeConfig?: ParallelConfig<TOutput>,
+  ): DurablePromise<BatchResult<TOutput>>;
+
+  /** `createCallback` variant that runs under a caller-supplied logical ID. */
+  _createCallbackWithExplicitId<TOutput>(
+    explicitId: string,
+    nameOrConfig?: string | CreateCallbackConfig<TOutput>,
+    maybeConfig?: CreateCallbackConfig<TOutput>,
+  ): DurablePromise<CreateCallbackResult<TOutput>>;
 
   /**
    * `waitForCallback` variant that wraps the native wait-for-callback shape in

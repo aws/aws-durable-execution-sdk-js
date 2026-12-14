@@ -1,19 +1,110 @@
 import { createHash } from "crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  type BatchResult,
+  type ChildConfig,
+  type Duration,
   type DurableContext,
+  type DurableLogger,
   type DurablePromise,
   type InvocationInfo,
+  type InvokeConfig,
+  type MapConfig,
+  type MapFunc,
+  type StepConfig,
+  type StepFunc,
+  type WaitForConditionCheckFunc,
+  type WaitForConditionConfig,
   withDurableExecution,
 } from "@aws/durable-execution-sdk-js";
 import { LocalDurableTestRunner } from "../../local-durable-test-runner";
 import { WaitingOperationStatus } from "../../../types/durable-operation";
 
+type ChildFunc<T, Logger extends DurableLogger> = (
+  context: DurableContext<Logger>,
+) => Promise<T>;
+
+type ParallelFunc<T, Logger extends DurableLogger> = (
+  context: DurableContext<Logger>,
+) => Promise<T>;
+
+interface NamedParallelBranch<T, Logger extends DurableLogger> {
+  name?: string;
+  func: ParallelFunc<T, Logger>;
+}
+
+interface ParallelConfig {
+  maxConcurrency?: number | undefined;
+}
+
+type CreateCallbackResult<T> = [DurablePromise<T>, string];
+
 interface InternalContext extends DurableContext {
-  _runWithExplicitId<T>(
+  _stepWithExplicitId<T>(
     explicitId: string,
-    operation: () => DurablePromise<T>,
+    nameOrFn: string | undefined | StepFunc<T, DurableLogger>,
+    fnOrOptions?: StepFunc<T, DurableLogger> | StepConfig<T>,
+    maybeOptions?: StepConfig<T>,
   ): DurablePromise<T>;
+  _waitWithExplicitId(
+    explicitId: string,
+    nameOrDuration: string | Duration,
+    maybeDuration?: Duration,
+  ): DurablePromise<void>;
+  _invokeWithExplicitId<I, O>(
+    explicitId: string,
+    nameOrFuncId: string,
+    funcIdOrInput?: string | I,
+    inputOrConfig?: I | InvokeConfig<I, O>,
+    maybeConfig?: InvokeConfig<I, O>,
+  ): DurablePromise<O>;
+  _waitForConditionWithExplicitId<T>(
+    explicitId: string,
+    nameOrCheckFunc:
+      | string
+      | undefined
+      | WaitForConditionCheckFunc<T, DurableLogger>,
+    checkFuncOrConfig?:
+      | WaitForConditionCheckFunc<T, DurableLogger>
+      | WaitForConditionConfig<T>,
+    maybeConfig?: WaitForConditionConfig<T>,
+  ): DurablePromise<T>;
+  _runInChildContextWithExplicitId<T>(
+    explicitId: string,
+    nameOrFn: string | undefined | ChildFunc<T, DurableLogger>,
+    fnOrOptions?: ChildFunc<T, DurableLogger> | ChildConfig<T>,
+    maybeOptions?: ChildConfig<T>,
+  ): DurablePromise<T>;
+  _mapWithExplicitId<TInput, TOutput>(
+    explicitId: string,
+    nameOrItems: string | undefined | TInput[],
+    itemsOrMapFunc: TInput[] | MapFunc<TInput, TOutput, DurableLogger>,
+    mapFuncOrConfig?:
+      | MapFunc<TInput, TOutput, DurableLogger>
+      | MapConfig<TInput, TOutput>,
+    maybeConfig?: MapConfig<TInput, TOutput>,
+  ): DurablePromise<BatchResult<TOutput>>;
+  _parallelWithExplicitId<T>(
+    explicitId: string,
+    nameOrBranches:
+      | string
+      | undefined
+      | (
+          | ParallelFunc<T, DurableLogger>
+          | NamedParallelBranch<T, DurableLogger>
+        )[],
+    branchesOrConfig?:
+      | (
+          | ParallelFunc<T, DurableLogger>
+          | NamedParallelBranch<T, DurableLogger>
+        )[]
+      | ParallelConfig,
+    maybeConfig?: ParallelConfig,
+  ): DurablePromise<BatchResult<T>>;
+  _createCallbackWithExplicitId<T>(
+    explicitId: string,
+    nameOrConfig?: string,
+  ): DurablePromise<CreateCallbackResult<T>>;
   _waitForCallbackWithExplicitId<T>(
     explicitId: string,
     nameOrSubmitter?: string | ((...args: never[]) => Promise<void>),
@@ -64,79 +155,134 @@ async function runOperationWithHookRecording(
   const handler = withDurableExecution(
     async (_event: unknown, context: DurableContext) => {
       activeInvocation = invocationCount++;
-      const run = <T>(operation: () => DurablePromise<T>) =>
-        explicit
-          ? internal(context)._runWithExplicitId("task-op", operation)
-          : operation();
+      const explicitContext = explicit ? internal(context) : undefined;
       switch (kind) {
-        case "step":
+        case "step": {
           // Fail the first attempt so the step is still STARTED when the invocation
           // ends. The retry attempt then replays the operation and emits its hook.
-          await run(() =>
-            context.step("op", async (stepContext) => {
-              if (stepContext.attempt === 1) {
-                throw new Error("retry once to span an invocation");
-              }
-              return "step-result";
-            }),
-          );
+          const body: StepFunc<string, DurableLogger> = async (stepContext) => {
+            if (stepContext.attempt === 1) {
+              throw new Error("retry once to span an invocation");
+            }
+            return "step-result";
+          };
+          if (explicitContext) {
+            await explicitContext._stepWithExplicitId("task-op", "op", body);
+          } else {
+            await context.step("op", body);
+          }
           break;
+        }
         case "wait":
-          await run(() => context.wait("op", { seconds: 1 }));
+          if (explicitContext) {
+            await explicitContext._waitWithExplicitId("task-op", "op", {
+              seconds: 1,
+            });
+          } else {
+            await context.wait("op", { seconds: 1 });
+          }
           break;
         case "invoke":
-          await run(() => context.invoke("op", "fn", { value: 1 }));
+          if (explicitContext) {
+            await explicitContext._invokeWithExplicitId("task-op", "op", "fn", {
+              value: 1,
+            });
+          } else {
+            await context.invoke("op", "fn", { value: 1 });
+          }
           break;
-        case "waitForCondition":
+        case "waitForCondition": {
           // Continue once so the condition is still STARTED when the invocation
           // ends. The next attempt replays the operation and emits its hook.
-          await run(() =>
-            context.waitForCondition(
+          const check: WaitForConditionCheckFunc<
+            { attempts: number },
+            DurableLogger
+          > = async (state) => ({
+            attempts: state.attempts + 1,
+          });
+          const config: WaitForConditionConfig<{ attempts: number }> = {
+            initialState: { attempts: 0 },
+            waitStrategy: (_state, attempt) =>
+              attempt < 2
+                ? { shouldContinue: true, delay: { seconds: 1 } }
+                : { shouldContinue: false },
+          };
+          if (explicitContext) {
+            await explicitContext._waitForConditionWithExplicitId(
+              "task-op",
               "op",
-              async (state: { attempts: number }) => ({
-                attempts: state.attempts + 1,
-              }),
-              {
-                initialState: { attempts: 0 },
-                waitStrategy: (_state, attempt) =>
-                  attempt < 2
-                    ? { shouldContinue: true, delay: { seconds: 1 } }
-                    : { shouldContinue: false },
-              },
-            ),
-          );
+              check,
+              config,
+            );
+          } else {
+            await context.waitForCondition("op", check, config);
+          }
           break;
-        case "child":
-          await run(() =>
-            context.runInChildContext("op", async (child) => {
-              // The wait keeps the child in flight past the first invocation.
-              await child.wait("inner-wait", { seconds: 1 });
+        }
+        case "child": {
+          const childFn: ChildFunc<number, DurableLogger> = async (child) => {
+            // The wait keeps the child in flight past the first invocation.
+            await child.wait("inner-wait", { seconds: 1 });
+            return 1;
+          };
+          if (explicitContext) {
+            await explicitContext._runInChildContextWithExplicitId(
+              "task-op",
+              "op",
+              childFn,
+            );
+          } else {
+            await context.runInChildContext("op", childFn);
+          }
+          break;
+        }
+        case "map": {
+          const mapFn: MapFunc<number, number, DurableLogger> = async (
+            child,
+            item,
+          ) => {
+            // The wait keeps the map iteration in flight past the first invocation.
+            await child.wait("item-wait", { seconds: 1 });
+            return item;
+          };
+          if (explicitContext) {
+            await explicitContext._mapWithExplicitId(
+              "task-op",
+              "op",
+              [1],
+              mapFn,
+            );
+          } else {
+            await context.map("op", [1], mapFn);
+          }
+          break;
+        }
+        case "parallel": {
+          const branches: ParallelFunc<number, DurableLogger>[] = [
+            async (child) => {
+              // The wait keeps the branch in flight past the first invocation.
+              await child.wait("branch-wait", { seconds: 1 });
               return 1;
-            }),
-          );
+            },
+          ];
+          if (explicitContext) {
+            await explicitContext._parallelWithExplicitId(
+              "task-op",
+              "op",
+              branches,
+            );
+          } else {
+            await context.parallel("op", branches);
+          }
           break;
-        case "map":
-          await run(() =>
-            context.map("op", [1], async (child, item) => {
-              // The wait keeps the map iteration in flight past the first invocation.
-              await child.wait("item-wait", { seconds: 1 });
-              return item;
-            }),
-          );
-          break;
-        case "parallel":
-          await run(() =>
-            context.parallel("op", [
-              async (child) => {
-                // The wait keeps the branch in flight past the first invocation.
-                await child.wait("branch-wait", { seconds: 1 });
-                return 1;
-              },
-            ]),
-          );
-          break;
+        }
         case "callback": {
-          const [promise] = await run(() => context.createCallback("op"));
+          const [promise] = explicitContext
+            ? await explicitContext._createCallbackWithExplicitId(
+                "task-op",
+                "op",
+              )
+            : await context.createCallback("op");
           await promise;
           break;
         }
@@ -286,13 +432,14 @@ describe("explicit-ID replay state", () => {
             log: vi.fn(),
           },
         });
-        const step = await internal(context)._runWithExplicitId(
+        const step = await internal(context)._stepWithExplicitId(
           "task-step",
-          () => context.step("explicit", async () => "step-result"),
+          "explicit",
+          async () => "step-result",
         );
-        await internal(context)._runWithExplicitId("task-wait", () =>
-          context.wait("pause", { seconds: 1 }),
-        );
+        await internal(context)._waitWithExplicitId("task-wait", "pause", {
+          seconds: 1,
+        });
         context.logger.info("after replay");
         return step;
       },

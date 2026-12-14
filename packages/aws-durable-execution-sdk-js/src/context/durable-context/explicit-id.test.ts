@@ -93,8 +93,10 @@ describe("explicit-ID operation execution", () => {
   it("runs a step under the supplied ID without advancing the counter", async () => {
     const { context, checkpoint } = make();
 
-    await context._runWithExplicitId("task-step", () =>
-      context.step("step", async () => "result"),
+    await context._stepWithExplicitId(
+      "task-step",
+      "step",
+      async () => "result",
     );
     await context.step("normal", async () => "normal");
 
@@ -104,9 +106,7 @@ describe("explicit-ID operation execution", () => {
   it("runs a wait under the supplied ID without advancing the counter", async () => {
     const { context, checkpoint } = make();
 
-    await context._runWithExplicitId("task-wait", () =>
-      context.wait("wait", { seconds: 1 }),
-    );
+    await context._waitWithExplicitId("task-wait", "wait", { seconds: 1 });
     await context.step("normal", async () => "normal");
 
     expect(startIds(checkpoint)).toEqual(["task-wait", "1"]);
@@ -118,9 +118,7 @@ describe("explicit-ID operation execution", () => {
     // The in-memory checkpoint has no service response for the invoke, so the
     // handler throws after recording START.
     await expect(
-      context._runWithExplicitId("task-invoke", () =>
-        context.invoke("invoke", "function-id"),
-      ),
+      context._invokeWithExplicitId("task-invoke", "invoke", "function-id"),
     ).rejects.toThrow();
     await context.step("normal", async () => "normal");
 
@@ -130,11 +128,14 @@ describe("explicit-ID operation execution", () => {
   it("runs waitForCondition under the supplied ID without advancing the counter", async () => {
     const { context, checkpoint } = make();
 
-    const result = await context._runWithExplicitId("task-condition", () =>
-      context.waitForCondition("condition", async () => 1, {
+    const result = await context._waitForConditionWithExplicitId(
+      "task-condition",
+      "condition",
+      async () => 1,
+      {
         initialState: 0,
         waitStrategy: () => ({ shouldContinue: false }),
-      }),
+      },
     );
     await context.step("normal", async () => "normal");
 
@@ -145,8 +146,10 @@ describe("explicit-ID operation execution", () => {
   it("runs a child context under the supplied ID without advancing the counter", async () => {
     const { context, checkpoint } = make();
 
-    await context._runWithExplicitId("task-child", () =>
-      context.runInChildContext("child", async () => "result"),
+    await context._runInChildContextWithExplicitId(
+      "task-child",
+      "child",
+      async () => "result",
     );
     await context.step("normal", async () => "normal");
 
@@ -156,8 +159,9 @@ describe("explicit-ID operation execution", () => {
   it("runs createCallback under the supplied ID without advancing the counter", async () => {
     const { context, checkpoint } = make();
 
-    const pending = context._runWithExplicitId("task-callback", () =>
-      context.createCallback("callback"),
+    const pending = context._createCallbackWithExplicitId(
+      "task-callback",
+      "callback",
     );
     pending.catch(() => {});
 
@@ -174,11 +178,14 @@ describe("explicit-ID operation execution", () => {
   it("uses the supplied ID for a map container and native counter IDs for items", async () => {
     const { context, checkpoint } = make();
 
-    const result = await context._runWithExplicitId("task-map", () =>
-      context.map("map", [1, 2], async (childContext, item) => {
+    const result = await context._mapWithExplicitId(
+      "task-map",
+      "map",
+      [1, 2],
+      async (childContext, item) => {
         await childContext.step("item-step", async () => item);
         return item * 10;
-      }),
+      },
     );
     await context.step("normal", async () => "normal");
 
@@ -205,14 +212,16 @@ describe("explicit-ID operation execution", () => {
   it("uses the supplied ID for a parallel container and native counter IDs for branches", async () => {
     const { context, checkpoint } = make();
 
-    const result = await context._runWithExplicitId("task-parallel", () =>
-      context.parallel("parallel", [
+    const result = await context._parallelWithExplicitId(
+      "task-parallel",
+      "parallel",
+      [
         async (childContext) => {
           await childContext.step("branch-step", async () => 1);
           return 1;
         },
         async () => 2,
-      ]),
+      ],
     );
     await context.step("normal", async () => "normal");
 
@@ -319,8 +328,10 @@ describe("explicit-ID operation execution", () => {
   it("uses an explicit ID as-is inside a prefixed child context", async () => {
     const { context, checkpoint } = make({ stepPrefix: "parent" });
 
-    await context._runWithExplicitId("task-step", () =>
-      context.step("step", async () => "result"),
+    await context._stepWithExplicitId(
+      "task-step",
+      "step",
+      async () => "result",
     );
     await context.step("normal", async () => "normal");
 
@@ -343,9 +354,7 @@ describe("explicit-ID replay", () => {
       ],
     });
 
-    const result = await context._runWithExplicitId("task-step", () =>
-      context.step("step", body),
-    );
+    const result = await context._stepWithExplicitId("task-step", "step", body);
 
     expect(result).toBe("cached");
     expect(body).not.toHaveBeenCalled();
@@ -364,9 +373,7 @@ describe("explicit-ID replay", () => {
       ],
     });
 
-    await context._runWithExplicitId("task-wait", () =>
-      context.wait("wait", { seconds: 1 }),
-    );
+    await context._waitWithExplicitId("task-wait", "wait", { seconds: 1 });
 
     expect(startIds(checkpoint)).toEqual([]);
   });
@@ -384,8 +391,10 @@ describe("explicit-ID replay", () => {
       ],
     });
 
-    const result = await context._runWithExplicitId("task-invoke", () =>
-      context.invoke("invoke", "function-id"),
+    const result = await context._invokeWithExplicitId(
+      "task-invoke",
+      "invoke",
+      "function-id",
     );
 
     expect(result).toEqual({ ok: true });
@@ -406,11 +415,14 @@ describe("explicit-ID replay", () => {
       ],
     });
 
-    const result = await context._runWithExplicitId("task-condition", () =>
-      context.waitForCondition("condition", check, {
+    const result = await context._waitForConditionWithExplicitId(
+      "task-condition",
+      "condition",
+      check,
+      {
         initialState: { count: 0 },
         waitStrategy: () => ({ shouldContinue: false }),
-      }),
+      },
     );
 
     expect(result).toEqual({ count: 2 });
@@ -432,8 +444,10 @@ describe("explicit-ID replay", () => {
       ],
     });
 
-    const result = await context._runWithExplicitId("task-child", () =>
-      context.runInChildContext("child", fn),
+    const result = await context._runInChildContextWithExplicitId(
+      "task-child",
+      "child",
+      fn,
     );
 
     expect(result).toBe("cached");
@@ -460,8 +474,11 @@ describe("explicit-ID replay", () => {
       ],
     });
 
-    const result = await context._runWithExplicitId("task-map", () =>
-      context.map("map", [1], mapFn),
+    const result = await context._mapWithExplicitId(
+      "task-map",
+      "map",
+      [1],
+      mapFn,
     );
 
     expect(result.all[0]).toMatchObject({ result: 1, status: "SUCCEEDED" });
@@ -488,8 +505,10 @@ describe("explicit-ID replay", () => {
       ],
     });
 
-    const result = await context._runWithExplicitId("task-parallel", () =>
-      context.parallel("parallel", [branch]),
+    const result = await context._parallelWithExplicitId(
+      "task-parallel",
+      "parallel",
+      [branch],
     );
 
     expect(result.all[0]).toMatchObject({ result: 2, status: "SUCCEEDED" });
@@ -535,9 +554,9 @@ describe("explicit-ID replay", () => {
       ],
     });
 
-    const [promise, callbackId] = await context._runWithExplicitId(
+    const [promise, callbackId] = await context._createCallbackWithExplicitId(
       "task-callback",
-      () => context.createCallback("callback"),
+      "callback",
     );
 
     expect(callbackId).toBe("callback-id");
@@ -559,9 +578,7 @@ describe("explicit-ID replay", () => {
           StepDetails: { Result: JSON.stringify("cached") },
         },
         run: (context) =>
-          context._runWithExplicitId("task-step", () =>
-            context.step("op", async () => "new"),
-          ),
+          context._stepWithExplicitId("task-step", "op", async () => "new"),
       },
       {
         id: "task-wait",
@@ -572,9 +589,7 @@ describe("explicit-ID replay", () => {
           WaitDetails: {},
         },
         run: (context) =>
-          context._runWithExplicitId("task-wait", () =>
-            context.wait("op", { seconds: 1 }),
-          ),
+          context._waitWithExplicitId("task-wait", "op", { seconds: 1 }),
       },
       {
         id: "task-invoke",
@@ -585,9 +600,7 @@ describe("explicit-ID replay", () => {
           ChainedInvokeDetails: { Result: JSON.stringify("cached") },
         },
         run: (context) =>
-          context._runWithExplicitId("task-invoke", () =>
-            context.invoke("op", "function-id"),
-          ),
+          context._invokeWithExplicitId("task-invoke", "op", "function-id"),
       },
       {
         id: "task-condition",
@@ -598,11 +611,14 @@ describe("explicit-ID replay", () => {
           StepDetails: { Result: JSON.stringify("cached") },
         },
         run: (context) =>
-          context._runWithExplicitId("task-condition", () =>
-            context.waitForCondition("op", async () => "new", {
+          context._waitForConditionWithExplicitId(
+            "task-condition",
+            "op",
+            async () => "new",
+            {
               initialState: "initial",
               waitStrategy: () => ({ shouldContinue: false }),
-            }),
+            },
           ),
       },
       {
@@ -614,8 +630,10 @@ describe("explicit-ID replay", () => {
           ContextDetails: { Result: JSON.stringify("cached") },
         },
         run: (context) =>
-          context._runWithExplicitId("task-child", () =>
-            context.runInChildContext("op", async () => "new"),
+          context._runInChildContextWithExplicitId(
+            "task-child",
+            "op",
+            async () => "new",
           ),
       },
       {
@@ -632,9 +650,7 @@ describe("explicit-ID replay", () => {
           },
         },
         run: (context) =>
-          context._runWithExplicitId("task-map", () =>
-            context.map("op", [1], async () => "new"),
-          ),
+          context._mapWithExplicitId("task-map", "op", [1], async () => "new"),
       },
       {
         id: "task-parallel",
@@ -650,9 +666,9 @@ describe("explicit-ID replay", () => {
           },
         },
         run: (context) =>
-          context._runWithExplicitId("task-parallel", () =>
-            context.parallel("op", [async () => "new"]),
-          ),
+          context._parallelWithExplicitId("task-parallel", "op", [
+            async () => "new",
+          ]),
       },
       {
         id: "task-callback",
@@ -697,11 +713,15 @@ describe("explicit-ID ordering", () => {
     });
     const { context, checkpoint } = make();
 
-    const firstResult = context._runWithExplicitId("task-first", () =>
-      context.step("first", () => firstPromise),
+    const firstResult = context._stepWithExplicitId(
+      "task-first",
+      "first",
+      () => firstPromise,
     );
-    const secondResult = context._runWithExplicitId("task-second", () =>
-      context.step("second", () => secondPromise),
+    const secondResult = context._stepWithExplicitId(
+      "task-second",
+      "second",
+      () => secondPromise,
     );
     resolveSecond("second-result");
     resolveFirst("first-result");
@@ -734,11 +754,15 @@ describe("explicit-ID ordering", () => {
       ],
     });
 
-    const secondResult = await context._runWithExplicitId("task-second", () =>
-      context.step("second", secondBody),
+    const secondResult = await context._stepWithExplicitId(
+      "task-second",
+      "second",
+      secondBody,
     );
-    const firstResult = await context._runWithExplicitId("task-first", () =>
-      context.step("first", firstBody),
+    const firstResult = await context._stepWithExplicitId(
+      "task-first",
+      "first",
+      firstBody,
     );
 
     expect(secondResult).toBe("second-result");
@@ -762,9 +786,7 @@ describe("explicit-ID replay-mode checks", () => {
       ],
     });
 
-    await context._runWithExplicitId("task-step", () =>
-      context.step("step", async () => "new"),
-    );
+    await context._stepWithExplicitId("task-step", "step", async () => "new");
 
     expect(
       (context as unknown as { durableExecutionMode: DurableExecutionMode })
@@ -786,9 +808,7 @@ describe("explicit-ID replay-mode checks", () => {
       ],
     });
 
-    const result = await context._runWithExplicitId("task-step", () =>
-      context.step("step", body),
-    );
+    const result = await context._stepWithExplicitId("task-step", "step", body);
 
     expect(result).toBe("new");
     expect(body).toHaveBeenCalled();
@@ -812,9 +832,7 @@ describe("explicit-ID replay-mode checks", () => {
       ],
     });
 
-    await context._runWithExplicitId("task-step", () =>
-      context.step("step", async () => "new"),
-    );
+    await context._stepWithExplicitId("task-step", "step", async () => "new");
 
     expect(startIds(checkpoint)).toEqual(["task-step"]);
     expect(
@@ -839,9 +857,7 @@ describe("explicit-ID replay consistency", () => {
         StepDetails: { Result: JSON.stringify("cached") },
       }),
       run: (context) =>
-        context._runWithExplicitId("task-step", () =>
-          context.step("changed", async () => "new"),
-        ),
+        context._stepWithExplicitId("task-step", "changed", async () => "new"),
     },
     {
       name: "wait",
@@ -852,9 +868,7 @@ describe("explicit-ID replay consistency", () => {
         WaitDetails: {},
       }),
       run: (context) =>
-        context._runWithExplicitId("task-wait", () =>
-          context.wait("changed", { seconds: 1 }),
-        ),
+        context._waitWithExplicitId("task-wait", "changed", { seconds: 1 }),
     },
     {
       name: "invoke",
@@ -865,9 +879,7 @@ describe("explicit-ID replay consistency", () => {
         ChainedInvokeDetails: { Result: JSON.stringify({ ok: true }) },
       }),
       run: (context) =>
-        context._runWithExplicitId("task-invoke", () =>
-          context.invoke("changed", "function-id"),
-        ),
+        context._invokeWithExplicitId("task-invoke", "changed", "function-id"),
     },
     {
       name: "waitForCondition",
@@ -878,11 +890,14 @@ describe("explicit-ID replay consistency", () => {
         StepDetails: { Result: JSON.stringify({ count: 2 }) },
       }),
       run: (context) =>
-        context._runWithExplicitId("task-condition", () =>
-          context.waitForCondition("changed", async () => ({ count: 1 }), {
+        context._waitForConditionWithExplicitId(
+          "task-condition",
+          "changed",
+          async () => ({ count: 1 }),
+          {
             initialState: { count: 0 },
             waitStrategy: () => ({ shouldContinue: false }),
-          }),
+          },
         ),
     },
     {
@@ -894,8 +909,10 @@ describe("explicit-ID replay consistency", () => {
         ContextDetails: { Result: JSON.stringify("cached") },
       }),
       run: (context) =>
-        context._runWithExplicitId("task-child", () =>
-          context.runInChildContext("changed", async () => "new"),
+        context._runInChildContextWithExplicitId(
+          "task-child",
+          "changed",
+          async () => "new",
         ),
     },
     {
@@ -912,8 +929,11 @@ describe("explicit-ID replay consistency", () => {
         },
       }),
       run: (context) =>
-        context._runWithExplicitId("task-map", () =>
-          context.map("changed", [1], async () => "new"),
+        context._mapWithExplicitId(
+          "task-map",
+          "changed",
+          [1],
+          async () => "new",
         ),
     },
     {
@@ -930,9 +950,9 @@ describe("explicit-ID replay consistency", () => {
         },
       }),
       run: (context) =>
-        context._runWithExplicitId("task-parallel", () =>
-          context.parallel("changed", [async () => "new"]),
-        ),
+        context._parallelWithExplicitId("task-parallel", "changed", [
+          async () => "new",
+        ]),
     },
     {
       name: "callback",
@@ -958,9 +978,7 @@ describe("explicit-ID replay consistency", () => {
         CallbackDetails: { CallbackId: "callback-id", Result: "cached" },
       }),
       run: (context) =>
-        context._runWithExplicitId("task-callback", () =>
-          context.createCallback("changed"),
-        ),
+        context._createCallbackWithExplicitId("task-callback", "changed"),
     },
   ];
 
@@ -994,8 +1012,10 @@ describe("explicit-ID replay consistency", () => {
     });
     const terminate = terminationSpy(executionContext);
 
-    const result = context._runWithExplicitId("task-step", () =>
-      context.step("step", async () => "new"),
+    const result = context._stepWithExplicitId(
+      "task-step",
+      "step",
+      async () => "new",
     );
     void Promise.resolve(result).catch(() => {});
 
@@ -1016,8 +1036,10 @@ describe("explicit-ID replay consistency", () => {
     });
     const terminate = terminationSpy(executionContext);
 
-    const result = context._runWithExplicitId("task-step", () =>
-      context.step("step", async () => "new"),
+    const result = context._stepWithExplicitId(
+      "task-step",
+      "step",
+      async () => "new",
     );
     void Promise.resolve(result).catch(() => {});
 
@@ -1038,11 +1060,14 @@ describe("explicit-ID replay consistency", () => {
     });
     const terminate = terminationSpy(executionContext);
 
-    const result = context._runWithExplicitId("task-condition", () =>
-      context.waitForCondition("condition", async () => ({ count: 1 }), {
+    const result = context._waitForConditionWithExplicitId(
+      "task-condition",
+      "condition",
+      async () => ({ count: 1 }),
+      {
         initialState: { count: 0 },
         waitStrategy: () => ({ shouldContinue: false }),
-      }),
+      },
     );
     void Promise.resolve(result).catch(() => {});
 
@@ -1063,11 +1088,14 @@ describe("explicit-ID replay consistency", () => {
     });
     const terminate = terminationSpy(executionContext);
 
-    const result = context._runWithExplicitId("task-condition", () =>
-      context.waitForCondition("condition", async () => ({ count: 1 }), {
+    const result = context._waitForConditionWithExplicitId(
+      "task-condition",
+      "condition",
+      async () => ({ count: 1 }),
+      {
         initialState: { count: 0 },
         waitStrategy: () => ({ shouldContinue: false }),
-      }),
+      },
     );
     void Promise.resolve(result).catch(() => {});
 
@@ -1380,9 +1408,7 @@ describe("explicit-ID replay state", () => {
     });
     context.configureLogger({ customLogger: log });
 
-    await context._runWithExplicitId("task-step", () =>
-      context.step("step", async () => "new"),
-    );
+    await context._stepWithExplicitId("task-step", "step", async () => "new");
     runWithRootContext({ executionArn: "arn", requestId: "request" }, () =>
       context.logger.info("after replay"),
     );
@@ -1415,12 +1441,11 @@ describe("explicit-ID replay state", () => {
     });
     context.configureLogger({ customLogger: log });
 
-    await context._runWithExplicitId("task-child", () =>
-      context.runInChildContext(
-        "child",
-        async (child) => child.step("inner", async () => "new"),
-        { virtualContext: true },
-      ),
+    await context._runInChildContextWithExplicitId(
+      "task-child",
+      "child",
+      async (child) => child.step("inner", async () => "new"),
+      { virtualContext: true },
     );
     runWithRootContext({ executionArn: "arn", requestId: "request" }, () =>
       context.logger.info("after replay"),
@@ -1450,8 +1475,10 @@ describe("explicit-ID replay state", () => {
     });
 
     await context.step("before", async () => "new-before");
-    await context._runWithExplicitId("task-step", () =>
-      context.step("explicit", async () => "new-explicit"),
+    await context._stepWithExplicitId(
+      "task-step",
+      "explicit",
+      async () => "new-explicit",
     );
     const result = await context.step("after", body);
 
@@ -1488,12 +1515,57 @@ describe("explicit-ID replay state", () => {
         .durableExecutionMode,
     ).toBe(DurableExecutionMode.ExecutionMode);
 
-    const explicit = await context._runWithExplicitId("task-step", () =>
-      context.step("explicit", async () => "new-explicit"),
+    const explicit = await context._stepWithExplicitId(
+      "task-step",
+      "explicit",
+      async () => "new-explicit",
     );
     const after = await context.step("after", async () => "new-after");
 
     expect(explicit).toBe("explicit");
     expect(after).toBe("after");
+  });
+});
+
+describe("explicit-ID state isolation", () => {
+  it("keeps an in-flight explicit operation and a same-tick normal operation on their own IDs", async () => {
+    const { context, checkpoint } = make();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const explicit = context._stepWithExplicitId(
+      "task-step",
+      "explicit",
+      async () => {
+        await gate;
+        return "explicit";
+      },
+    );
+    const normal = context.step("normal", async () => "normal");
+    release();
+
+    await expect(explicit).resolves.toBe("explicit");
+    await expect(normal).resolves.toBe("normal");
+    expect(startIds(checkpoint)).toEqual(["task-step", "1"]);
+  });
+
+  it("keeps an explicit call that starts after an await on its own ID", async () => {
+    const { context, checkpoint } = make();
+
+    const normal = context.step("normal", async () => "normal");
+    const explicit = (async () => {
+      await Promise.resolve();
+      return context._stepWithExplicitId(
+        "task-step",
+        "explicit",
+        async () => "explicit",
+      );
+    })();
+
+    await expect(normal).resolves.toBe("normal");
+    await expect(explicit).resolves.toBe("explicit");
+    expect(startIds(checkpoint)).toEqual(["1", "task-step"]);
   });
 });
