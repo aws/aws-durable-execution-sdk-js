@@ -7,6 +7,7 @@ import {
   symlinkSync,
   writeFileSync,
   existsSync,
+  readdirSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -19,6 +20,9 @@ const workspaceRoot = resolve(__dirname, "../../../../..");
 const fromWorkspace = createRequire(join(workspaceRoot, "package.json"));
 const fromPublished = createRequire(
   join(workspaceRoot, "packages/otel-compatibility-fixtures/package.json"),
+);
+const fromOtel3 = createRequire(
+  join(workspaceRoot, "packages/otel-3-compatibility-fixtures/package.json"),
 );
 
 type Manifest = {
@@ -65,7 +69,11 @@ export class InstalledCoreFixture {
 
   constructor(
     coreChoice: boolean | "minimum" | "previous" | "current",
-    options: { previousPlugin?: boolean; layer?: boolean } = {},
+    options: {
+      previousPlugin?: boolean;
+      layer?: boolean;
+      otel3?: boolean;
+    } = {},
   ) {
     const core =
       coreChoice === true
@@ -97,7 +105,11 @@ export class InstalledCoreFixture {
     this.installPackage(coreDirectory, this.applicationDirectory);
     this.installPackage(otelDirectory, pluginRoot);
     const coreDependencies = corePackage.dependencies ?? {};
-    const pluginDependencies = { ...otelPackage.peerDependencies };
+    // The plugin no longer peers on sdk-trace-node; OTel 2 tests need it.
+    const pluginDependencies: Record<string, string> = {
+      ...otelPackage.peerDependencies,
+      ...(options.otel3 ? {} : { "@opentelemetry/sdk-trace-node": "*" }),
+    };
     delete pluginDependencies[coreName];
     for (const [root, dependencies] of [
       [this.applicationDirectory, coreDependencies],
@@ -110,7 +122,11 @@ export class InstalledCoreFixture {
         const installed = join(root, "node_modules", name);
         if (!existsSync(installed)) {
           mkdirSync(dirname(installed), { recursive: true });
-          symlinkSync(packageDirectory(name), installed, "dir");
+          const resolver =
+            options.otel3 && name.startsWith("@opentelemetry/")
+              ? fromOtel3
+              : fromWorkspace;
+          symlinkSync(packageDirectory(name, name, resolver), installed, "dir");
         }
       }
     }
@@ -186,6 +202,36 @@ export class InstalledCoreFixture {
     return { status: result.status, output: result.stdout + result.stderr };
   }
 
+  /** Installed OTel peer ranges that the installed versions break. */
+  otelPeerConflicts(): string[] {
+    const otelRoot = join(
+      this.layerDirectory ?? this.applicationDirectory,
+      "node_modules",
+    );
+    const installed = new Map<string, Manifest>();
+    for (const name of ["@aws/durable-execution-sdk-js-otel"]) {
+      installed.set(name, manifest(join(otelRoot, name)));
+    }
+    const scope = join(otelRoot, "@opentelemetry");
+    for (const entry of existsSync(scope) ? readdirSync(scope) : []) {
+      const name = `@opentelemetry/${entry}`;
+      installed.set(name, manifest(join(scope, entry)));
+    }
+    const conflicts: string[] = [];
+    for (const owner of installed.values()) {
+      const peers = Object.entries(owner.peerDependencies ?? {});
+      for (const [name, range] of peers) {
+        const found = installed.get(name);
+        if (!found || !name.startsWith("@opentelemetry/")) continue;
+        if (!satisfies(found.version, range))
+          conflicts.push(
+            `${owner.name}@${owner.version} wants ${name}@${range}, installed ${found.version}`,
+          );
+      }
+    }
+    return conflicts;
+  }
+
   typecheckConsumer(
     source: string,
     exactOptionalPropertyTypes = false,
@@ -259,3 +305,8 @@ const event = new core.DurableExecutionInvocationInputWithClient({
 }, { checkpoint: async () => { throw new Error('unexpected AWS request'); }, getExecutionState: async () => { throw new Error('unexpected AWS request'); } });
 const lambdaContext = { awsRequestId: 'request', getRemainingTimeInMillis: () => 30000 };
 `;
+
+export const otel3InvocationFixture = invocationFixture.replace(
+  /const \{ InMemorySpanExporter.*\n/,
+  "const { InMemorySpanExporter, TracerProvider, SimpleSpanProcessor, AlwaysOnSampler } = require('@opentelemetry/sdk-trace');\n",
+);

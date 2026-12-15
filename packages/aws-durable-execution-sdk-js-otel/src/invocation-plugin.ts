@@ -31,7 +31,7 @@ import {
   readInvocationClock,
   type InvocationClock,
 } from "./invocation-clock";
-import { SamplingDecision } from "@opentelemetry/sdk-trace-node";
+import { SamplingDecision } from "@opentelemetry/sdk-trace";
 import {
   deriveWorkflowSpanId,
   deriveSpanIdFromOperationId,

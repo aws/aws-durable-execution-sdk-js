@@ -28,8 +28,13 @@ npm install @aws/durable-execution-sdk-js-otel \
             @aws/durable-execution-sdk-js \
             @opentelemetry/api \
             @opentelemetry/core \
-            @opentelemetry/sdk-trace-node
+            @opentelemetry/sdk-trace
 ```
+
+The plugin works with OpenTelemetry JS 2.x (`@opentelemetry/sdk-trace` 2.9 or
+later) and 3.x. OpenTelemetry 3 replaced `@opentelemetry/sdk-trace-node` with
+`@opentelemetry/sdk-trace`, whose `TracerProvider` takes the place of
+`NodeTracerProvider`. A 3.x `SimpleSpanProcessor` takes `{ exporter }`.
 
 OTel 2.x requires Node.js 22 or later and core SDK 3.x (`>=3.0.0 <4.0.0`).
 Register a factory in `plugins`; earlier cores do not implement this contract.

@@ -19,7 +19,7 @@ export const UNUSED_FILES = new RegExp(
     String.raw`^(docs|release-notes|\.vscode|\.husky)/`,
     "^packages/aws-durable-execution-sdk-js-(telemetry-[^/]+|eslint-plugin|compute-worker|conformance-tests[^/]*)/",
     "^packages/(cjs|esm|cdk-bundling|lambda-runtime-detection)-integration-test/",
-    "^packages/otel-compatibility-fixtures/",
+    "^packages/otel(-3)?-compatibility-fixtures/",
   ].join("|"),
 );
 

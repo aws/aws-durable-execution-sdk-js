@@ -6,8 +6,8 @@ import type {
   SpanKind,
   Tracer,
 } from "@opentelemetry/api";
-import { SamplingDecision } from "@opentelemetry/sdk-trace-node";
-import type { Sampler, SamplingResult } from "@opentelemetry/sdk-trace-node";
+import { SamplingDecision } from "@opentelemetry/sdk-trace";
+import type { Sampler, SamplingResult } from "@opentelemetry/sdk-trace";
 
 const SAMPLER_FIELD = "_sampler";
 

@@ -1,6 +1,6 @@
 import type { SpanContext, Tracer } from "@opentelemetry/api";
 import { TraceFlags, SpanKind, ROOT_CONTEXT } from "@opentelemetry/api";
-import { SamplingDecision } from "@opentelemetry/sdk-trace-node";
+import { SamplingDecision } from "@opentelemetry/sdk-trace";
 import {
   deriveTraceIdFromArn,
   deriveExecutionRootSpanId,

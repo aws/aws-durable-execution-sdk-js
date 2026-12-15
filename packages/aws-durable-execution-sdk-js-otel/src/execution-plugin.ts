@@ -31,7 +31,7 @@ import {
   deriveWorkflowSpanId,
   deriveSpanIdFromOperationId,
 } from "./deterministic-id-generator";
-import { SamplingDecision } from "@opentelemetry/sdk-trace-node";
+import { SamplingDecision } from "@opentelemetry/sdk-trace";
 import {
   canonicalTraceId,
   resolveExecutionTraceContext,

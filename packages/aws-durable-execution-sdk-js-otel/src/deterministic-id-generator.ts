@@ -1,9 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "crypto";
-import {
-  RandomIdGenerator,
-  type IdGenerator,
-} from "@opentelemetry/sdk-trace-node";
+import { RandomIdGenerator, type IdGenerator } from "@opentelemetry/sdk-trace";
 
 export interface IdOverride {
   traceId?: string;

@@ -1,0 +1,12 @@
+{
+  "name": "otel-3-compatibility-fixtures",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Pinned OpenTelemetry 3.x packages for installed OTel 3 compatibility tests",
+  "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/core": "3.1.1",
+    "@opentelemetry/sdk-trace": "3.1.1"
+  }
+}
