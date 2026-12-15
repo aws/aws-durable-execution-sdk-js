@@ -209,9 +209,7 @@ export class InstalledCoreFixture {
       "node_modules",
     );
     const installed = new Map<string, Manifest>();
-    for (const name of ["@aws/durable-execution-sdk-js-otel"]) {
-      installed.set(name, manifest(join(otelRoot, name)));
-    }
+    installed.set(otelName, manifest(join(otelRoot, otelName)));
     const scope = join(otelRoot, "@opentelemetry");
     for (const entry of existsSync(scope) ? readdirSync(scope) : []) {
       const name = `@opentelemetry/${entry}`;
@@ -306,7 +304,10 @@ const event = new core.DurableExecutionInvocationInputWithClient({
 const lambdaContext = { awsRequestId: 'request', getRemainingTimeInMillis: () => 30000 };
 `;
 
+const otel2Imports = /const \{ InMemorySpanExporter.*\n/;
+if (!otel2Imports.test(invocationFixture))
+  throw new Error("invocationFixture OTel import line changed");
 export const otel3InvocationFixture = invocationFixture.replace(
-  /const \{ InMemorySpanExporter.*\n/,
+  otel2Imports,
   "const { InMemorySpanExporter, TracerProvider, SimpleSpanProcessor, AlwaysOnSampler } = require('@opentelemetry/sdk-trace');\n",
 );
