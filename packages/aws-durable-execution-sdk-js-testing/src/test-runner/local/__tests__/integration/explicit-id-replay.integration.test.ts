@@ -400,7 +400,7 @@ async function runWaitForCallbackWithHookRecording(
   const runner = new LocalDurableTestRunner({ handlerFunction: handler });
   const running = runner.run({ payload: {} });
   const callback = runner.getOperationById(
-    hashId(explicit ? "task-callback-1" : "1"),
+    hashId(explicit ? "task-callback" : "1"),
   );
   await callback.waitForData(WaitingOperationStatus.SUBMITTED);
   await callback.sendCallbackSuccess("result");
@@ -518,21 +518,12 @@ describe("explicit-ID callback replay hooks", () => {
       isReplay: true,
     });
 
-    // The explicit outer Callback container is a separate operation from the
-    // native inner WaitForCallback context. It must replay as well.
-    const outerContainerReplayFlags = (run: CallbackHookRun) =>
-      run.events
-        .filter(
-          (event) => event.type === "CONTEXT" && event.subType === "Callback",
-        )
-        .map((event) => ({
-          hook: event.hook,
-          isReplay: event.isReplay,
-        }));
-    expect(outerContainerReplayFlags(explicit)).toContainEqual({
-      hook: "start",
-      isReplay: true,
-    });
+    // The explicit callback has no outer Callback context. The callback
+    // operation is a CALLBACK operation inside the WaitForCallback context.
+    const callbackContextEvents = explicit.events.filter(
+      (event) => event.type === "CONTEXT" && event.subType === "Callback",
+    );
+    expect(callbackContextEvents).toEqual([]);
   });
 });
 
@@ -601,7 +592,7 @@ describe("explicit-ID callback failures", () => {
     const runner = new LocalDurableTestRunner({ handlerFunction: handler });
     const running = runner.run({ payload: {} });
     if (kind === "failure") {
-      const callback = runner.getOperationById(hashId("task-callback-1"));
+      const callback = runner.getOperationById(hashId("task-callback"));
       await callback.waitForData(WaitingOperationStatus.SUBMITTED);
       await callback.sendCallbackFailure({
         ErrorMessage: "external failure",

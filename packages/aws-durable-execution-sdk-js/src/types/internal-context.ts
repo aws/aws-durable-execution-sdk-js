@@ -139,8 +139,8 @@ export interface InternalDurableContext<
   ): DurablePromise<CreateCallbackResult<TOutput>>;
 
   /**
-   * `waitForCallback` variant that wraps the native wait-for-callback shape in
-   * an outer callback container under the supplied ID.
+   * `waitForCallback` variant that runs its native wait-for-callback child
+   * context under a caller-supplied logical ID.
    */
   _waitForCallbackWithExplicitId<TOutput>(
     explicitId: string,

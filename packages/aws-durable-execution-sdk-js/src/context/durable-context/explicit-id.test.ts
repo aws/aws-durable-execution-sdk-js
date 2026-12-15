@@ -244,12 +244,12 @@ describe("explicit-ID operation execution", () => {
     });
   });
 
-  it("uses the supplied ID for the callback container and keeps the native inner shape", async () => {
+  it("uses the supplied ID for the waitForCallback context and native IDs for its children", async () => {
     const explicitId = "task-callback";
-    const innerCallbackId = `${explicitId}-1-1`;
+    const callbackId = `${explicitId}-1`;
     const { context, checkpoint } = make({
       existingOperations: [
-        succeeded(innerCallbackId, {
+        succeeded(callbackId, {
           Type: OperationType.CALLBACK,
           SubType: OperationSubType.CALLBACK,
           Name: undefined,
@@ -269,12 +269,7 @@ describe("explicit-ID operation execution", () => {
     expect(result).toBe("result");
     expect(submitter).toHaveBeenCalledWith("callback-id", expect.anything());
     expect(startIds(checkpoint)).toEqual(
-      expect.arrayContaining([
-        explicitId,
-        `${explicitId}-1`,
-        `${explicitId}-1-2`,
-        "1",
-      ]),
+      expect.arrayContaining([explicitId, `${explicitId}-2`, "1"]),
     );
     const calls = checkpointCalls(checkpoint);
     expect(
@@ -283,30 +278,45 @@ describe("explicit-ID operation execution", () => {
       explicitId,
       expect.objectContaining({
         Type: OperationType.CONTEXT,
-        SubType: OperationSubType.CALLBACK,
+        SubType: OperationSubType.WAIT_FOR_CALLBACK,
         Name: "task",
       }),
     ]);
+    // The callback operation replays from the existing checkpoint, so it has
+    // no START call. It is a native CALLBACK operation, not a context level.
     expect(
       calls.find(
         ([id, data]) => id === `${explicitId}-1` && data.Action === "START",
       ),
+    ).toBeUndefined();
+    expect(
+      calls.find(
+        ([id, data]) => id === `${explicitId}-2` && data.Action === "START",
+      ),
     ).toEqual([
-      `${explicitId}-1`,
+      `${explicitId}-2`,
       expect.objectContaining({
-        Type: OperationType.CONTEXT,
-        SubType: OperationSubType.WAIT_FOR_CALLBACK,
-        Name: "task",
+        Type: OperationType.STEP,
+        SubType: OperationSubType.STEP,
       }),
+    ]);
+    const contextStarts = calls.filter(
+      ([, data]) =>
+        data.Action === "START" && data.Type === OperationType.CONTEXT,
+    );
+    expect(
+      contextStarts.map(([id, data]) => ({ id, subType: data.SubType })),
+    ).toEqual([
+      { id: explicitId, subType: OperationSubType.WAIT_FOR_CALLBACK },
     ]);
   });
 
   it("supports the submitter-only waitForCallback overload", async () => {
     const explicitId = "task-callback";
-    const innerCallbackId = `${explicitId}-1-1`;
+    const callbackId = `${explicitId}-1`;
     const { context } = make({
       existingOperations: [
-        succeeded(innerCallbackId, {
+        succeeded(callbackId, {
           Type: OperationType.CALLBACK,
           SubType: OperationSubType.CALLBACK,
           Name: undefined,
@@ -516,14 +526,14 @@ describe("explicit-ID replay", () => {
     expect(startIds(checkpoint)).toEqual([]);
   });
 
-  it("replays a callback container without running its submitter", async () => {
+  it("replays a waitForCallback context without running its submitter", async () => {
     const submitter = vi.fn(async () => {});
     const { context, checkpoint } = make({
       durableExecutionMode: DurableExecutionMode.ReplayMode,
       existingOperations: [
         succeeded("task-callback", {
           Type: OperationType.CONTEXT,
-          SubType: OperationSubType.CALLBACK,
+          SubType: OperationSubType.WAIT_FOR_CALLBACK,
           Name: "callback",
           ContextDetails: { Result: JSON.stringify("cached") },
         }),
@@ -674,7 +684,7 @@ describe("explicit-ID replay", () => {
         id: "task-callback",
         operation: {
           Type: OperationType.CONTEXT,
-          SubType: OperationSubType.CALLBACK,
+          SubType: OperationSubType.WAIT_FOR_CALLBACK,
           Name: "op",
           ContextDetails: { Result: JSON.stringify("cached") },
         },
@@ -958,7 +968,7 @@ describe("explicit-ID replay consistency", () => {
       name: "callback",
       checkpoint: succeeded("task-callback", {
         Type: OperationType.CONTEXT,
-        SubType: OperationSubType.CALLBACK,
+        SubType: OperationSubType.WAIT_FOR_CALLBACK,
         Name: "original",
         ContextDetails: { Result: JSON.stringify("cached") },
       }),
@@ -1110,7 +1120,7 @@ describe("explicit-ID callback failures", () => {
     errorMessage: string,
   ): Operation =>
     operation({
-      Id: hashId("task-callback-1-1"),
+      Id: hashId("task-callback-1"),
       Type: OperationType.CALLBACK,
       SubType: OperationSubType.CALLBACK,
       Name: undefined,
@@ -1165,7 +1175,7 @@ describe("explicit-ID callback failures", () => {
     const { context } = make({
       existingOperations: [
         operation({
-          Id: hashId("task-callback-1-1"),
+          Id: hashId("task-callback-1"),
           Type: OperationType.CALLBACK,
           SubType: OperationSubType.CALLBACK,
           Name: undefined,
@@ -1188,43 +1198,54 @@ describe("explicit-ID callback failures", () => {
   });
 
   it.each([
-    ["CallbackExternalError", CallbackExternalError],
-    ["CallbackTimeoutError", CallbackTimeoutError],
-    ["CallbackSubmitterError", CallbackSubmitterError],
+    "CallbackExternalError",
+    "CallbackTimeoutError",
+    "CallbackSubmitterError",
   ])(
-    "returns %s when a failed callback container replays",
-    async (errorType, errorClass) => {
-      const { context } = make({
-        durableExecutionMode: DurableExecutionMode.ReplayMode,
-        existingOperations: [
-          failed("task-callback", {
-            Type: OperationType.CONTEXT,
-            SubType: OperationSubType.CALLBACK,
-            Name: "task",
-            ContextDetails: {
-              Error: {
-                ErrorType: errorType,
-                ErrorMessage: "callback failed",
+    "matches native error type when a failed waitForCallback context replays: %s",
+    async (errorType) => {
+      const run = async (explicit: boolean): Promise<string> => {
+        const id = explicit ? "task-callback" : "1";
+        const { context } = make({
+          durableExecutionMode: DurableExecutionMode.ReplayMode,
+          existingOperations: [
+            failed(id, {
+              Type: OperationType.CONTEXT,
+              SubType: OperationSubType.WAIT_FOR_CALLBACK,
+              Name: "task",
+              ContextDetails: {
+                Error: {
+                  ErrorType: errorType,
+                  ErrorMessage: "callback failed",
+                },
               },
-            },
-          }),
-        ],
-      });
+            }),
+          ],
+        });
 
-      const result = context._waitForCallbackWithExplicitId(
-        "task-callback",
-        "task",
-        async () => {},
-      );
+        const result = explicit
+          ? context._waitForCallbackWithExplicitId(
+              "task-callback",
+              "task",
+              async () => {},
+            )
+          : context.waitForCallback("task", async () => {});
+        try {
+          await result;
+          return "NO ERROR";
+        } catch (error) {
+          return (error as Error).constructor.name;
+        }
+      };
 
-      await expect(result).rejects.toBeInstanceOf(errorClass);
+      expect(await run(true)).toBe(await run(false));
     },
   );
 
   it("terminates with SERDES_FAILED when the result deserializer fails", async () => {
     const { context, executionContext } = make({
       existingOperations: [
-        succeeded("task-callback-1-1", {
+        succeeded("task-callback-1", {
           Type: OperationType.CALLBACK,
           SubType: OperationSubType.CALLBACK,
           Name: undefined,
@@ -1296,7 +1317,7 @@ describe("explicit-ID callback failures", () => {
       existingOperations: [
         succeeded("task-callback", {
           Type: OperationType.CONTEXT,
-          SubType: OperationSubType.CALLBACK,
+          SubType: OperationSubType.WAIT_FOR_CALLBACK,
           Name: "task",
           ContextDetails: { Result: JSON.stringify("raw-result") },
         }),
@@ -1328,7 +1349,7 @@ describe("explicit-ID callback failures", () => {
   it("preserves a custom callback serdes result", async () => {
     const { context } = make({
       existingOperations: [
-        succeeded("task-callback-1-1", {
+        succeeded("task-callback-1", {
           Type: OperationType.CALLBACK,
           SubType: OperationSubType.CALLBACK,
           Name: undefined,
@@ -1358,7 +1379,7 @@ describe("explicit-ID callback failures", () => {
   it("uses the configured default callback deserializer", async () => {
     const { context } = make({
       existingOperations: [
-        succeeded("task-callback-1-1", {
+        succeeded("task-callback-1", {
           Type: OperationType.CALLBACK,
           SubType: OperationSubType.CALLBACK,
           Name: undefined,
