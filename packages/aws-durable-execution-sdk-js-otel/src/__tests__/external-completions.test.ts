@@ -5,7 +5,8 @@ import type {
   OperationInfo,
 } from "@aws/durable-execution-sdk-js";
 import { context, trace, SpanStatusCode } from "@opentelemetry/api";
-import { otperformance, timeInputToHrTime } from "@opentelemetry/core";
+import { performance } from "node:perf_hooks";
+import { timeInputToHrTime } from "@opentelemetry/core";
 import {
   InMemorySpanExporter,
   NodeTracerProvider,
@@ -440,17 +441,17 @@ describe.each([
     // Pin both clock sources to one instant. This verifies live fallback rather
     // than assuming two independent wall/monotonic samples have equal precision.
     const fallbackMillis = end.getTime() + 10_000;
-    const originalNow = Object.getOwnPropertyDescriptor(otperformance, "now");
+    const originalNow = Object.getOwnPropertyDescriptor(performance, "now");
     const originalOrigin = Object.getOwnPropertyDescriptor(
-      otperformance,
+      performance,
       "timeOrigin",
     );
     const wallClock = vi.spyOn(Date, "now").mockReturnValue(fallbackMillis);
-    Object.defineProperty(otperformance, "now", {
+    Object.defineProperty(performance, "now", {
       configurable: true,
       value: () => 100,
     });
-    Object.defineProperty(otperformance, "timeOrigin", {
+    Object.defineProperty(performance, "timeOrigin", {
       configurable: true,
       value: fallbackMillis - 100,
     });
@@ -489,8 +490,8 @@ describe.each([
         ["now", originalNow],
         ["timeOrigin", originalOrigin],
       ] as const) {
-        if (descriptor) Object.defineProperty(otperformance, name, descriptor);
-        else Reflect.deleteProperty(otperformance, name);
+        if (descriptor) Object.defineProperty(performance, name, descriptor);
+        else Reflect.deleteProperty(performance, name);
       }
     }
   });

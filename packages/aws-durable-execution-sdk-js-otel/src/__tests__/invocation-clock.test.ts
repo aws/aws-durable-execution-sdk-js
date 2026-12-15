@@ -1,5 +1,5 @@
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
-import { otperformance } from "@opentelemetry/core";
+import { performance } from "node:perf_hooks";
 import {
   captureInvocationClock,
   readInvocationClock,
@@ -13,16 +13,16 @@ describe("per-invocation wall origin and monotonic elapsed time", () => {
     wall = 1_700_000_000_000;
     monotonic = 100;
     vi.spyOn(Date, "now").mockImplementation(() => wall);
-    descriptor = Object.getOwnPropertyDescriptor(otperformance, "now");
-    Object.defineProperty(otperformance, "now", {
+    descriptor = Object.getOwnPropertyDescriptor(performance, "now");
+    Object.defineProperty(performance, "now", {
       configurable: true,
       value: () => monotonic,
     });
   });
   afterEach(() => {
     vi.restoreAllMocks();
-    if (descriptor) Object.defineProperty(otperformance, "now", descriptor);
-    else Reflect.deleteProperty(otperformance, "now");
+    if (descriptor) Object.defineProperty(performance, "now", descriptor);
+    else Reflect.deleteProperty(performance, "now");
   });
 
   it("returns absolute HrTime with elapsed milliseconds converted to nanoseconds", () => {

@@ -1,5 +1,6 @@
 import type { HrTime } from "@opentelemetry/api";
-import { millisToHrTime, otperformance } from "@opentelemetry/core";
+import { performance } from "node:perf_hooks";
+import { millisToHrTime } from "@opentelemetry/core";
 
 export type InvocationClock = {
   epochMillis: number;
@@ -14,9 +15,9 @@ export function captureInvocationClock(): InvocationClock {
   // in this invocation. Prefer a narrow bracket, but never spin waiting for
   // an uninterrupted sample. Three attempts bound work, not scheduler delay.
   for (let attempt = 0; attempt < 3; attempt++) {
-    const before = otperformance.now();
+    const before = performance.now();
     const epochMillis = Date.now();
-    const after = otperformance.now();
+    const after = performance.now();
     const window = after - before;
     if (window < smallestWindow) {
       smallestWindow = window;
@@ -34,6 +35,6 @@ export function captureInvocationClock(): InvocationClock {
 export function readInvocationClock(clock: InvocationClock): HrTime {
   // Explicit absolute time avoids numeric TimeInput elapsed/epoch ambiguity.
   return millisToHrTime(
-    clock.epochMillis + (otperformance.now() - clock.monotonicMillis),
+    clock.epochMillis + (performance.now() - clock.monotonicMillis),
   );
 }

@@ -6,7 +6,7 @@ import type {
 } from "@aws/durable-execution-sdk-js";
 import { context, propagation, trace } from "@opentelemetry/api";
 import type { HrTime } from "@opentelemetry/api";
-import { otperformance } from "@opentelemetry/core";
+import { performance } from "node:perf_hooks";
 import {
   InMemorySpanExporter,
   NodeTracerProvider,
@@ -64,10 +64,10 @@ describe.each(["global", "factory"] as const)(
       wall = epoch;
       monotonic = 100;
       descriptors = ["now", "timeOrigin"].map((key) =>
-        Object.getOwnPropertyDescriptor(otperformance, key),
+        Object.getOwnPropertyDescriptor(performance, key),
       );
       vi.spyOn(Date, "now").mockImplementation(() => Math.floor(wall));
-      Object.defineProperty(otperformance, "now", {
+      Object.defineProperty(performance, "now", {
         configurable: true,
         value: () => monotonic,
       });
@@ -95,8 +95,8 @@ describe.each(["global", "factory"] as const)(
       vi.restoreAllMocks();
       ["now", "timeOrigin"].forEach((key, i) => {
         if (descriptors[i])
-          Object.defineProperty(otperformance, key, descriptors[i]!);
-        else Reflect.deleteProperty(otperformance, key);
+          Object.defineProperty(performance, key, descriptors[i]!);
+        else Reflect.deleteProperty(performance, key);
       });
       await provider.shutdown();
       trace.disable();
@@ -696,7 +696,7 @@ describe.each(["global", "factory"] as const)(
     it.each([-10, 10])(
       "contains authoritative attempt dates across resume with %i ms origin offset",
       async (offset) => {
-        Object.defineProperty(otperformance, "timeOrigin", {
+        Object.defineProperty(performance, "timeOrigin", {
           configurable: true,
           value: epoch - monotonic + offset,
         });
@@ -821,7 +821,7 @@ describe.each(["global", "factory"] as const)(
     );
 
     it("uses monotonic elapsed time without padding when no later backend boundary is observed", async () => {
-      Object.defineProperty(otperformance, "timeOrigin", {
+      Object.defineProperty(performance, "timeOrigin", {
         configurable: true,
         value: epoch - monotonic + 10,
       });

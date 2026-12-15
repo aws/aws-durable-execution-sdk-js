@@ -12,7 +12,8 @@ import {
   trace,
 } from "@opentelemetry/api";
 import type { HrTime } from "@opentelemetry/api";
-import { otperformance, timeInputToHrTime } from "@opentelemetry/core";
+import { performance } from "node:perf_hooks";
+import { timeInputToHrTime } from "@opentelemetry/core";
 import {
   InMemorySpanExporter,
   NodeTracerProvider,
@@ -73,7 +74,7 @@ describe.each([
 
   beforeEach(() => {
     timeOriginDescriptor = Object.getOwnPropertyDescriptor(
-      otperformance,
+      performance,
       "timeOrigin",
     );
     exporter = new InMemorySpanExporter();
@@ -81,9 +82,9 @@ describe.each([
 
   afterEach(async () => {
     if (timeOriginDescriptor) {
-      Object.defineProperty(otperformance, "timeOrigin", timeOriginDescriptor);
+      Object.defineProperty(performance, "timeOrigin", timeOriginDescriptor);
     } else {
-      Reflect.deleteProperty(otperformance, "timeOrigin");
+      Reflect.deleteProperty(performance, "timeOrigin");
     }
     await provider.shutdown();
     trace.disable();
@@ -102,9 +103,9 @@ describe.each([
       // Reproduce a process performance epoch that has drifted from wall time.
       // Date and performance.now() still advance normally. The real OTel SDK
       // and public user tracer run unchanged; only the clock origin differs.
-      Object.defineProperty(otperformance, "timeOrigin", {
+      Object.defineProperty(performance, "timeOrigin", {
         configurable: true,
-        value: otperformance.timeOrigin + offset,
+        value: performance.timeOrigin + offset,
       });
       const registerProvider = (idGenerator?: IdGenerator) => {
         provider = new NodeTracerProvider({
@@ -314,15 +315,15 @@ describe.each([10, -10])(
       monotonicMillis = 100;
       vi.spyOn(Date, "now").mockImplementation(() => Math.floor(wallMillis));
       timeOriginDescriptor = Object.getOwnPropertyDescriptor(
-        otperformance,
+        performance,
         "timeOrigin",
       );
-      nowDescriptor = Object.getOwnPropertyDescriptor(otperformance, "now");
-      Object.defineProperty(otperformance, "timeOrigin", {
+      nowDescriptor = Object.getOwnPropertyDescriptor(performance, "now");
+      Object.defineProperty(performance, "timeOrigin", {
         configurable: true,
         value: epoch - monotonicMillis + offset,
       });
-      Object.defineProperty(otperformance, "now", {
+      Object.defineProperty(performance, "now", {
         configurable: true,
         value: () => monotonicMillis,
       });
@@ -360,8 +361,8 @@ describe.each([10, -10])(
         ["timeOrigin", timeOriginDescriptor],
         ["now", nowDescriptor],
       ] as const) {
-        if (descriptor) Object.defineProperty(otperformance, key, descriptor);
-        else Reflect.deleteProperty(otperformance, key);
+        if (descriptor) Object.defineProperty(performance, key, descriptor);
+        else Reflect.deleteProperty(performance, key);
       }
       await provider.shutdown();
       trace.disable();
@@ -391,7 +392,7 @@ describe.each([10, -10])(
           if (side === "after") advance(stall);
           return value;
         });
-        Object.defineProperty(otperformance, "now", {
+        Object.defineProperty(performance, "now", {
           configurable: true,
           value: () => {
             if (sampling) monotonicReads++;
