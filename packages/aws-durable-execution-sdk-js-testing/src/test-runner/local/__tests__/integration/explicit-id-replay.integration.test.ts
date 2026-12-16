@@ -517,11 +517,18 @@ async function runCallbackScenario(
 
 /**
  * The explicit path runs under the ID "task-callback" where the native path
- * uses its counter ID "1". Rewrites the explicit ID so the runs can be compared.
- * The JSON round trip also drops undefined fields, so apply it to both runs.
+ * uses its counter ID "1" ("task-callback-2" and "1-2" for child IDs).
+ * Normalizes only the ID fields so the runs can be compared. Names and error
+ * messages stay raw, so an explicit ID replaced by a native-style ID fails the
+ * comparison. The JSON round trip also drops undefined fields, so apply it to
+ * both runs.
  */
-function asNative<T>(run: T): T {
-  return JSON.parse(JSON.stringify(run).replaceAll("task-callback", "1")) as T;
+function asNative(run: CallbackRun): CallbackRun {
+  const normalized = JSON.parse(JSON.stringify(run)) as CallbackRun;
+  normalized.serdes.entityIds = normalized.serdes.entityIds.map((id) =>
+    id.replace(/^task-callback(?=-\d+$|$)/, "1"),
+  );
+  return normalized;
 }
 
 async function runBoth(scenario: CallbackScenario) {
@@ -735,6 +742,14 @@ describe("explicit-ID callback parity with native waitForCallback", () => {
       value: { length: payload.length },
     });
     expect(explicit.submitterCalls).toBe(1);
+    // The raw IDs must be present before normalization, or the comparison
+    // cannot catch an explicit path that used its native counter ID.
+    expect(native.serdes.entityIds).toContain("1");
+    expect(native.serdes.entityIds).toContain("1-2");
+    expect(explicit.serdes.entityIds).toContain("task-callback");
+    expect(explicit.serdes.entityIds).toContain("task-callback-2");
+    expect(explicit.serdes.entityIds).not.toContain("1");
+    expect(explicit.serdes.entityIds).not.toContain("1-2");
     // The child is not retained, so a later invocation re-runs it and replays
     // the callback and submitter operations inside it.
     const lastInvocation = native.invocations;
@@ -763,12 +778,28 @@ describe("explicit-ID callback parity with native waitForCallback", () => {
       }),
     });
 
-    expect(explicitAsNative).toEqual(native);
+    // The only expected difference is the ID inside the error message. Compare
+    // everything else as-is, and the message with the explicit ID mapped back.
+    expect(explicitAsNative).toEqual({
+      ...native,
+      rejection: native.rejection && {
+        ...native.rejection,
+        message: native.rejection.message.replace("(1)", "(task-callback)"),
+      },
+    });
     // The live decode succeeds. The replay decode fails the whole invocation
     // before the handler can catch it, on both paths.
     expect(explicit.outcomes).toEqual([{ ok: true, value: "result" }]);
     expect(explicit.rejection).toMatchObject({ name: "SerdesFailedError" });
     expect(explicit.rejection?.message).toContain("decode failed on replay");
+    // The message keeps the raw ID of the path that failed. Normalizing it
+    // would hide an explicit path that reported the native counter ID.
+    expect(native.rejection?.message).toContain("(1)");
+    expect(native.rejection?.message).not.toContain("(task-callback)");
+    expect(explicit.rejection?.message).toContain("(task-callback)");
+    expect(explicit.rejection?.message).not.toContain("(1)");
+    expect(explicit.serdes.entityIds).toContain("task-callback");
+    expect(explicit.serdes.entityIds).not.toContain("1");
     expect(explicit.serdes.calls).toEqual([
       "callback.deserialize",
       "callback.deserialize",
