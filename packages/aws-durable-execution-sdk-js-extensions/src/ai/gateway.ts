@@ -179,8 +179,10 @@ async function signedFetch(
  * `https://bedrock-runtime.<region>.amazonaws.com/gateway/<gatewayId>/anthropic`.
  * The transport appends `/v1/messages`. The gateway must have an active
  * policy that serves `model` on Messages. Use a model name from the
- * gateway's `GET .../anthropic/v1/models` list, such as an alias or a system
- * inference profile ID. A bare model ID is refused.
+ * gateway's `GET .../anthropic/v1/models` list, such as an alias. A system
+ * inference profile ID, including the default, needs
+ * `allow_provider_model_passthrough: true` in the gateway's policy. A bare
+ * model ID is refused.
  *
  * By default the transport signs each request with SigV4 for the `bedrock`
  * service, using the AWS SDK credential chain, and the function's Region. Set

@@ -245,6 +245,81 @@ describe("gatewayTransport", () => {
     );
   });
 
+  it("does not sign when headers carry an authorization value", async () => {
+    reply = { status: 200, body: JSON.stringify(messages({})) };
+    const transport = gatewayTransport({
+      endpoint,
+      headers: { authorization: "Bearer header-token" },
+    });
+
+    await transport(request, {});
+
+    expect(requests[0]?.headers.authorization).toBe("Bearer header-token");
+    expect(requests[0]?.headers["x-amz-date"]).toBeUndefined();
+  });
+
+  it("fails without a Region", async () => {
+    const saved = process.env.AWS_REGION;
+    delete process.env.AWS_REGION;
+    try {
+      const base = endpoint.replace(/\/gateway\/.*$/, "");
+      const transport = gatewayTransport({
+        endpoint: `${base}/gateway/gw_test`,
+      });
+
+      const error = await transport(request, {}).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+
+      expect(error).toBeInstanceOf(LlmGatewayError);
+      expect((error as LlmGatewayError).message).toContain("has no Region");
+    } finally {
+      if (saved === undefined) {
+        delete process.env.AWS_REGION;
+      } else {
+        process.env.AWS_REGION = saved;
+      }
+    }
+  });
+
+  it("passes abortSignal to fetch", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const transport = gatewayTransport({ endpoint, bearerToken: "t" });
+
+    const error = await transport(request, {
+      abortSignal: controller.signal,
+    }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toBeInstanceOf(LlmGatewayError);
+    expect((error as LlmGatewayError).message).toContain(
+      "could not be reached",
+    );
+    expect(requests).toHaveLength(0);
+  });
+
+  it("keeps a messages path and a query on the endpoint", async () => {
+    reply = { status: 200, body: JSON.stringify(messages({})) };
+    const transport = gatewayTransport({
+      endpoint: `${endpoint}/v1/messages/?a=hello%20world&b=2`,
+      region: "us-east-1",
+      credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
+    });
+
+    await transport(request, {});
+
+    expect(requests[0]?.url).toBe(
+      "/gateway/gw_test/anthropic/v1/messages?a=hello%20world&b=2",
+    );
+    expect(requests[0]?.headers.authorization).toContain(
+      "/us-east-1/bedrock/aws4_request",
+    );
+  });
+
   it("rejects an endpoint with credentials", () => {
     expect(() =>
       gatewayTransport({

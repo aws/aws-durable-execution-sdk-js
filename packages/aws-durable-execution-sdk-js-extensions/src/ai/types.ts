@@ -392,8 +392,9 @@ export interface GatewayConfig {
   endpoint: string;
   /**
    * A model name the gateway serves on Messages, such as an alias or a
-   * system inference profile ID. The default is
-   * {@link DEFAULT_LLM_MODEL_ID}. A bare model ID is refused.
+   * system inference profile ID. A system inference profile ID needs
+   * `allow_provider_model_passthrough: true` in the gateway's policy. The
+   * default is {@link DEFAULT_LLM_MODEL_ID}. A bare model ID is refused.
    */
   model?: string;
   /**
