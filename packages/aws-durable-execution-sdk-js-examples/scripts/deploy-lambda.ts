@@ -810,6 +810,29 @@ export async function main(): Promise<void> {
         env.AWS_REGION,
       );
 
+      // A publish starts 3 execution environments before the version is
+      // Active, unless $LATEST.PUBLISHED already has a scaling config. Set
+      // it first, so the publish does not wait for those environments.
+      try {
+        await retryOnConflict(() =>
+          lambdaClient.send(
+            new PutFunctionScalingConfigCommand({
+              FunctionName: functionName,
+              Qualifier: "$LATEST.PUBLISHED",
+              FunctionScalingConfig: {
+                MinExecutionEnvironments: 0,
+                MaxExecutionEnvironments: 1,
+              },
+            }),
+          ),
+        );
+        console.log("Set scaling config before publish");
+      } catch (error) {
+        console.log(
+          `Could not set scaling config before publish: ${(error as Error).name}: ${(error as Error).message}`,
+        );
+      }
+
       for (let attempts = 1; attempts <= 2; attempts++) {
         console.log(
           "Publishing LATEST_PUBLISHED for function with capacity provider",
