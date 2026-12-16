@@ -431,6 +431,58 @@ describe("microvmSession", () => {
     expect(endpoint.requests).toHaveLength(0);
   });
 
+  it("rejects a job timeout or heartbeatTimeout under 1 second inside the handler", async () => {
+    const client = new FakeMicrovmsClient();
+    const endpoint = new FakeEndpoint();
+    const runner = runnerFor(client, endpoint, async (vm, ctx) => {
+      const messages: string[] = [];
+      for (const options of [
+        { path: "/job", timeout: { seconds: 0.5 } },
+        {
+          path: "/job",
+          timeout: { minutes: 1 },
+          heartbeatTimeout: { seconds: 0 },
+        },
+        {
+          path: "/job",
+          timeout: { minutes: 1 },
+          heartbeatTimeout: { seconds: 0.5 },
+        },
+        {
+          path: "/job",
+          timeout: { minutes: 1 },
+          heartbeatTimeout: { seconds: Number.NaN },
+        },
+        {
+          path: "/job",
+          timeout: { minutes: 1 },
+          heartbeatTimeout: { seconds: Number.POSITIVE_INFINITY },
+        },
+      ]) {
+        try {
+          await vm.invoke(ctx, "bad", null, options);
+        } catch (error) {
+          messages.push(
+            `${(error as Error).name}: ${(error as Error).message.split(" must ")[0]}`,
+          );
+        }
+      }
+      return messages;
+    });
+
+    const execution = await runner.run({ payload: {} });
+
+    expect(execution.getStatus()).toBe("SUCCEEDED");
+    expect(execution.getResult()).toEqual([
+      'RangeError: MicroVM "bad": timeout',
+      'RangeError: MicroVM "bad": heartbeatTimeout',
+      'RangeError: MicroVM "bad": heartbeatTimeout',
+      'RangeError: MicroVM "bad": heartbeatTimeout',
+      'RangeError: MicroVM "bad": heartbeatTimeout',
+    ]);
+    expect(endpoint.requests).toHaveLength(0);
+  });
+
   it("retries a throttled launch with the same client token", async () => {
     const client = new FakeMicrovmsClient();
     client.runResponses = [
