@@ -34,10 +34,13 @@ it("bundles with esbuild when no optional AWS SDK client is installed", async ()
 
   const output = result.outputFiles[0]?.text ?? "";
   for (const client of [
+    "@aws-crypto/sha256-js",
     "@aws-sdk/client-bedrock-agentcore",
     "@aws-sdk/client-bedrock-runtime",
     "@aws-sdk/client-lambda",
     "@aws-sdk/client-sagemaker-runtime",
+    "@aws-sdk/credential-providers",
+    "@smithy/signature-v4",
   ]) {
     // The import stays in the bundle, for run time.
     expect(output).toContain(`import("${client}")`);

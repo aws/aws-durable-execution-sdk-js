@@ -143,7 +143,7 @@ export const handler = withDurableExecution(async (ticket, context) => {
 });
 ```
 
-The decision model can run on any HTTP server, SageMaker, Lambda, or AgentCore Runtime. `llm()` uses Amazon Bedrock by default and accepts a custom transport for any other model host.
+The decision model can run on any HTTP server, SageMaker, Lambda, or AgentCore Runtime. `llm()` uses Amazon Bedrock by default and accepts a custom transport for any other model host. For Amazon Bedrock Gateway, pass `gatewayTransport({ endpoint, model })`.
 
 The [AI operations guide](docs/ai.md) covers every operation, host, config option, transport, limit, error, permission, and testing approach.
 

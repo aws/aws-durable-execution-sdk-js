@@ -5,9 +5,12 @@ export {
   AiError,
   DeciderError,
   DeciderInvalidResponseError,
+  LlmGatewayBudgetExceededError,
+  LlmGatewayError,
   LlmMaxTokensError,
   LlmStoppedError,
 } from "./errors";
+export { gatewayTransport } from "./gateway";
 export { lambdaTransport } from "./lambda";
 export { llm } from "./llm";
 export { sageMakerTransport } from "./sagemaker";
@@ -24,6 +27,9 @@ export type {
   DeciderConfig,
   DeciderRequest,
   DeciderTransport,
+  GatewayConfig,
+  GatewayCredential,
+  GatewayCredentialProvider,
   LambdaConfig,
   Llm,
   LlmCallOptions,
