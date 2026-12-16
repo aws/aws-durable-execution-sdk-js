@@ -33,6 +33,7 @@ const LAZY_CLIENT_SUBPATHS: Readonly<Record<string, string>> = {
   "@aws-sdk/client-bedrock-runtime": "../ai",
   "@aws-sdk/client-lambda": "../ai",
   "@aws-sdk/client-sagemaker-runtime": "../ai",
+  "@aws-sdk/credential-providers": "../ai",
 };
 
 describe("package dependencies", () => {

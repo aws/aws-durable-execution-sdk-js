@@ -210,6 +210,33 @@ const short = await model.ask(context, "Summarize.", text, { maxTokens: 100 });
 - `system` adds your own instructions after the built-in system prompt. `guardrail` (`{ identifier, version }`) applies a Bedrock guardrail. `client` replaces the default `BedrockRuntimeClient`, for example to set a Region.
 - Converse's `end_turn` and `stop_sequence` become `"end"`. Other stop reasons pass through, and a reply with none becomes `"missing"`.
 
+### `gatewayTransport()`
+
+`gatewayTransport()` sends the request through [Amazon Bedrock Gateway](https://docs.aws.amazon.com/bedrock/latest/userguide/gateway.html), which serves the Anthropic Messages API. The gateway is in preview.
+
+```typescript
+import {
+  gatewayTransport,
+  llm,
+} from "@aws/durable-execution-sdk-js-extensions/ai";
+
+const model = llm({
+  transport: gatewayTransport({
+    endpoint:
+      "https://bedrock-runtime.us-east-1.amazonaws.com/gateway/gw_EXAMPLE/anthropic",
+    model: "claude-latest",
+  }),
+});
+```
+
+- `endpoint` is the gateway's Anthropic base URL. The transport appends `/v1/messages`. The gateway must be in the endpoint's Region and have an active policy that serves `model` on Messages.
+- `model` defaults to `DEFAULT_LLM_MODEL_ID`. Set it to a name the gateway serves, such as an alias or a system inference profile ID, from the gateway's `GET .../anthropic/v1/models` list. The gateway refuses a bare model ID.
+- By default the transport signs with SigV4 for the `bedrock` service, using the AWS SDK credential chain. `region` defaults to the Region in the endpoint host, then `AWS_REGION`. The transport needs the optional peer dependencies `@aws-sdk/credential-providers`, `@smithy/signature-v4`, and `@aws-crypto/sha256-js`.
+- For an Amazon Bedrock API key or an identity-provider token, set `bearerToken`, or pass `authorization: Bearer <token>` or `x-api-key` in `headers`. The transport then does not sign the request. The gateway takes exactly one credential, so do not set a bearer header and AWS credentials together.
+- Anthropic's `end_turn` and `stop_sequence` become `"end"`. `max_tokens` becomes `"max_tokens"`. Other stop reasons pass through, and a reply with none becomes `"missing"`.
+- A used-up spend or rate limit is HTTP 429 with `x-amzn-gateway-refusal: gateway_spending_limit_exceeded`. It becomes `LlmGatewayBudgetExceededError`, with `status`, `refusal`, and `retryAfter`. The default retry strategy retries it, so see [Errors and retries](#errors-and-retries). Other HTTP errors become `LlmGatewayError`.
+- The transport does not follow redirects and does not support streaming. It does not check its arguments; the gateway rejects a request it cannot serve.
+
 ### A model that is not on Bedrock
 
 Pass your own `transport`: a function that sends one request and returns the reply.
@@ -267,12 +294,28 @@ Every error class extends `AiError`, which extends the SDK's `DurableOperationEr
 | `DeciderInvalidResponseError` | The decision model's reply is not JSON, has the wrong shape, or has a value out of range |
 | `LlmMaxTokensError` | The `ask` reply stops at `maxTokens` |
 | `LlmStoppedError` | The `ask` reply stops for another reason, such as a guardrail that intervened. Its `stopReason` says why. |
+| `LlmGatewayError` | `gatewayTransport()` cannot reach the gateway, or the gateway answers with an HTTP error. `status` holds the HTTP status, `refusal` the `x-amzn-gateway-refusal` code, and `retryAfter` the retry delay in seconds, when the gateway sends them. |
+| `LlmGatewayBudgetExceededError` | The gateway refuses the request because a spend or rate limit is used up: HTTP 429 and `x-amzn-gateway-refusal: gateway_spending_limit_exceeded`. |
 
-The step uses the core SDK's default retry strategy. Pass `retryStrategy` to `decider()` or `llm()` to choose which errors to retry. For example, a retry of `LlmMaxTokensError` with the same `maxTokens` stops at the same place, and a retry of `DeciderError` with status 422 fails the same way.
+The step uses the core SDK's default retry strategy. Pass `retryStrategy` to `decider()` or `llm()` to choose which errors to retry. For example, a retry of `LlmMaxTokensError` with the same `maxTokens` stops at the same place, and a retry of `DeciderError` with status 422 fails the same way. The default strategy retries `LlmGatewayBudgetExceededError`, but the limit stays used up until it refills, so every retry fails. With a gateway, pass a strategy that stops on it:
+
+```typescript
+import { retryPresets } from "@aws/durable-execution-sdk-js";
+
+const model = llm({
+  transport: gatewayTransport({ endpoint, model: "claude-latest" }),
+  retryStrategy: (error, attempt) =>
+    error instanceof LlmGatewayBudgetExceededError
+      ? { shouldRetry: false }
+      : retryPresets.default(error, attempt),
+});
+```
+
+`retryAfter` on the error says when the limit can admit the request. The SDK sets no gateway strategy of its own, so a `defaultRetryStrategy` on the handler still applies to other llm() calls.
 
 ## Permissions
 
-With the default `bedrockTransport()`, `ask` needs `bedrock:InvokeModel` on the model, and on the inference profile when the model ID names one. A guardrail also needs `bedrock:ApplyGuardrail`. `@aws-sdk/client-bedrock-runtime` is an optional peer dependency. Install it to use `bedrockTransport()`. Without it, `decider()` still works, a bundler such as esbuild still builds, and `ask` on Bedrock fails with an `AiError` that names the package. With your own `transport`, `llm()` does not need the package, and the function's role needs only what your transport calls. `decider()` needs the permission of its transport, listed in the table above. With `endpoint` or your own `transport` it needs no AWS permission.
+With the default `bedrockTransport()`, `ask` needs `bedrock:InvokeModel` on the model, and on the inference profile when the model ID names one. A guardrail also needs `bedrock:ApplyGuardrail`. `@aws-sdk/client-bedrock-runtime` is an optional peer dependency. Install it to use `bedrockTransport()`. Without it, `decider()` still works, a bundler such as esbuild still builds, and `ask` on Bedrock fails with an `AiError` that names the package. With `gatewayTransport()`, the function's role needs `bedrock:InvokeModel` on the gateway ARN and on every model the request can run on. Add `bedrock:ListGatewayModels` on the gateway to list models. A bearer token needs `bedrock:CallWithBearerToken` on `*`. With your own `transport`, `llm()` does not need an AWS SDK package, and the function's role needs only what your transport calls. `decider()` needs the permission of its transport, listed in the table above. With `endpoint` or your own `transport` it needs no AWS permission.
 
 ## Testing
 

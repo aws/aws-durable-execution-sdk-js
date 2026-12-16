@@ -350,6 +350,78 @@ export interface BedrockConfig {
 }
 
 /**
+ * AWS credentials that {@link gatewayTransport} uses to sign a request.
+ *
+ * @public
+ *
+ * @experimental This interface is experimental and may be changed or removed in future releases.
+ */
+export interface GatewayCredential {
+  /** The access key ID. */
+  accessKeyId: string;
+  /** The secret access key. */
+  secretAccessKey: string;
+  /** The session token, when the credentials are temporary. */
+  sessionToken?: string;
+}
+
+/**
+ * Returns AWS credentials for {@link gatewayTransport}. It may refresh them.
+ *
+ * @public
+ *
+ * @experimental This type is experimental and may be changed or removed in future releases.
+ */
+export type GatewayCredentialProvider = () => Promise<GatewayCredential>;
+
+/**
+ * Settings for a model behind Amazon Bedrock Gateway, called through the
+ * Anthropic Messages API.
+ *
+ * @public
+ *
+ * @experimental This interface is experimental and may be changed or removed in future releases.
+ */
+export interface GatewayConfig {
+  /**
+   * The gateway's Anthropic base URL:
+   * `https://bedrock-runtime.<region>.amazonaws.com/gateway/<gatewayId>/anthropic`.
+   * The transport appends `/v1/messages`. Pass an endpoint with no query or
+   * fragment, because the query is signed and can hold a secret.
+   */
+  endpoint: string;
+  /**
+   * A model name the gateway serves on Messages, such as an alias or a
+   * system inference profile ID. The default is
+   * {@link DEFAULT_LLM_MODEL_ID}. A bare model ID is refused.
+   */
+  model?: string;
+  /**
+   * The Region for SigV4. The default is the Region in the endpoint host,
+   * then the `AWS_REGION` environment variable.
+   */
+  region?: string;
+  /**
+   * Extra HTTP headers. Set `authorization: Bearer <token>` or `x-api-key` to
+   * use a bearer credential instead of SigV4. Do not set both a bearer
+   * header and AWS credentials.
+   */
+  headers?: Record<string, string>;
+  /**
+   * An Amazon Bedrock API key or identity-provider token. The transport sends
+   * it as `Authorization: Bearer <token>` and does not sign the request. It
+   * wins over an `authorization` header.
+   */
+  bearerToken?: string;
+  /**
+   * AWS credentials, or a provider that returns them. The default is the AWS
+   * SDK credential chain. This is used only when the request is not already
+   * authenticated with a bearer header.
+   */
+  credentials?: GatewayCredential | GatewayCredentialProvider;
+}
+
+/**
  * One request that `ask` sends to a model.
  *
  * @remarks
