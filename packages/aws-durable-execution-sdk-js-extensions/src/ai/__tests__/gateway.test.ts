@@ -302,6 +302,29 @@ describe("gatewayTransport", () => {
     expect(requests).toHaveLength(0);
   });
 
+  it("passes abortSignal on the SigV4 path", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const transport = gatewayTransport({
+      endpoint,
+      region: "us-east-1",
+      credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
+    });
+
+    const error = await transport(request, {
+      abortSignal: controller.signal,
+    }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toBeInstanceOf(LlmGatewayError);
+    expect((error as LlmGatewayError).message).toContain(
+      "could not be reached",
+    );
+    expect(requests).toHaveLength(0);
+  });
+
   it("keeps a messages path and a query on the endpoint", async () => {
     reply = { status: 200, body: JSON.stringify(messages({})) };
     const transport = gatewayTransport({
