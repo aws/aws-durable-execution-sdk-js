@@ -11,6 +11,9 @@ import {
   type InvokeConfig,
   type MapConfig,
   type MapFunc,
+  type Serdes,
+  type SerdesConfig,
+  type SerdesContext,
   type StepConfig,
   type StepFunc,
   type WaitForConditionCheckFunc,
@@ -339,28 +342,127 @@ async function runOperationWithHookRecording(
   return { invocationCount, events };
 }
 
-interface CallbackHookRun {
-  invocationStarts: InvocationInfo[];
-  events: OperationHookEvent[];
+interface LifecycleEvent {
+  invocation: number;
+  hook: "operationStart" | "operationEnd" | "attemptStart" | "attemptEnd";
+  name: string | undefined;
+  type: string;
+  subType: string | undefined;
+  status: string | undefined;
+  attempt: number | undefined;
+  isReplay: boolean;
+  error: string | undefined;
 }
 
-async function runWaitForCallbackWithHookRecording(
+type CallbackOutcome =
+  | { ok: true; value: unknown }
+  | { ok: false; name: string; errorType: string | undefined; message: string };
+
+interface SerdesRecorder {
+  calls: string[];
+  entityIds: string[];
+}
+
+interface CallbackScenario {
+  resolve: "success" | "failure" | "timeout" | "none";
+  payload?: string;
+  serdesConfig?: (recorder: SerdesRecorder) => SerdesConfig;
+  callbackConfig?: (recorder: SerdesRecorder) => Record<string, unknown>;
+  submitter?: () => Promise<void>;
+}
+
+interface CallbackRun {
+  status: string;
+  /** Set when the runner rejects, as it does for an unrecoverable SerDes failure. */
+  rejection: { name: string; message: string } | undefined;
+  invocations: number;
+  outcomes: CallbackOutcome[];
+  events: LifecycleEvent[];
+  serdes: SerdesRecorder;
+  submitterCalls: number;
+}
+
+// The handler rebuilds its config on every invocation, so the decode count
+// lives in the recorder.
+function countCalls(recorder: SerdesRecorder, call: string): number {
+  return recorder.calls.filter((entry) => entry === call).length;
+}
+
+function summarize(value: unknown): unknown {
+  return typeof value === "string" && value.length > 1000
+    ? {
+        length: value.length,
+        sha: createHash("sha256").update(value).digest("hex"),
+      }
+    : value;
+}
+
+/**
+ * Runs one waitForCallback scenario through the native call or the explicit-ID
+ * call. The handler records its outcome on every invocation that settles the
+ * callback, and a trailing wait forces a replay invocation after the live one.
+ */
+async function runCallbackScenario(
   explicit: boolean,
-): Promise<CallbackHookRun> {
-  const events: OperationHookEvent[] = [];
-  const invocationStarts: InvocationInfo[] = [];
-  let activeInvocation = 0;
+  scenario: CallbackScenario,
+): Promise<CallbackRun> {
+  const events: LifecycleEvent[] = [];
+  const outcomes: CallbackOutcome[] = [];
+  const serdes: SerdesRecorder = { calls: [], entityIds: [] };
+  let invocations = 0;
+  let submitterCalls = 0;
+  const record =
+    (hook: LifecycleEvent["hook"]) =>
+    async (info: {
+      name?: string | undefined;
+      type: string;
+      subType?: string | undefined;
+      status?: string | undefined;
+      attempt?: number | undefined;
+      isReplay: boolean;
+      error?: Error | undefined;
+    }): Promise<void> => {
+      events.push({
+        invocation: invocations,
+        hook,
+        name: info.name,
+        type: info.type,
+        subType: info.subType,
+        status: info.status,
+        attempt: info.attempt,
+        isReplay: info.isReplay,
+        error: info.error?.message,
+      });
+    };
   const handler = withDurableExecution(
     async (_event: unknown, context: DurableContext) => {
-      activeInvocation++;
-      if (explicit) {
-        await internal(context)._waitForCallbackWithExplicitId(
-          "task-callback",
-          "task",
-          async () => undefined,
-        );
-      } else {
-        await context.waitForCallback("task", async () => undefined);
+      invocations++;
+      if (scenario.serdesConfig) {
+        context.configureSerdes(scenario.serdesConfig(serdes));
+      }
+      const config = scenario.callbackConfig?.(serdes);
+      const submitter = async (): Promise<void> => {
+        submitterCalls++;
+        await scenario.submitter?.();
+      };
+      try {
+        const value = explicit
+          ? await internal(context)._waitForCallbackWithExplicitId(
+              "task-callback",
+              "task",
+              submitter,
+              config,
+            )
+          : await context.waitForCallback("task", submitter, config as never);
+        outcomes.push({ ok: true, value: summarize(value) });
+      } catch (error) {
+        const typed = error as Error & { errorType?: string };
+        outcomes.push({
+          ok: false,
+          name: typed.constructor.name,
+          errorType: typed.errorType,
+          message: typed.message,
+        });
       }
       await context.wait("pause", { seconds: 1 });
       return "done";
@@ -369,29 +471,10 @@ async function runWaitForCallbackWithHookRecording(
       plugins: [
         {
           createPlugin: () => ({
-            onInvocationStart: async (info) => {
-              invocationStarts.push(info);
-            },
-            onOperationStart: async (info) => {
-              events.push({
-                invocation: activeInvocation,
-                hook: "start",
-                name: info.name,
-                type: info.type,
-                subType: info.subType,
-                isReplay: info.isReplay,
-              });
-            },
-            onOperationEnd: async (info) => {
-              events.push({
-                invocation: activeInvocation,
-                hook: "end",
-                name: info.name,
-                type: info.type,
-                subType: info.subType,
-                isReplay: info.isReplay,
-              });
-            },
+            onOperationStart: record("operationStart"),
+            onOperationEnd: record("operationEnd"),
+            onOperationAttemptStart: record("attemptStart"),
+            onOperationAttemptEnd: record("attemptEnd"),
           }),
         },
       ],
@@ -399,14 +482,56 @@ async function runWaitForCallbackWithHookRecording(
   );
   const runner = new LocalDurableTestRunner({ handlerFunction: handler });
   const running = runner.run({ payload: {} });
-  const callback = runner.getOperationById(
-    hashId(explicit ? "task-callback" : "1"),
-  );
-  await callback.waitForData(WaitingOperationStatus.SUBMITTED);
-  await callback.sendCallbackSuccess("result");
-  const result = await running;
-  expect(result.getStatus()).toBe("SUCCEEDED");
-  return { invocationStarts, events };
+  if (scenario.resolve === "success" || scenario.resolve === "failure") {
+    const callback = runner.getOperationById(
+      hashId(explicit ? "task-callback" : "1"),
+    );
+    await callback.waitForData(WaitingOperationStatus.SUBMITTED);
+    if (scenario.resolve === "success") {
+      await callback.sendCallbackSuccess(scenario.payload ?? "result");
+    } else {
+      await callback.sendCallbackFailure({
+        ErrorMessage: "external failure",
+        ErrorType: "ExternalFailure",
+      });
+    }
+  }
+  let status = "REJECTED";
+  let rejection: CallbackRun["rejection"];
+  try {
+    status = (await running).getStatus() ?? "UNKNOWN";
+  } catch (error) {
+    const typed = error as Error;
+    rejection = { name: typed.constructor.name, message: typed.message };
+  }
+  return {
+    status,
+    rejection,
+    invocations,
+    outcomes,
+    events,
+    serdes,
+    submitterCalls,
+  };
+}
+
+/**
+ * The explicit path runs under the ID "task-callback" where the native path
+ * uses its counter ID "1". Rewrites the explicit ID so the runs can be compared.
+ * The JSON round trip also drops undefined fields, so apply it to both runs.
+ */
+function asNative<T>(run: T): T {
+  return JSON.parse(JSON.stringify(run).replaceAll("task-callback", "1")) as T;
+}
+
+async function runBoth(scenario: CallbackScenario) {
+  const native = await runCallbackScenario(false, scenario);
+  const explicit = await runCallbackScenario(true, scenario);
+  return {
+    native: asNative(native),
+    explicit,
+    explicitAsNative: asNative(explicit),
+  };
 }
 
 beforeAll(async () => {
@@ -497,179 +622,212 @@ describe("explicit-ID operation replay hooks", () => {
   }
 });
 
-describe("explicit-ID callback replay hooks", () => {
-  it("matches native waitForCallback isReplay values on a second invocation", async () => {
-    const native = await runWaitForCallbackWithHookRecording(false);
-    const explicit = await runWaitForCallbackWithHookRecording(true);
+describe("explicit-ID callback parity with native waitForCallback", () => {
+  const recordingSerdes = (
+    label: string,
+    recorder: SerdesRecorder,
+  ): Serdes<unknown> => ({
+    serialize: async (value, context) => {
+      recorder.calls.push(`${label}.serialize`);
+      recorder.entityIds.push(context.entityId);
+      return JSON.stringify(value);
+    },
+    deserialize: async (data, context) => {
+      recorder.calls.push(`${label}.deserialize`);
+      recorder.entityIds.push(context.entityId);
+      return data === undefined ? undefined : JSON.parse(data as string);
+    },
+  });
 
-    expect(explicit.invocationStarts[0].isFirstInvocation).toBe(true);
-    expect(explicit.invocationStarts.length).toBeGreaterThanOrEqual(2);
-
-    const replayFlags = (run: CallbackHookRun) =>
-      run.events
-        .filter((event) => event.subType === "WaitForCallback")
-        .map((event) => ({
-          hook: event.hook,
-          isReplay: event.isReplay,
-        }));
-    expect(replayFlags(explicit)).toEqual(replayFlags(native));
-    expect(replayFlags(explicit)).toContainEqual({
-      hook: "start",
-      isReplay: true,
+  it("matches lifecycle events on pending, resumed and replayed invocations", async () => {
+    const { native, explicit, explicitAsNative } = await runBoth({
+      resolve: "success",
     });
 
-    // The explicit callback has no outer Callback context. The callback
-    // operation is a CALLBACK operation inside the WaitForCallback context.
-    const callbackContextEvents = explicit.events.filter(
-      (event) => event.type === "CONTEXT" && event.subType === "Callback",
+    expect(native.invocations).toBeGreaterThanOrEqual(3);
+    expect(explicit.invocations).toBe(native.invocations);
+    expect(explicitAsNative).toEqual(native);
+    const subTypes = new Set(native.events.map((event) => event.subType));
+    expect(subTypes).toContain("WaitForCallback");
+    expect(subTypes).toContain("Callback");
+    expect(subTypes).toContain("Step");
+    // The first invocation is pending, the later ones resume and replay.
+    expect(new Set(native.events.map((event) => event.invocation)).size).toBe(
+      native.invocations,
     );
-    expect(callbackContextEvents).toEqual([]);
+    expect(explicit.events.some((event) => event.isReplay)).toBe(true);
+    expect(
+      explicit.events.some(
+        (event) => event.type === "CONTEXT" && event.subType === "Callback",
+      ),
+    ).toBe(false);
   });
-});
 
-describe("explicit-ID callback failures", () => {
-  async function runNativeFailure(kind: "failure" | "timeout") {
-    const handler = withDurableExecution(
-      async (_event: unknown, context: DurableContext) => {
-        try {
-          await context.waitForCallback("task", async () => undefined, {
-            ...(kind === "timeout" && { timeout: { seconds: 1 } }),
-          });
-          return { name: "NO ERROR" };
-        } catch (error) {
-          const typed = error as Error;
-          return {
-            name: typed.constructor.name,
-            errorType: (typed as Error & { errorType?: string }).errorType,
-            isExternal:
-              typed instanceof Error && typed.name === "CallbackExternalError",
-            isTimeout:
-              typed instanceof Error && typed.name === "CallbackTimeoutError",
-          };
+  it("matches serdes calls, results and entity IDs with a rejecting handler default and a non-idempotent callback serdes", async () => {
+    const rejectNonString = (recorder: SerdesRecorder): Serdes<unknown> => ({
+      serialize: async (value) => {
+        recorder.calls.push("default.serialize");
+        if (value !== undefined && typeof value !== "string") {
+          throw new Error("default serdes rejects a non-string value");
         }
+        return JSON.stringify(value);
       },
-    );
-    const runner = new LocalDurableTestRunner({ handlerFunction: handler });
-    const running = runner.run({ payload: {} });
-    if (kind === "failure") {
-      const callback = runner.getOperationById(hashId("1"));
-      await callback.waitForData(WaitingOperationStatus.SUBMITTED);
-      await callback.sendCallbackFailure({
-        ErrorMessage: "external failure",
-        ErrorType: "ExternalFailure",
-      });
-    }
-    const result = await running;
-    return result.getResult();
-  }
-
-  async function runExplicitFailure(kind: "failure" | "timeout") {
-    const handler = withDurableExecution(
-      async (_event: unknown, context: DurableContext) => {
-        try {
-          await internal(context)._waitForCallbackWithExplicitId(
-            "task-callback",
-            "task",
-            async () => undefined,
-            {
-              ...(kind === "timeout" && { timeout: { seconds: 1 } }),
-            },
-          );
-          return { name: "NO ERROR" };
-        } catch (error) {
-          const typed = error as Error;
-          return {
-            name: typed.constructor.name,
-            errorType: (typed as Error & { errorType?: string }).errorType,
-            isExternal:
-              typed instanceof Error && typed.name === "CallbackExternalError",
-            isTimeout:
-              typed instanceof Error && typed.name === "CallbackTimeoutError",
-          };
+      deserialize: async (data) => {
+        recorder.calls.push("default.deserialize");
+        if (data === undefined) {
+          return undefined;
         }
+        const value = JSON.parse(data as string);
+        if (typeof value !== "string") {
+          throw new Error("default serdes rejects a non-string value");
+        }
+        return value;
       },
-    );
-    const runner = new LocalDurableTestRunner({ handlerFunction: handler });
-    const running = runner.run({ payload: {} });
-    if (kind === "failure") {
-      const callback = runner.getOperationById(hashId("task-callback"));
-      await callback.waitForData(WaitingOperationStatus.SUBMITTED);
-      await callback.sendCallbackFailure({
-        ErrorMessage: "external failure",
-        ErrorType: "ExternalFailure",
-      });
-    }
-    const result = await running;
-    return result.getResult();
-  }
-
-  it("matches the native error type for an externally failed callback", async () => {
-    const native = await runNativeFailure("failure");
-    const explicit = await runExplicitFailure("failure");
-
-    expect(explicit).toEqual(native);
-    expect(explicit).toMatchObject({
-      name: "CallbackExternalError",
-      errorType: "CallbackExternalError",
-      isExternal: true,
     });
-  });
-
-  it("matches the native error type for a timed-out callback", async () => {
-    const native = await runNativeFailure("timeout");
-    const explicit = await runExplicitFailure("timeout");
-
-    expect(explicit).toEqual(native);
-    expect(explicit).toMatchObject({
-      name: "CallbackTimeoutError",
-      errorType: "CallbackTimeoutError",
-      isTimeout: true,
-    });
-  });
-
-  it("matches the native error type when the submitter fails", async () => {
-    const run = async (explicitId: string | undefined) => {
-      const handler = withDurableExecution(
-        async (_event: unknown, context: DurableContext) => {
-          const submitter = async () => {
-            throw new Error("submitter failed");
-          };
-          const config = {
-            retryStrategy: () => ({ shouldRetry: false }),
-          } as const;
-          try {
-            if (explicitId === undefined) {
-              await context.waitForCallback("task", submitter, config);
-            } else {
-              await internal(context)._waitForCallbackWithExplicitId(
-                explicitId,
-                "task",
-                submitter,
-                config,
-              );
-            }
-            return { name: "NO ERROR" };
-          } catch (error) {
-            const typed = error as Error;
+    const { native, explicit, explicitAsNative } = await runBoth({
+      resolve: "success",
+      serdesConfig: (recorder) => ({
+        defaultSerdes: rejectNonString(recorder),
+      }),
+      callbackConfig: (recorder) => ({
+        serdes: {
+          deserialize: async (data: string, context: SerdesContext) => {
+            recorder.calls.push("callback.deserialize");
+            recorder.entityIds.push(context.entityId);
             return {
-              name: typed.constructor.name,
-              errorType: (typed as Error & { errorType?: string }).errorType,
+              decode: countCalls(recorder, "callback.deserialize"),
+              data,
             };
-          }
+          },
         },
-      );
-      const runner = new LocalDurableTestRunner({ handlerFunction: handler });
-      const result = await runner.run({ payload: {} });
-      return result.getResult();
-    };
-
-    const native = await run(undefined);
-    const explicit = await run("task-callback");
-
-    expect(explicit).toEqual(native);
-    expect(explicit).toMatchObject({
-      name: "CallbackSubmitterError",
-      errorType: "CallbackSubmitterError",
+      }),
     });
+
+    expect(explicitAsNative).toEqual(native);
+    expect(native.outcomes[0]).toEqual({
+      ok: true,
+      value: { decode: 1, data: "result" },
+    });
+    expect(native.serdes.calls).toContain("default.serialize");
+    expect(
+      native.serdes.calls.filter((call) => call === "callback.deserialize")
+        .length,
+    ).toBeGreaterThanOrEqual(1);
+    // Native sees its counter ID, the explicit path sees the explicit ID.
+    expect(native.serdes.entityIds).toContain("1");
+    expect(explicit.serdes.entityIds).toContain("task-callback");
+    expect(explicit.serdes.entityIds).not.toContain("1");
+  });
+
+  it("matches a result above 256 KiB that takes the ReplayChildren path", async () => {
+    const payload = "x".repeat(300 * 1024);
+    const { native, explicit, explicitAsNative } = await runBoth({
+      resolve: "success",
+      payload,
+      serdesConfig: (recorder) => ({
+        defaultSerdes: recordingSerdes("default", recorder),
+      }),
+    });
+
+    expect(explicitAsNative).toEqual(native);
+    expect(native.outcomes[0]).toMatchObject({
+      ok: true,
+      value: { length: payload.length },
+    });
+    expect(explicit.submitterCalls).toBe(1);
+    // The child is not retained, so a later invocation re-runs it and replays
+    // the callback and submitter operations inside it.
+    const lastInvocation = native.invocations;
+    expect(
+      native.events.some(
+        (event) =>
+          event.invocation === lastInvocation && event.subType === "Callback",
+      ),
+    ).toBe(true);
+  });
+
+  it("matches a callback serdes that decodes live and fails on replay", async () => {
+    const { native, explicit, explicitAsNative } = await runBoth({
+      resolve: "success",
+      callbackConfig: (recorder) => ({
+        serdes: {
+          deserialize: async (data: string, context: SerdesContext) => {
+            recorder.calls.push("callback.deserialize");
+            recorder.entityIds.push(context.entityId);
+            if (countCalls(recorder, "callback.deserialize") > 1) {
+              throw new Error("decode failed on replay");
+            }
+            return data;
+          },
+        },
+      }),
+    });
+
+    expect(explicitAsNative).toEqual(native);
+    // The live decode succeeds. The replay decode fails the whole invocation
+    // before the handler can catch it, on both paths.
+    expect(explicit.outcomes).toEqual([{ ok: true, value: "result" }]);
+    expect(explicit.rejection).toMatchObject({ name: "SerdesFailedError" });
+    expect(explicit.rejection?.message).toContain("decode failed on replay");
+    expect(explicit.serdes.calls).toEqual([
+      "callback.deserialize",
+      "callback.deserialize",
+    ]);
+  });
+
+  it("matches the error class and message of an externally failed callback, live and on replay", async () => {
+    const { native, explicit, explicitAsNative } = await runBoth({
+      resolve: "failure",
+    });
+
+    expect(explicitAsNative).toEqual(native);
+    expect(explicit.outcomes).toHaveLength(2);
+    for (const outcome of explicit.outcomes) {
+      expect(outcome).toMatchObject({
+        ok: false,
+        name: "CallbackExternalError",
+        errorType: "CallbackExternalError",
+      });
+    }
+  });
+
+  it("matches the error class and message of a timed-out callback, live and on replay", async () => {
+    const { native, explicit, explicitAsNative } = await runBoth({
+      resolve: "timeout",
+      callbackConfig: () => ({ timeout: { seconds: 1 } }),
+    });
+
+    expect(explicitAsNative).toEqual(native);
+    expect(explicit.outcomes).toHaveLength(2);
+    for (const outcome of explicit.outcomes) {
+      expect(outcome).toMatchObject({
+        ok: false,
+        name: "CallbackTimeoutError",
+        errorType: "CallbackTimeoutError",
+      });
+    }
+  });
+
+  it("matches the error class and message of a failed submitter, live and on replay", async () => {
+    const { native, explicit, explicitAsNative } = await runBoth({
+      resolve: "none",
+      callbackConfig: () => ({
+        retryStrategy: () => ({ shouldRetry: false }),
+      }),
+      submitter: async () => {
+        throw new Error("submitter failed");
+      },
+    });
+
+    expect(explicitAsNative).toEqual(native);
+    expect(explicit.outcomes).toHaveLength(2);
+    for (const outcome of explicit.outcomes) {
+      expect(outcome).toMatchObject({
+        ok: false,
+        name: "CallbackSubmitterError",
+        errorType: "CallbackSubmitterError",
+        message: expect.stringContaining("submitter failed"),
+      });
+    }
   });
 });
