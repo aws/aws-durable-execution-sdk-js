@@ -313,6 +313,79 @@ describe("microvm", () => {
     expect(client.runInputs).toHaveLength(0);
   });
 
+  it.each<[string, Partial<MicrovmConfig>, string]>([
+    ["a timeout of 0.5 seconds", { timeout: { seconds: 0.5 } }, "timeout"],
+    ["a timeout of 0.6 seconds", { timeout: { minutes: 0.01 } }, "timeout"],
+    [
+      "a heartbeatTimeout of 0 seconds",
+      { heartbeatTimeout: { seconds: 0 } },
+      "heartbeatTimeout",
+    ],
+    [
+      "a heartbeatTimeout of 0.5 seconds",
+      { heartbeatTimeout: { seconds: 0.5 } },
+      "heartbeatTimeout",
+    ],
+    [
+      "a NaN heartbeatTimeout",
+      { heartbeatTimeout: { seconds: Number.NaN } },
+      "heartbeatTimeout",
+    ],
+    [
+      "an infinite heartbeatTimeout",
+      { heartbeatTimeout: { seconds: Number.POSITIVE_INFINITY } },
+      "heartbeatTimeout",
+    ],
+  ])(
+    "rejects %s before any durable operation",
+    async (_label, overrides, field) => {
+      const client = new FakeMicrovmsClient();
+      const handler = withDurableExecution(
+        async (event: { repo: string }, context: DurableContext) =>
+          microvm(context, "build", event, {
+            ...baseConfig(client),
+            ...overrides,
+          }),
+      );
+      const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+
+      const execution = await runner.run({ payload: { repo: "org/app" } });
+
+      expect(execution.getStatus()).toBe("FAILED");
+      expect(execution.getError()?.errorMessage).toContain(
+        `MicroVM "build": ${field} must be between 1 second and 28800 seconds`,
+      );
+      expect(execution.getOperations()).toHaveLength(0);
+      expect(client.runInputs).toHaveLength(0);
+    },
+  );
+
+  it("checks the exact timeout and sends it rounded up", async () => {
+    const client = new FakeMicrovmsClient();
+    const handler = withDurableExecution(
+      async (event: { repo: string }, context: DurableContext) =>
+        microvm(context, "build", event, {
+          ...baseConfig(client),
+          timeout: { seconds: 1_800.5 },
+          heartbeatTimeout: { seconds: 1.5 },
+        }),
+    );
+    const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+
+    const executionPromise = runner.run({ payload: { repo: "org/app" } });
+    const callback = runner.getOperation("build.callback");
+    await callback.waitForData(WaitingOperationStatus.STARTED);
+    await runner
+      .getOperation("build.launch")
+      .waitForData(WaitingOperationStatus.COMPLETED);
+    await callback.sendCallbackSuccess(JSON.stringify({ passed: true }));
+    const execution = await executionPromise;
+
+    expect(execution.getStatus()).toBe("SUCCEEDED");
+    expect(client.runInputs[0].maximumDurationInSeconds).toBe(1_801 + 300);
+    expect(client.payload().job?.heartbeatTimeoutSeconds).toBe(2);
+  });
+
   it.each<[string, unknown]>([
     ["undefined", undefined],
     ["null", null],

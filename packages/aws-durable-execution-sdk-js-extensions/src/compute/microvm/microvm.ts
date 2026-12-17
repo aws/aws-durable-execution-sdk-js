@@ -13,6 +13,7 @@ import {
   type OperationScope,
   terminate,
   validateBaseConfig,
+  validateHeartbeatTimeout,
   validateJobInput,
   validateRequest,
   validateSuspendAfter,
@@ -113,6 +114,7 @@ export function microvm<TOutput = unknown, TInput = unknown>(
   let inputJson: string | undefined;
   try {
     timeoutSeconds = validateBaseConfig(name, config);
+    validateHeartbeatTimeout(name, config.heartbeatTimeout);
     if (config.request !== undefined) {
       validateRequest(name, config.request);
     }

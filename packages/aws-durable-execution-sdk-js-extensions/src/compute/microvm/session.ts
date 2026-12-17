@@ -16,6 +16,7 @@ import {
   suspendMicrovm,
   terminate,
   validateBaseConfig,
+  validateHeartbeatTimeout,
   validateJobInput,
   validateRequest,
   validateSuspendAfter,
@@ -312,6 +313,7 @@ function invokeJob<TOutput, TInput>(
     }
     validateRequest(jobName, options);
     validateTimeout(jobName, "timeout", options.timeout);
+    validateHeartbeatTimeout(jobName, options.heartbeatTimeout);
     suspendAfter = validateSuspendAfter(jobName, options.suspendAfter);
     inputJson = validateJobInput(jobName, input);
   } catch (error) {

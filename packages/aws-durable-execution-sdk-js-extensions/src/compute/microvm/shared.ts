@@ -385,14 +385,15 @@ export function validateBaseConfig(
 
 /**
  * A MicroVM lives at most 8 hours. So no timeout that the MicroVM must
- * outlive can be longer.
+ * outlive can be longer. The check uses the exact duration, so 0.5 seconds
+ * fails. The returned value is rounded up, as the request sends it.
  */
 export function validateTimeout(
   name: string,
   field: string,
   timeout: Duration | undefined,
 ): number {
-  const seconds = durationToSeconds(timeout);
+  const seconds = exactSeconds(timeout);
   if (
     !Number.isFinite(seconds) ||
     seconds < 1 ||
@@ -402,7 +403,21 @@ export function validateTimeout(
       `MicroVM "${name}": ${field} must be between 1 second and ${MAX_MICROVM_DURATION_SECONDS} seconds (8 hours), because a MicroVM lives at most 8 hours. Got ${seconds} seconds.`,
     );
   }
-  return seconds;
+  return Math.ceil(seconds);
+}
+
+/**
+ * The worker refuses a heartbeat timeout under 1 second, but only after the
+ * job's callback exists. So the operation checks it before any durable
+ * operation. No heartbeat timeout is allowed.
+ */
+export function validateHeartbeatTimeout(
+  name: string,
+  heartbeatTimeout: Duration | undefined,
+): void {
+  if (heartbeatTimeout !== undefined) {
+    validateTimeout(name, "heartbeatTimeout", heartbeatTimeout);
+  }
 }
 
 export function validateRequest(
@@ -850,11 +865,10 @@ export async function suspendMicrovm(
 }
 
 /**
- * Converts a Duration to whole seconds, rounding up.
- *
- * @experimental This function is experimental and may be changed or removed in future releases.
+ * Converts a Duration to seconds without rounding, or `NaN` when it is
+ * missing.
  */
-export function durationToSeconds(duration: Duration | undefined): number {
+function exactSeconds(duration: Duration | undefined): number {
   if (duration === undefined) {
     return Number.NaN;
   }
@@ -864,12 +878,21 @@ export function durationToSeconds(duration: Duration | undefined): number {
     minutes?: number;
     seconds?: number;
   };
-  return Math.ceil(
+  return (
     (parts.days ?? 0) * 86_400 +
-      (parts.hours ?? 0) * 3_600 +
-      (parts.minutes ?? 0) * 60 +
-      (parts.seconds ?? 0),
+    (parts.hours ?? 0) * 3_600 +
+    (parts.minutes ?? 0) * 60 +
+    (parts.seconds ?? 0)
   );
+}
+
+/**
+ * Converts a Duration to whole seconds, rounding up.
+ *
+ * @experimental This function is experimental and may be changed or removed in future releases.
+ */
+export function durationToSeconds(duration: Duration | undefined): number {
+  return Math.ceil(exactSeconds(duration));
 }
 
 export function sha256Hex(value: string): string {
