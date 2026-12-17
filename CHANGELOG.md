@@ -16,11 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking.** The checkpoint manager no longer waits 3 ms before it suspends an idle
-  invocation. It now checks on the next event-loop turn. An `await` in handler code between two
-  operations can therefore suspend the invocation where a wait of up to 3 ms completed first.
-  Move work that must be recorded into a step.
-
 - **Breaking (experimental).** `@aws/durable-execution-sdk-js-extras` is renamed to
   `@aws/durable-execution-sdk-js-extensions`. Change `from "@aws/durable-execution-sdk-js-extras/..."`
   to `from "@aws/durable-execution-sdk-js-extensions/..."`. The subpaths and the exported names do
@@ -334,7 +329,7 @@ if you use a serdes whose `deserialize(serialize(x))` differs from `x`.
 Only relevant if you adopted `createFileSystemSerdes` during the `2.0.0-alpha`
 line; `1.x` users are unaffected.
 
-[Unreleased]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.2.0...HEAD
+[Unreleased]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.3.0...HEAD
 [3.2.0]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.1.0...sdk-3.2.0
 [3.1.0]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.0.0...sdk-3.1.0
 [eslint-plugin 2.0.0]: https://github.com/aws/aws-durable-execution-sdk-js/releases/tag/sdk-3.1.0
