@@ -77,6 +77,27 @@ async function rejectionOf(promise: Promise<unknown>): Promise<Error> {
   throw new Error("Expected promise to reject");
 }
 
+async function expectDagNotImplemented(
+  promise: Promise<unknown>,
+): Promise<void> {
+  const error = await rejectionOf(promise);
+
+  expect(error).toBeInstanceOf(DagNotImplementedError);
+  expect(error).not.toBeInstanceOf(DagCycleError);
+  expect((error as DagNotImplementedError).errorType).toBe(
+    "DagNotImplementedError",
+  );
+}
+
+function expectNoTaskOperations(checkpoint: Checkpoint): void {
+  const operationTypes = checkpointCalls(checkpoint).map(
+    ([, data]) => data.Type,
+  );
+
+  expect(operationTypes).not.toContain(OperationType.STEP);
+  expect(operationTypes).not.toContain(OperationType.WAIT);
+}
+
 describe("dag registration", () => {
   it("runs the DAG as a child context with subtype Dag", async () => {
     const { context, checkpoint } = make();
@@ -111,6 +132,54 @@ describe("dag registration", () => {
     ).rejects.toBeInstanceOf(DagNotImplementedError);
 
     expect(seen).toEqual(["registered"]);
+  });
+
+  it("accepts a chain of data dependencies through graph validation", async () => {
+    const { context, checkpoint } = make();
+    const task = vi.fn(stepFn);
+
+    await expectDagNotImplemented(
+      dag(context, "chain", (d) => {
+        const a = d.step("a", [], task);
+        const b = d.step("b", [a], task);
+        d.step("c", [b], task);
+      }),
+    );
+
+    expect(task).not.toHaveBeenCalled();
+    expectNoTaskOperations(checkpoint);
+  });
+
+  it("accepts a diamond of shared data dependencies through graph validation", async () => {
+    const { context, checkpoint } = make();
+    const task = vi.fn(stepFn);
+
+    await expectDagNotImplemented(
+      dag(context, "diamond", (d) => {
+        const a = d.step("a", [], task);
+        const b = d.step("b", [a], task);
+        const c = d.step("c", [a], task);
+        d.step("d", [b, c], task);
+      }),
+    );
+
+    expect(task).not.toHaveBeenCalled();
+    expectNoTaskOperations(checkpoint);
+  });
+
+  it("accepts an acyclic ordering edge through graph validation", async () => {
+    const { context, checkpoint } = make();
+    const task = vi.fn(stepFn);
+
+    await expectDagNotImplemented(
+      dag(context, "ordering", (d) => {
+        const a = d.step("a", [], task);
+        d.step("b", [], task).after(a);
+      }),
+    );
+
+    expect(task).not.toHaveBeenCalled();
+    expectNoTaskOperations(checkpoint);
   });
 
   it("wraps a plain registration error and preserves its message and cause", async () => {
