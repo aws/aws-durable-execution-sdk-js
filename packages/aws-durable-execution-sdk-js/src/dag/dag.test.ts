@@ -8,6 +8,7 @@ import { TerminationReason } from "../termination-manager/types";
 import type { Checkpoint } from "../utils/checkpoint/checkpoint-helper";
 import type { InternalDurableContext } from "../types/internal-context";
 import {
+  ChildContextError,
   DagCycleError,
   DagDuplicateTaskError,
   DagForeignDependencyError,
@@ -67,6 +68,15 @@ function failedDagOperation(
   };
 }
 
+async function rejectionOf(promise: Promise<unknown>): Promise<Error> {
+  try {
+    await promise;
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error("Expected promise to reject");
+}
+
 describe("dag registration", () => {
   it("runs the DAG as a child context with subtype Dag", async () => {
     const { context, checkpoint } = make();
@@ -101,6 +111,23 @@ describe("dag registration", () => {
     ).rejects.toBeInstanceOf(DagNotImplementedError);
 
     expect(seen).toEqual(["registered"]);
+  });
+
+  it("wraps a plain registration error and preserves its message and cause", async () => {
+    const { context } = make();
+    const original = new Error("registration failed");
+
+    const error = await rejectionOf(
+      dag(context, "plain-error", () => {
+        throw original;
+      }),
+    );
+
+    expect(error).toBeInstanceOf(ChildContextError);
+    expect(error.message).toBe(original.message);
+    const cause = error.cause as Error | undefined;
+    expect(cause).toBeInstanceOf(Error);
+    expect(cause?.message).toBe(original.message);
   });
 
   it("computes task IDs from the DAG scope and task name", async () => {
@@ -449,6 +476,24 @@ describe("DAG error reconstruction", () => {
       await expect(dag(context, "dag", () => {})).rejects.toBeInstanceOf(type);
     },
   );
+
+  it("wraps a plain registration error rebuilt from a failed DAG checkpoint", async () => {
+    const original = new Error("registration failed");
+    const register = vi.fn(() => {
+      throw original;
+    });
+    const operation = failedDagOperation(original);
+    const { context } = make({ existingOperations: [operation] });
+
+    const error = await rejectionOf(dag(context, "dag", register));
+
+    expect(error).toBeInstanceOf(ChildContextError);
+    expect(error.message).toBe(original.message);
+    const cause = error.cause as Error | undefined;
+    expect(cause).toBeInstanceOf(Error);
+    expect(cause?.message).toBe(original.message);
+    expect(register).not.toHaveBeenCalled();
+  });
 
   it("rebuilds the unsupported trigger rule error from a failed DAG checkpoint", async () => {
     const operation = failedDagOperation(
