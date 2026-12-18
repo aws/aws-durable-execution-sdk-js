@@ -313,6 +313,15 @@ export class DurableContextImpl<Logger extends DurableLogger>
   }
 
   /**
+   * The logical ID of this context.
+   *
+   * @internal
+   */
+  _getStepPrefix(): string | undefined {
+    return this._stepPrefix;
+  }
+
+  /**
    * ID source for an operation that runs under a caller-supplied ID.
    *
    * The caller supplies a complete logical ID (for example a task ID that

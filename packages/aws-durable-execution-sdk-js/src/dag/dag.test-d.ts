@@ -1,0 +1,153 @@
+// Type-level tests for the DAG registration API.
+//
+// `tsc --noEmit` (`npm run typecheck`) checks this file. Vitest does not run
+// it. A failing `expectTypeOf` or an unused `@ts-expect-error` fails the
+// typecheck.
+
+import { expectTypeOf } from "vitest";
+import type {
+  DagContext,
+  DagRegister,
+  DagResult,
+  DepsMap,
+  TaskHandle,
+} from "./index";
+import type { DurableContext, DurablePromise } from "../index";
+import { dag } from "./index";
+
+// The package entry point must not expose the internal task path or its types.
+// @ts-expect-error `task` is internal.
+type InternalTask = typeof import("../index").task;
+// @ts-expect-error `ResolvedDeps` is internal.
+type InternalResolvedDeps = import("../index").ResolvedDeps;
+// @ts-expect-error `TaskStart` is internal.
+type InternalTaskStart = import("../index").TaskStart;
+// @ts-expect-error `RegisteredTask` is internal.
+type InternalRegisteredTask = import("../index").RegisteredTask;
+
+declare const d: DagContext;
+
+const fetch = d.step("fetch", [], async (_deps, _ctx) => 1);
+expectTypeOf(fetch).toEqualTypeOf<TaskHandle<"fetch", number>>();
+
+const label = d.step("label", [], async (_deps, _ctx) => "value");
+expectTypeOf(label).toEqualTypeOf<TaskHandle<"label", string>>();
+
+// The callback receives resolved deps first, also with no data dependencies.
+d.step("empty", [], async (deps) => {
+  expectTypeOf(deps).toEqualTypeOf<DepsMap<readonly []>>();
+  return true;
+});
+
+// Deps types flow into the callback and are keyed by task name.
+d.step("combined", [fetch, label], async (deps) => {
+  expectTypeOf(deps.fetch).toEqualTypeOf<number | undefined>();
+  expectTypeOf(deps.label).toEqualTypeOf<string | undefined>();
+  // @ts-expect-error Only registered data dependency names are present.
+  void deps.missing;
+  return deps.fetch ?? 0;
+});
+
+// Ordering-only dependencies do not add a deps key.
+d.step("ordered", [], async (deps) => {
+  // @ts-expect-error `.after` does not add a resolved deps entry.
+  void deps.fetch;
+  return 1;
+}).after(fetch);
+
+expectTypeOf(fetch.after(label)).toEqualTypeOf<TaskHandle<"fetch", number>>();
+expectTypeOf(fetch.triggerRule("ALL_SUCCESS")).toEqualTypeOf<
+  TaskHandle<"fetch", number>
+>();
+
+// The DAG entry point carries the handle record into the result type.
+declare const context: DurableContext;
+const dagPromise = dag(context, "typed", (dagContext) => {
+  const typedFetch = dagContext.step("fetch", [], async () => 1);
+  return { typedFetch };
+});
+expectTypeOf(dagPromise).toEqualTypeOf<
+  DurablePromise<DagResult<{ typedFetch: TaskHandle<"fetch", number> }>>
+>();
+
+// Spec 2.1 accepts only a handle record, `void`, or a promise of those.
+// @ts-expect-error A non-handle return is rejected.
+dag(context, "non-handle", () => 42);
+// @ts-expect-error A non-handle record is rejected.
+dag(context, "non-handle-record", () => ({ task: 123 }));
+// @ts-expect-error A record that mixes handles and non-handles is rejected.
+dag(context, "mixed", (dagContext) => ({
+  valid: dagContext.step("valid", [], async () => 1),
+  invalid: 123,
+}));
+
+// Async registration keeps the handle record in the result type.
+const asyncHandlesDag = dag(context, "async-handles", async (dagContext) => {
+  const asyncFetch = dagContext.step("asyncFetch", [], async () => 1);
+  return { asyncFetch };
+});
+expectTypeOf(asyncHandlesDag).toEqualTypeOf<
+  DurablePromise<DagResult<{ asyncFetch: TaskHandle<"asyncFetch", number> }>>
+>();
+
+// An explicitly supplied handle type still infers the returned handles.
+const explicitDag = dag<{ explicit: TaskHandle<"explicit", number> }>(
+  context,
+  "explicit",
+  (dagContext) => ({
+    explicit: dagContext.step("explicit", [], async () => 1),
+  }),
+);
+expectTypeOf(explicitDag).toEqualTypeOf<
+  DurablePromise<DagResult<{ explicit: TaskHandle<"explicit", number> }>>
+>();
+
+declare const result: DagResult<{
+  typedFetch: TaskHandle<"fetch", number>;
+}>;
+expectTypeOf(result.tasks.typedFetch?.result).toEqualTypeOf<
+  number | undefined
+>();
+expectTypeOf(result.tasks.other?.result).toEqualTypeOf<unknown>();
+
+// A separately typed registration callback may return `void` or
+// `Promise<void>`; spec 2.1 allows both forms.
+const syncVoidRegister: (ctx: DagContext) => void = (dagContext) => {
+  dagContext.step("sync", [], async () => 1);
+};
+const asyncVoidRegister: (ctx: DagContext) => Promise<void> = async (
+  dagContext,
+) => {
+  dagContext.step("async", [], async () => 1);
+};
+
+const syncVoidDag = dag(context, "sync-void", syncVoidRegister);
+expectTypeOf(syncVoidDag).toEqualTypeOf<
+  DurablePromise<DagResult<Record<never, never>>>
+>();
+const asyncVoidDag = dag(context, "async-void", asyncVoidRegister);
+expectTypeOf(asyncVoidDag).toEqualTypeOf<
+  DurablePromise<DagResult<Record<never, never>>>
+>();
+
+// Both void forms leave every task name on the unknown-result fallback.
+declare const syncVoidResult: Awaited<typeof syncVoidDag>;
+expectTypeOf(syncVoidResult.tasks.anyName?.result).toEqualTypeOf<unknown>();
+declare const asyncVoidResult: Awaited<typeof asyncVoidDag>;
+expectTypeOf(asyncVoidResult.tasks.anyName?.result).toEqualTypeOf<unknown>();
+
+// The default handle map of `DagResult` itself also has no known keys.
+declare const defaultResult: DagResult;
+expectTypeOf(defaultResult.tasks.anyName?.result).toEqualTypeOf<unknown>();
+
+// Both forms satisfy a registration type that names a handle record.
+const syncVoidTyped: DagRegister<{ a: TaskHandle<"a", number> }> =
+  syncVoidRegister;
+expectTypeOf(syncVoidTyped).toEqualTypeOf<
+  DagRegister<{ a: TaskHandle<"a", number> }>
+>();
+const asyncVoidTyped: DagRegister<{ a: TaskHandle<"a", number> }> =
+  asyncVoidRegister;
+expectTypeOf(asyncVoidTyped).toEqualTypeOf<
+  DagRegister<{ a: TaskHandle<"a", number> }>
+>();
