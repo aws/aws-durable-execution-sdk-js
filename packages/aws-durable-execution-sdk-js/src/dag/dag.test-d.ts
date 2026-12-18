@@ -5,7 +5,13 @@
 // typecheck.
 
 import { expectTypeOf } from "vitest";
-import type { DagContext, DagResult, DepsMap, TaskHandle } from "./index";
+import type {
+  DagContext,
+  DagRegister,
+  DagResult,
+  DepsMap,
+  TaskHandle,
+} from "./index";
 import type { DurableContext, DurablePromise } from "../index";
 import { dag } from "./index";
 
@@ -61,3 +67,35 @@ expectTypeOf(result.tasks.typedFetch?.result).toEqualTypeOf<
   number | undefined
 >();
 expectTypeOf(result.tasks.other?.result).toEqualTypeOf<unknown>();
+
+// A separately typed registration callback may return `void` or
+// `Promise<void>`; spec 2.1 allows both forms.
+const syncVoidRegister: (ctx: DagContext) => void = (dagContext) => {
+  dagContext.step("sync", [], async () => 1);
+};
+const asyncVoidRegister: (ctx: DagContext) => Promise<void> = async (
+  dagContext,
+) => {
+  dagContext.step("async", [], async () => 1);
+};
+
+const syncVoidDag = dag(context, "sync-void", syncVoidRegister);
+expectTypeOf(syncVoidDag).toEqualTypeOf<
+  DurablePromise<DagResult<Record<string, never>>>
+>();
+const asyncVoidDag = dag(context, "async-void", asyncVoidRegister);
+expectTypeOf(asyncVoidDag).toEqualTypeOf<
+  DurablePromise<DagResult<Record<string, never>>>
+>();
+
+// Both forms satisfy a registration type that names a handle record.
+const syncVoidTyped: DagRegister<{ a: TaskHandle<"a", number> }> =
+  syncVoidRegister;
+expectTypeOf(syncVoidTyped).toEqualTypeOf<
+  DagRegister<{ a: TaskHandle<"a", number> }>
+>();
+const asyncVoidTyped: DagRegister<{ a: TaskHandle<"a", number> }> =
+  asyncVoidRegister;
+expectTypeOf(asyncVoidTyped).toEqualTypeOf<
+  DagRegister<{ a: TaskHandle<"a", number> }>
+>();

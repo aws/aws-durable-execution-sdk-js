@@ -137,8 +137,9 @@ export interface DagContext<TLogger extends DurableLogger = DurableLogger> {
  */
 export type DagRegisterResult<THandles> =
   | THandles
-  | undefined
-  | Promise<THandles | undefined>;
+  | void
+  // biome-ignore lint/suspicious/noConfusingVoidType: spec 2.1 allows an async registration callback that resolves to void, so `Promise<THandles | void>` is required.
+  | Promise<THandles | void>;
 
 /**
  * A DAG registration callback.
