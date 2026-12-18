@@ -36,7 +36,20 @@ export type TriggerRule = (typeof TriggerRule)[keyof typeof TriggerRule];
  * @experimental
  */
 export interface AnyTaskHandle {
+  /**
+   * Adds ordering dependencies. They order the task but add no value to its
+   * resolved deps.
+   *
+   * @experimental
+   */
   after(...deps: readonly AnyTaskHandle[]): AnyTaskHandle;
+
+  /**
+   * Sets the trigger rule. Only `ALL_SUCCESS` is accepted until the scheduler
+   * supports the other rules.
+   *
+   * @experimental
+   */
   triggerRule(rule: TriggerRule): AnyTaskHandle;
 }
 
@@ -50,12 +63,16 @@ export interface TaskHandle<TName extends string, TResult>
   /**
    * Adds ordering dependencies. They order the task but add no value to its
    * resolved deps.
+   *
+   * @experimental
    */
   after(...deps: readonly AnyTaskHandle[]): this;
 
   /**
    * Sets the trigger rule. Only `ALL_SUCCESS` is accepted until the scheduler
    * supports the other rules.
+   *
+   * @experimental
    */
   triggerRule(rule: TriggerRule): this;
 
@@ -109,6 +126,10 @@ export type StepTaskFn<
 /**
  * The DAG context passed to the registration callback.
  *
+ * Inside `register` and inside a task, use only `d` and the context that the
+ * task receives. An operation on an outer context fails with the SDK's context
+ * usage error.
+ *
  * @experimental
  */
 export interface DagContext<TLogger extends DurableLogger = DurableLogger> {
@@ -121,6 +142,8 @@ export interface DagContext<TLogger extends DurableLogger = DurableLogger> {
    * argument.
    * @param fn - The step function.
    * @param config - Native step config plus the task's `runIf` predicate.
+   *
+   * @experimental
    */
   step<TName extends string, TDeps extends readonly AnyTaskHandle[], TResult>(
     name: TName,
@@ -207,14 +230,37 @@ export interface DagResult<
     >;
   } & Readonly<Record<string, TaskExecution<unknown> | undefined>>;
 
+  /**
+   * Returns every task that succeeded.
+   *
+   * @experimental
+   */
   succeeded(): TaskExecution<unknown>[];
+
+  /**
+   * Returns every task that failed.
+   *
+   * @experimental
+   */
   failed(): TaskExecution<unknown>[];
+
+  /**
+   * Returns every task that was skipped.
+   *
+   * @experimental
+   */
   skipped(): TaskExecution<unknown>[];
   readonly successCount: number;
   readonly failureCount: number;
   readonly skippedCount: number;
   readonly totalCount: number;
   readonly completionReason: DagCompletionReason;
+
+  /**
+   * Throws the first task error if any task failed.
+   *
+   * @experimental
+   */
   throwIfError(): void;
 }
 

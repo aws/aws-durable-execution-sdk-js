@@ -15,6 +15,16 @@ import type {
 import type { DurableContext, DurablePromise } from "../index";
 import { dag } from "./index";
 
+// The package entry point must not expose the internal task path or its types.
+// @ts-expect-error `task` is internal.
+type InternalTask = typeof import("../index").task;
+// @ts-expect-error `ResolvedDeps` is internal.
+type InternalResolvedDeps = import("../index").ResolvedDeps;
+// @ts-expect-error `TaskStart` is internal.
+type InternalTaskStart = import("../index").TaskStart;
+// @ts-expect-error `RegisteredTask` is internal.
+type InternalRegisteredTask = import("../index").RegisteredTask;
+
 declare const d: DagContext;
 
 const fetch = d.step("fetch", [], async (_deps, _ctx) => 1);

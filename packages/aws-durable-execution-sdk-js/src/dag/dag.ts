@@ -38,6 +38,10 @@ function isDagError(error: DurableOperationError): boolean {
  * implemented yet, so a valid registration fails with an internal
  * not-implemented error.
  *
+ * Inside `register` and inside a task, use only `d` and the context that the
+ * task receives. An operation on an outer context fails with the SDK's context
+ * usage error.
+ *
  * @experimental
  */
 export function dag<
