@@ -6,6 +6,7 @@ import { hashId } from "../utils/step-id-utils/step-id-utils";
 import { createErrorObjectFromError } from "../utils/error-object/error-object";
 import { TerminationReason } from "../termination-manager/types";
 import type { Checkpoint } from "../utils/checkpoint/checkpoint-helper";
+import type { InternalDurableContext } from "../types/internal-context";
 import {
   DagCycleError,
   DagDuplicateTaskError,
@@ -18,10 +19,12 @@ import {
 import {
   type AnyTaskHandle,
   type DagContext,
+  type RegisteredTask,
   type TaskHandle,
   TriggerRule,
   dag,
 } from "./index";
+import { DagContextImpl } from "./dag-context";
 import * as publicSdk from "../index";
 
 function make(options?: Parameters<typeof createTestDurableContext>[0]) {
@@ -113,6 +116,79 @@ describe("dag registration", () => {
     ).rejects.toBeInstanceOf(DagNotImplementedError);
 
     expect(taskId).toBe("1-DAG_NODE_T_fetch");
+  });
+
+  it("snapshots the caller's dependency array when a step is registered", async () => {
+    const { context } = make();
+    let foreign: TaskHandle<string, number> | undefined;
+
+    await expect(
+      dag(context, "first", (d) => {
+        foreign = d.step("fetch", [], stepFn);
+      }),
+    ).rejects.toBeInstanceOf(DagNotImplementedError);
+
+    const deps: TaskHandle<string, number>[] = [];
+    let storedDeps: readonly AnyTaskHandle[] | undefined;
+
+    await expect(
+      dag(context, "snapshot", (d) => {
+        const handle = d.step("uses", deps, stepFn);
+        storedDeps = (
+          handle as unknown as {
+            task: { dataDeps: readonly AnyTaskHandle[] };
+          }
+        ).task.dataDeps;
+        deps.push(foreign as TaskHandle<string, number>);
+      }),
+    ).rejects.toBeInstanceOf(DagNotImplementedError);
+
+    expect(storedDeps).toEqual([]);
+  });
+
+  it("runs the stored step starter with its task ID, resolved deps, and native config", async () => {
+    const { context, checkpoint } = make();
+    const internal = context as unknown as InternalDurableContext;
+    const step = vi.spyOn(internal, "_stepWithExplicitId");
+    const dagContext = new DagContextImpl(internal, "1", undefined);
+    const runIf = (deps: { upstream: number | undefined }): boolean =>
+      deps.upstream === 7;
+    let receivedDeps: { upstream: number | undefined } | undefined;
+    let receivedStepContext: unknown;
+
+    const upstream = dagContext.step("upstream", [], stepFn);
+    const handle = dagContext.step(
+      "fetch",
+      [upstream],
+      async (deps, stepContext) => {
+        receivedDeps = deps;
+        receivedStepContext = stepContext;
+        return deps.upstream;
+      },
+      { subType: "DagStep", runIf },
+    );
+    const task = (handle as unknown as { task: RegisteredTask }).task;
+
+    expect(task.runIf).toBe(runIf);
+    await expect(task.start(task.taskId, { upstream: 7 })).resolves.toBe(7);
+
+    expect(receivedDeps).toEqual({ upstream: 7 });
+    expect(receivedStepContext).toBeDefined();
+    expect(step).toHaveBeenCalledWith(
+      "1-DAG_NODE_T_fetch",
+      "fetch",
+      expect.any(Function),
+      { subType: "DagStep" },
+    );
+
+    const nativeStart = checkpointCalls(checkpoint).find(
+      ([, data]) => data.Action === "START" && data.Type === OperationType.STEP,
+    );
+    expect(nativeStart?.[0]).toBe("1-DAG_NODE_T_fetch");
+    expect(nativeStart?.[1]).toMatchObject({
+      Name: "fetch",
+      SubType: "DagStep",
+    });
   });
 
   it("rejects an invalid task name", async () => {

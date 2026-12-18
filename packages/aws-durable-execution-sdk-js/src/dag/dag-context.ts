@@ -158,7 +158,8 @@ function task<
   const record: RegisteredTask = {
     name,
     taskId,
-    dataDeps: deps,
+    // The caller can still mutate its array. Store the validated snapshot.
+    dataDeps: [...deps],
     orderingDeps: new Set(),
     triggerRule,
     runIf: config?.runIf as ((deps: ResolvedDeps) => boolean) | undefined,
