@@ -91,12 +91,22 @@ const asyncVoidRegister: (ctx: DagContext) => Promise<void> = async (
 
 const syncVoidDag = dag(context, "sync-void", syncVoidRegister);
 expectTypeOf(syncVoidDag).toEqualTypeOf<
-  DurablePromise<DagResult<Record<string, never>>>
+  DurablePromise<DagResult<Record<never, never>>>
 >();
 const asyncVoidDag = dag(context, "async-void", asyncVoidRegister);
 expectTypeOf(asyncVoidDag).toEqualTypeOf<
-  DurablePromise<DagResult<Record<string, never>>>
+  DurablePromise<DagResult<Record<never, never>>>
 >();
+
+// Both void forms leave every task name on the unknown-result fallback.
+declare const syncVoidResult: Awaited<typeof syncVoidDag>;
+expectTypeOf(syncVoidResult.tasks.anyName?.result).toEqualTypeOf<unknown>();
+declare const asyncVoidResult: Awaited<typeof asyncVoidDag>;
+expectTypeOf(asyncVoidResult.tasks.anyName?.result).toEqualTypeOf<unknown>();
+
+// The default handle map of `DagResult` itself also has no known keys.
+declare const defaultResult: DagResult;
+expectTypeOf(defaultResult.tasks.anyName?.result).toEqualTypeOf<unknown>();
 
 // Both forms satisfy a registration type that names a handle record.
 const syncVoidTyped: DagRegister<{ a: TaskHandle<"a", number> }> =

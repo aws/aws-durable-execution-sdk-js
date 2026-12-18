@@ -17,7 +17,14 @@ import {
   DurableOperationError,
 } from "../errors/durable-error/durable-error";
 import { DagContextImpl } from "./dag-context";
-import type { AnyTaskHandle, DagConfig, DagRegister, DagResult } from "./types";
+import type {
+  AnyTaskHandle,
+  DagConfig,
+  DagContext,
+  DagRegisterHandles,
+  DagRegisterResult,
+  DagResult,
+} from "./types";
 
 function isDagError(error: DurableOperationError): boolean {
   return (
@@ -45,14 +52,15 @@ function isDagError(error: DurableOperationError): boolean {
  * @experimental
  */
 export function dag<
-  THandles extends Record<string, AnyTaskHandle> = Record<string, never>,
+  THandles extends Record<string, AnyTaskHandle> = Record<never, never>,
   TLogger extends DurableLogger = DurableLogger,
+  TReturn = DagRegisterResult<THandles>,
 >(
   context: DurableContext<TLogger>,
   name: string,
-  register: DagRegister<THandles, TLogger>,
+  register: (dagCtx: DagContext<TLogger>) => TReturn,
   config?: DagConfig,
-): DurablePromise<DagResult<THandles>> {
+): DurablePromise<DagResult<DagRegisterHandles<TReturn>>> {
   const childPromise = context.runInChildContext(
     name,
     async (childContext) => {
@@ -80,5 +88,7 @@ export function dag<
     },
   );
 
-  return childPromise as unknown as DurablePromise<DagResult<THandles>>;
+  return childPromise as unknown as DurablePromise<
+    DagResult<DagRegisterHandles<TReturn>>
+  >;
 }

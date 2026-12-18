@@ -165,7 +165,20 @@ export type DagRegisterResult<THandles> =
   | Promise<THandles | void>;
 
 /**
- * A DAG registration callback.
+ * The handle record carried by a registration callback's return type.
+ *
+ * A `void` or `Promise<void>` return leaves no known handles.
+ *
+ * @experimental
+ */
+export type DagRegisterHandles<TReturn> = [
+  Extract<Awaited<TReturn>, Record<string, AnyTaskHandle>>,
+] extends [never]
+  ? Record<never, never>
+  : Extract<Awaited<TReturn>, Record<string, AnyTaskHandle>>;
+
+/**
+ * The callback that registers a DAG's tasks.
  *
  * @experimental
  */
@@ -222,7 +235,7 @@ export type ResultOf<THandle> =
  * @experimental
  */
 export interface DagResult<
-  THandles extends Record<string, AnyTaskHandle> = Record<string, never>,
+  THandles extends Record<string, AnyTaskHandle> = Record<never, never>,
 > {
   readonly tasks: {
     readonly [TName in keyof THandles]?: TaskExecution<
