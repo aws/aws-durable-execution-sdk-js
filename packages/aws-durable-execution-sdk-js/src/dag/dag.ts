@@ -1,0 +1,80 @@
+import {
+  type DurableContext,
+  type DurableLogger,
+  OperationSubType,
+} from "../types";
+import { DurablePromise } from "../types";
+import type { InternalDurableContext } from "../types/internal-context";
+import {
+  ChildContextError,
+  DagCycleError,
+  DagDuplicateTaskError,
+  DagForeignDependencyError,
+  DagInvalidTaskNameError,
+  DagNotImplementedError,
+  DagRegistrationClosedError,
+  DagInvalidTriggerRuleError,
+  DurableOperationError,
+} from "../errors/durable-error/durable-error";
+import { DagContextImpl } from "./dag-context";
+import type { AnyTaskHandle, DagConfig, DagRegister, DagResult } from "./types";
+
+function isDagError(error: DurableOperationError): boolean {
+  return (
+    error instanceof DagInvalidTaskNameError ||
+    error instanceof DagDuplicateTaskError ||
+    error instanceof DagForeignDependencyError ||
+    error instanceof DagCycleError ||
+    error instanceof DagInvalidTriggerRuleError ||
+    error instanceof DagRegistrationClosedError ||
+    error instanceof DagNotImplementedError
+  );
+}
+
+/**
+ * Registers a DAG and runs it as a child context with subtype `Dag`.
+ *
+ * Registration errors fail the DAG before any task runs. Execution is not
+ * implemented yet, so a valid registration fails with an internal
+ * not-implemented error.
+ *
+ * @experimental
+ */
+export function dag<
+  THandles extends Record<string, AnyTaskHandle> = Record<string, never>,
+  TLogger extends DurableLogger = DurableLogger,
+>(
+  context: DurableContext<TLogger>,
+  name: string,
+  register: DagRegister<THandles, TLogger>,
+  config?: DagConfig,
+): DurablePromise<DagResult<THandles>> {
+  const childPromise = context.runInChildContext(
+    name,
+    async (childContext) => {
+      const internalChild =
+        childContext as unknown as InternalDurableContext<TLogger>;
+      const dagId = internalChild._getStepPrefix();
+      if (dagId === undefined) {
+        throw new Error("A DAG child context must have a logical ID.");
+      }
+
+      const dagContext = new DagContextImpl(internalChild, dagId, config);
+      try {
+        await register(dagContext);
+      } finally {
+        dagContext.close();
+      }
+
+      dagContext.validate();
+      throw new DagNotImplementedError();
+    },
+    {
+      subType: OperationSubType.DAG,
+      errorMapper: (error) =>
+        isDagError(error) ? error : new ChildContextError(error.message, error),
+    },
+  );
+
+  return childPromise as unknown as DurablePromise<DagResult<THandles>>;
+}

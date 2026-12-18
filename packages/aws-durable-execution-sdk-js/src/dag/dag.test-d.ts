@@ -1,0 +1,63 @@
+// Type-level tests for the DAG registration API.
+//
+// `tsc --noEmit` (`npm run typecheck`) checks this file. Vitest does not run
+// it. A failing `expectTypeOf` or an unused `@ts-expect-error` fails the
+// typecheck.
+
+import { expectTypeOf } from "vitest";
+import type { DagContext, DagResult, DepsMap, TaskHandle } from "./index";
+import type { DurableContext, DurablePromise } from "../index";
+import { dag } from "./index";
+
+declare const d: DagContext;
+
+const fetch = d.step("fetch", [], async (_deps, _ctx) => 1);
+expectTypeOf(fetch).toEqualTypeOf<TaskHandle<"fetch", number>>();
+
+const label = d.step("label", [], async (_deps, _ctx) => "value");
+expectTypeOf(label).toEqualTypeOf<TaskHandle<"label", string>>();
+
+// The callback receives resolved deps first, also with no data dependencies.
+d.step("empty", [], async (deps) => {
+  expectTypeOf(deps).toEqualTypeOf<DepsMap<readonly []>>();
+  return true;
+});
+
+// Deps types flow into the callback and are keyed by task name.
+d.step("combined", [fetch, label], async (deps) => {
+  expectTypeOf(deps.fetch).toEqualTypeOf<number | undefined>();
+  expectTypeOf(deps.label).toEqualTypeOf<string | undefined>();
+  // @ts-expect-error Only registered data dependency names are present.
+  void deps.missing;
+  return deps.fetch ?? 0;
+});
+
+// Ordering-only dependencies do not add a deps key.
+d.step("ordered", [], async (deps) => {
+  // @ts-expect-error `.after` does not add a resolved deps entry.
+  void deps.fetch;
+  return 1;
+}).after(fetch);
+
+expectTypeOf(fetch.after(label)).toEqualTypeOf<TaskHandle<"fetch", number>>();
+expectTypeOf(fetch.triggerRule("ALL_SUCCESS")).toEqualTypeOf<
+  TaskHandle<"fetch", number>
+>();
+
+// The DAG entry point carries the handle record into the result type.
+declare const context: DurableContext;
+const dagPromise = dag(context, "typed", (dagContext) => {
+  const typedFetch = dagContext.step("fetch", [], async () => 1);
+  return { typedFetch };
+});
+expectTypeOf(dagPromise).toEqualTypeOf<
+  DurablePromise<DagResult<{ typedFetch: TaskHandle<"fetch", number> }>>
+>();
+
+declare const result: DagResult<{
+  typedFetch: TaskHandle<"fetch", number>;
+}>;
+expectTypeOf(result.tasks.typedFetch?.result).toEqualTypeOf<
+  number | undefined
+>();
+expectTypeOf(result.tasks.other?.result).toEqualTypeOf<unknown>();
