@@ -70,6 +70,38 @@ expectTypeOf(dagPromise).toEqualTypeOf<
   DurablePromise<DagResult<{ typedFetch: TaskHandle<"fetch", number> }>>
 >();
 
+// Spec 2.1 accepts only a handle record, `void`, or a promise of those.
+// @ts-expect-error A non-handle return is rejected.
+dag(context, "non-handle", () => 42);
+// @ts-expect-error A non-handle record is rejected.
+dag(context, "non-handle-record", () => ({ task: 123 }));
+// @ts-expect-error A record that mixes handles and non-handles is rejected.
+dag(context, "mixed", (dagContext) => ({
+  valid: dagContext.step("valid", [], async () => 1),
+  invalid: 123,
+}));
+
+// Async registration keeps the handle record in the result type.
+const asyncHandlesDag = dag(context, "async-handles", async (dagContext) => {
+  const asyncFetch = dagContext.step("asyncFetch", [], async () => 1);
+  return { asyncFetch };
+});
+expectTypeOf(asyncHandlesDag).toEqualTypeOf<
+  DurablePromise<DagResult<{ asyncFetch: TaskHandle<"asyncFetch", number> }>>
+>();
+
+// An explicitly supplied handle type still infers the returned handles.
+const explicitDag = dag<{ explicit: TaskHandle<"explicit", number> }>(
+  context,
+  "explicit",
+  (dagContext) => ({
+    explicit: dagContext.step("explicit", [], async () => 1),
+  }),
+);
+expectTypeOf(explicitDag).toEqualTypeOf<
+  DurablePromise<DagResult<{ explicit: TaskHandle<"explicit", number> }>>
+>();
+
 declare const result: DagResult<{
   typedFetch: TaskHandle<"fetch", number>;
 }>;

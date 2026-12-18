@@ -54,11 +54,16 @@ function isDagError(error: DurableOperationError): boolean {
 export function dag<
   THandles extends Record<string, AnyTaskHandle> = Record<never, never>,
   TLogger extends DurableLogger = DurableLogger,
-  TReturn = DagRegisterResult<THandles>,
+  TReturn extends DagRegisterResult<
+    Record<string, AnyTaskHandle>
+  > = DagRegisterResult<THandles>,
 >(
   context: DurableContext<TLogger>,
   name: string,
-  register: (dagCtx: DagContext<TLogger>) => TReturn,
+  // The second call signature keeps the constraint from contextually typing a
+  // returned object literal, so an invalid return fails at the call site.
+  register: ((dagCtx: DagContext<TLogger>) => TReturn) &
+    ((dagCtx: DagContext<TLogger>) => unknown),
   config?: DagConfig,
 ): DurablePromise<DagResult<DagRegisterHandles<TReturn>>> {
   const childPromise = context.runInChildContext(
