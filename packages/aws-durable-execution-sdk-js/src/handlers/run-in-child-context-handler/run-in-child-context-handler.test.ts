@@ -1192,7 +1192,8 @@ describe("runWithContext Integration", () => {
       },
     ]);
 
-    // Reset and test with STARTED status (should still be ExecutionMode)
+    // Reset and test with STARTED status: the context replays its recorded
+    // operations first, so it starts in ReplayMode
     vi.clearAllMocks();
     createStepId.mockReturnValue("child-context-id-2");
     mockExecutionContext._stepData[hashId("child-context-id-2")] = {
@@ -1208,7 +1209,7 @@ describe("runWithContext Integration", () => {
         contextId: expect.any(String),
         parentId: expect.any(String),
         attempt: undefined,
-        durableExecutionMode: DurableExecutionMode.ExecutionMode,
+        durableExecutionMode: DurableExecutionMode.ReplayMode,
         operationName: "test-child-2", // operationName (child context name)
         execution: undefined,
       },

@@ -61,14 +61,11 @@ export const determineChildReplayMode = (
     return DurableExecutionMode.ReplaySucceededContext;
   }
 
-  if (
-    stepData.Status === OperationStatus.SUCCEEDED ||
-    stepData.Status === OperationStatus.FAILED
-  ) {
-    return DurableExecutionMode.ReplayMode;
-  }
-
-  return DurableExecutionMode.ExecutionMode;
+  // A context that started in an earlier invocation replays its recorded
+  // operations first, as the root context does. The child context switches to
+  // ExecutionMode itself at its first operation that is not recorded or not
+  // finished.
+  return DurableExecutionMode.ReplayMode;
 };
 
 export const createRunInChildContextHandler = <Logger extends DurableLogger>(
