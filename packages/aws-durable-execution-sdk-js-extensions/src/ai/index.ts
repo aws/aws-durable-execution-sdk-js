@@ -10,6 +10,7 @@ export {
 } from "./errors";
 export { lambdaTransport } from "./lambda";
 export { llm } from "./llm";
+export { inlineTransport } from "./inline";
 export { sageMakerTransport } from "./sagemaker";
 export { AiOperationSubType } from "./subtypes";
 export type {
@@ -24,6 +25,7 @@ export type {
   DeciderConfig,
   DeciderRequest,
   DeciderTransport,
+  InlineConfig,
   LambdaConfig,
   Llm,
   LlmCallOptions,
