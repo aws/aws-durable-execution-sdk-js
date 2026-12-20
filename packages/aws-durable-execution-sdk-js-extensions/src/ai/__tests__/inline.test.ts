@@ -34,12 +34,18 @@ interface ExpectedQuestion {
   token_ids: number[];
   state_offsets: number[][];
   question_offsets: number[][];
+  state_token_count: number;
   opt_idx: number[];
   positions: number[];
   temperature: number;
   logits: number[];
   probabilities: number[];
   answer: Record<string, unknown>;
+}
+
+interface ExpectedError {
+  state_token_count: number;
+  question_token_count: number;
 }
 
 interface VectorRow {
@@ -49,10 +55,12 @@ interface VectorRow {
     state: string;
     questions: Record<string, unknown>;
   };
-  expected?: {
-    answers: Record<string, unknown>;
-    questions: Record<string, ExpectedQuestion>;
-  };
+  expected?:
+    | {
+        answers: Record<string, unknown>;
+        questions: Record<string, ExpectedQuestion>;
+      }
+    | ExpectedError;
   error?: {
     type: string;
     status: number;
@@ -97,12 +105,16 @@ describe("inlineTransport", () => {
     const runtime = await getInlineRuntime(modelDir);
     const transport = inlineTransport({ modelDir });
     for (const row of successRows) {
+      const expectedRow = row.expected as {
+        answers: Record<string, unknown>;
+        questions: Record<string, ExpectedQuestion>;
+      };
       const response = (await transport(requestOf(row), {})) as {
         answers: Record<string, unknown>;
       };
-      expect(response.answers, row.case).toEqual(row.expected?.answers);
+      expect(response.answers, row.case).toStrictEqual(expectedRow.answers);
       for (const [name, question] of Object.entries(row.request.questions)) {
-        const expected = row.expected?.questions[name] as ExpectedQuestion;
+        const expected = expectedRow.questions[name];
         const run = await runInlineQuestion(
           runtime,
           row.request.state,
@@ -136,6 +148,9 @@ describe("inlineTransport", () => {
         expect(run.questionOffsets, `${row.case}/${name}`).toEqual(
           expected.question_offsets,
         );
+        expect(run.stateTokenIds.length, `${row.case}/${name}`).toBe(
+          expected.state_token_count,
+        );
         expect(run.optIdx, `${row.case}/${name}`).toEqual(expected.opt_idx);
         expect(run.positions, `${row.case}/${name}`).toEqual(
           expected.positions,
@@ -145,7 +160,9 @@ describe("inlineTransport", () => {
         );
         expectClose(run.logits, expected.logits);
         expectClose(run.probabilities, expected.probabilities);
-        expect(run.answer, `${row.case}/${name}`).toEqual(expected.answer);
+        expect(run.answer, `${row.case}/${name}`).toStrictEqual(
+          expected.answer,
+        );
       }
     }
   }, 30_000);
@@ -153,6 +170,23 @@ describe("inlineTransport", () => {
   it.each(errorRows.map((row) => [row.case, row]))(
     "answers %s with a DeciderError of status 422",
     async (_case, row) => {
+      const expected = row.expected as ExpectedError;
+      const runtime = await getInlineRuntime(modelDir);
+      const rendered = renderQuestion(row.request.questions.answer);
+      const questionEncoding = await runtime.tokenizer.encode(
+        rendered.text,
+        null,
+        { addSpecialTokens: false },
+      );
+      const stateEncoding = await runtime.tokenizer.encode(
+        renderState(row.request.state),
+        null,
+        { addSpecialTokens: true },
+      );
+      expect(stateEncoding.getIds()).toHaveLength(expected.state_token_count);
+      expect(questionEncoding.getIds()).toHaveLength(
+        expected.question_token_count,
+      );
       const error = await inlineTransport({ modelDir })(
         requestOf(row),
         {},
@@ -176,7 +210,7 @@ describe("inlineTransport", () => {
       questions: { answer: { type: "noul", instructions: "Is it true?" } },
     };
     const first = inlineTransport({ modelDir });
-    const second = inlineTransport({ modelDir });
+    const second = inlineTransport({ modelDir: `${modelDir}/.` });
     await Promise.all([
       first(request, {}),
       second(request, {}),
@@ -186,6 +220,37 @@ describe("inlineTransport", () => {
     expect([...inlineRuntimeCache.keys()][0]).toBe(
       `${modelDir}\u0000pointer-fp32.onnx`,
     );
+  });
+
+  it("keys the runtime cache by ONNX filename", async () => {
+    inlineRuntimeCache.clear();
+    const { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } =
+      await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const copy = mkdtempSync(join(tmpdir(), "inline-onnx-"));
+    try {
+      cpSync(modelDir, copy, { recursive: true });
+      cpSync(join(copy, "pointer-fp32.onnx"), join(copy, "pointer-copy.onnx"));
+      const first = await getInlineRuntime(copy);
+      const config = JSON.parse(
+        readFileSync(join(copy, "strands_decider_config.json"), "utf8"),
+      );
+      writeFileSync(
+        join(copy, "strands_decider_config.json"),
+        JSON.stringify({ ...config, onnx_file: "pointer-copy.onnx" }),
+      );
+      const second = await getInlineRuntime(copy);
+      expect(second).not.toBe(first);
+      expect(inlineRuntimeCache.size).toBe(2);
+      expect(
+        [...inlineRuntimeCache.keys()]
+          .map((key) => key.split("\u0000")[1])
+          .sort(),
+      ).toEqual(["pointer-copy.onnx", "pointer-fp32.onnx"]);
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+      inlineRuntimeCache.clear();
+    }
   });
 
   it("answers every question of a label call in one request", async () => {
@@ -246,6 +311,32 @@ describe("inlineTransport", () => {
     ]);
   });
 
+  it("matches Python whitespace for trimming and collapsing", () => {
+    const pythonWhitespace = [
+      0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x85, 0xa0,
+      0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007,
+      0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000,
+    ];
+    for (const codePoint of pythonWhitespace) {
+      const char = String.fromCodePoint(codePoint);
+      const label = `U+${codePoint.toString(16).padStart(4, "0")}`;
+      expect(renderContent(`${char}hello${char}`), label).toBe("hello");
+      const rendered = renderQuestion({
+        type: "choice",
+        instructions: "Q",
+        criteria: { option: `left${char}right` },
+      });
+      expect(rendered.slotDescriptions[0], label).toBe("left right");
+    }
+    expect(renderContent("\u0085hello\u0085")).toBe("hello");
+    expect(renderContent("\uFEFFhello\uFEFF")).toBe("\uFEFFhello\uFEFF");
+    const bom = renderQuestion({
+      type: "choice",
+      instructions: "Q",
+      criteria: { option: "left\uFEFFright" },
+    });
+    expect(bom.slotDescriptions[0]).toBe("left\uFEFFright");
+  });
   it("uses temperature_by_kind and handles a one-option confidence", () => {
     const question = {
       kind: "choice" as const,
@@ -257,7 +348,7 @@ describe("inlineTransport", () => {
     };
     const decoded = decodeAnswer(question, [2], {}, 0);
     expect(decoded.temperature).toBe(1);
-    expect(decoded.answer).toEqual({
+    expect(decoded.answer).toStrictEqual({
       type: "choice",
       choice: "only",
       probabilities: { only: 1 },
@@ -275,7 +366,7 @@ describe("inlineTransport", () => {
       0,
     );
     expect(hot.temperature).toBe(2);
-    expect(hot.answer).toEqual({ type: "noul", noul: 0.6225 });
+    expect(hot.answer).toStrictEqual({ type: "noul", noul: 0.6225 });
   });
 
   it("rejects a model folder with another head type", async () => {

@@ -1,7 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import type { InferenceSession } from "onnxruntime-node";
-import type { Tokenizer } from "tokenizers";
 import { once, sdkLoadError } from "./aws-sdk";
 import { DeciderError } from "./errors";
 import type { DeciderTransport, InlineConfig } from "./types";
@@ -42,10 +40,38 @@ interface Calibration {
 
 type Kind = "noul" | "choice" | "score";
 
+/**
+ * The small part of a tokenizer that the transport uses. It is structural so
+ * the optional `tokenizers` types stay out of the published declarations.
+ */
+interface TokenizerEncoding {
+  getIds(): number[];
+  getOffsets(): number[][];
+}
+
+interface TokenizerLike {
+  encode(
+    sentence: string,
+    pair: null,
+    encodeOptions: { addSpecialTokens: boolean },
+  ): Promise<TokenizerEncoding>;
+}
+
+/**
+ * The small part of an ONNX session that the transport uses. It is
+ * structural so the optional `onnxruntime-node` types stay out of the
+ * published declarations.
+ */
+interface SessionLike {
+  run(
+    feeds: Record<string, unknown>,
+  ): Promise<Record<string, { data: unknown }>>;
+}
+
 /** The loaded files and inference session of one model folder. */
 export interface InlineRuntime {
-  tokenizer: Tokenizer;
-  session: InferenceSession;
+  tokenizer: TokenizerLike;
+  session: SessionLike;
   maxLength: number;
   ordinalSmoothing: number;
   calibration: Calibration;
@@ -136,14 +162,17 @@ async function createRuntime(
 export async function getInlineRuntime(
   modelDir: string,
 ): Promise<InlineRuntime> {
+  // One folder can be named with `/.` or a symlink. The filesystem resolves
+  // those spellings, so the cache key must resolve them too.
+  const canonicalDir = await realpath(modelDir);
   // The config names the ONNX file, so read it before the cache key is known.
   const config = modelConfigOf(
-    await readJson(join(modelDir, "strands_decider_config.json")),
+    await readJson(join(canonicalDir, "strands_decider_config.json")),
   );
-  const key = `${modelDir}\u0000${config.onnx_file}`;
+  const key = `${canonicalDir}\u0000${config.onnx_file}`;
   let runtime = inlineRuntimeCache.get(key);
   if (!runtime) {
-    runtime = createRuntime(modelDir, config).catch((error: unknown) => {
+    runtime = createRuntime(canonicalDir, config).catch((error: unknown) => {
       inlineRuntimeCache.delete(key);
       throw error;
     });
@@ -164,7 +193,7 @@ export function renderContent(value: unknown): string {
     return "";
   }
   if (typeof value === "string") {
-    return value.trim();
+    return trimPythonWhitespace(value);
   }
   return JSON.stringify(value, null, 2);
 }
@@ -174,8 +203,62 @@ export function renderState(state: unknown): string {
   return `<state>\n${renderContent(state)}\n</state>\n`;
 }
 
-function collapse(description: string): string {
-  return description.trim().split(/\s+/u).filter(Boolean).join(" ");
+/**
+ * Python `str.strip()` and `str.split()` use the Unicode whitespace set,
+ * which differs from JavaScript `trim()` and `\s`. U+0085 is whitespace to
+ * Python but not to JavaScript, and U+FEFF is the other way around.
+ */
+function isPythonWhitespace(codePoint: number): boolean {
+  return (
+    (codePoint >= 0x09 && codePoint <= 0x0d) ||
+    (codePoint >= 0x1c && codePoint <= 0x20) ||
+    codePoint === 0x85 ||
+    codePoint === 0xa0 ||
+    codePoint === 0x1680 ||
+    (codePoint >= 0x2000 && codePoint <= 0x200a) ||
+    codePoint === 0x2028 ||
+    codePoint === 0x2029 ||
+    codePoint === 0x202f ||
+    codePoint === 0x205f ||
+    codePoint === 0x3000
+  );
+}
+
+function trimPythonWhitespace(value: string): string {
+  const chars = Array.from(value);
+  let start = 0;
+  let end = chars.length;
+  while (
+    start < end &&
+    isPythonWhitespace(chars[start].codePointAt(0) as number)
+  ) {
+    start++;
+  }
+  while (
+    end > start &&
+    isPythonWhitespace(chars[end - 1].codePointAt(0) as number)
+  ) {
+    end--;
+  }
+  return chars.slice(start, end).join("");
+}
+
+/** Python `" ".join(value.split())`: trim and collapse whitespace runs. */
+function collapsePythonWhitespace(value: string): string {
+  let result = "";
+  let pendingSpace = false;
+  for (const char of value) {
+    if (isPythonWhitespace(char.codePointAt(0) as number)) {
+      pendingSpace = true;
+    } else {
+      if (pendingSpace && result.length > 0) {
+        result += " ";
+      }
+      result += char;
+      pendingSpace = false;
+    }
+  }
+  return result;
 }
 
 function optionBlock(pairs: [string, string][]): {
@@ -186,7 +269,7 @@ function optionBlock(pairs: [string, string][]): {
   const spans: [number, number][] = [];
   let cursor = 0;
   pairs.forEach(([name, rawDescription], index) => {
-    const description = collapse(rawDescription);
+    const description = collapsePythonWhitespace(rawDescription);
     const line = `${index + 1}. ${name}${description ? ` — ${description}` : ""}`;
     lines.push(line);
     const length = Array.from(line).length;
@@ -252,7 +335,9 @@ export function renderQuestion(question: unknown): RenderedQuestion {
     kind,
     text,
     slotLabels: pairs.map(([name]) => name),
-    slotDescriptions: pairs.map(([, description]) => collapse(description)),
+    slotDescriptions: pairs.map(([, description]) =>
+      collapsePythonWhitespace(description),
+    ),
     optionSpans: spans.map(([start, end]) => [base + start, base + end]),
     nSlots: pairs.length,
   };
