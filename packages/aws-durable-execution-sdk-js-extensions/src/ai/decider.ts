@@ -194,8 +194,8 @@ const SUBTYPES: Record<Operation, AiOperationSubType> = {
  * 1. `endpoint`: the URL of its `POST /v1/systemone` route. The default is
  *    the `STRANDS_DECIDER_ENDPOINT` environment variable.
  * 2. `transport`: the function that sends the request. Use
- *    `agentCoreTransport`, `sageMakerTransport`, or `lambdaTransport` for a
- *    model on AWS. They sign the call with the function's credentials. Write
+ *    `agentCoreTransport`, `sageMakerTransport`, `lambdaTransport`, or
+ *    `inlineTransport` for a model on AWS or in this process. Write
  *    your own transport for any other host.
  *
  * When both are set, `transport` is used, and `endpoint` and `headers` are

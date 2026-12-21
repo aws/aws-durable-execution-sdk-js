@@ -1,9 +1,9 @@
 // llm() and the AWS decider transports when their optional AWS SDK client
 // cannot be loaded. Each test loads the module fresh, with the package
 // replaced by a factory that throws.
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type * as Ai from "..";
-
 const ctx = {
   step: (_name: string, fn: (ctx: unknown) => Promise<unknown>) =>
     fn({ signal: new AbortController().signal }),
@@ -22,6 +22,8 @@ afterEach(() => {
   vi.doUnmock("@aws-sdk/client-bedrock-agentcore");
   vi.doUnmock("@aws-sdk/client-sagemaker-runtime");
   vi.doUnmock("@aws-sdk/client-lambda");
+  vi.doUnmock("onnxruntime-node");
+  vi.doUnmock("tokenizers");
   vi.resetModules();
 });
 
@@ -295,3 +297,30 @@ it.each(["MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND"])(
     );
   },
 );
+
+const inlineModelDir = join(__dirname, "fixtures", "inline-decider", "model");
+
+it.each([
+  ["onnxruntime-node", "inlineTransport() needs the onnxruntime-node package"],
+  ["tokenizers", "inlineTransport() needs the tokenizers package"],
+])("names %s when the inline runtime cannot load it", async (pkg, message) => {
+  const missing = missingModule();
+  const ai = await loadWithout(pkg, missing);
+  const transport = ai.inlineTransport({ modelDir: inlineModelDir });
+
+  const error = await transport(
+    {
+      model: "tiny-pointer",
+      state: "A state.",
+      questions: { answer: { type: "noul", instructions: "Is it true?" } },
+    },
+    {},
+  ).then(
+    () => undefined,
+    (caught: unknown) => caught as Error,
+  );
+
+  expect(error).toBeInstanceOf(ai.AiError);
+  expect(error?.message).toContain(message);
+  expect(rootCause(error)).toBe(missing);
+});

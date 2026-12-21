@@ -281,7 +281,12 @@
       // Recorded execution histories are generated fixtures, not sources. The largest is
       // ~10 MiB, well past Biome's per-file ceiling, and formatting them would produce an
       // unreviewable diff.
-      "!**/*.history.json"
+      "!**/*.history.json",
+
+      // This fixture is copied byte-for-byte from the shared inline-transport
+      // fixture, and a test checks its files against SHA256SUMS. Formatting
+      // tokenizer.json would change the bytes.
+      "!**/__tests__/fixtures/inline-decider"
     ]
   },
 
