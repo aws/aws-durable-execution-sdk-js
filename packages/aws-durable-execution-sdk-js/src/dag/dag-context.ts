@@ -73,7 +73,8 @@ class TaskHandleImpl<TName extends string, TResult>
   triggerRule(rule: TriggerRule): this {
     assertRegistrationOpen(this.registration);
     assertSupportedTriggerRule(this.registration, rule);
-    this.task.triggerRule = rule;
+    // ALL_SUCCESS is the only accepted rule and the default, so the stored
+    // rule already holds it.
     return this;
   }
 }

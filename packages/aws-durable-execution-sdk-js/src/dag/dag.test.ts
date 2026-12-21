@@ -391,6 +391,138 @@ describe("dag registration", () => {
     expect(error).toBeInstanceOf(DagDuplicateTaskError);
   });
 
+  it("keeps a caught foreign ordering dependency error", async () => {
+    const { context } = make();
+    let foreign: TaskHandle<string, number> | undefined;
+    let caught: unknown;
+
+    await expect(
+      dag(context, "first", (d) => {
+        foreign = d.step("fetch", [], stepFn);
+      }),
+    ).rejects.toBeInstanceOf(DagNotImplementedError);
+
+    const error = await rejectionOf(
+      dag(context, "caught-after", (d) => {
+        const a = d.step("a", [], stepFn);
+        try {
+          a.after(foreign as TaskHandle<string, number>);
+        } catch (e) {
+          caught = e;
+        }
+      }),
+    );
+
+    expect(caught).toBeInstanceOf(DagForeignDependencyError);
+    expect(error).toBeInstanceOf(DagForeignDependencyError);
+  });
+
+  it("keeps a caught unsupported trigger rule error", async () => {
+    const { context } = make();
+    let caught: unknown;
+
+    const error = await rejectionOf(
+      dag(context, "caught-rule", (d) => {
+        const a = d.step("a", [], stepFn);
+        try {
+          a.triggerRule(TriggerRule.ALL_DONE);
+        } catch (e) {
+          caught = e;
+        }
+      }),
+    );
+
+    expect(caught).toBeInstanceOf(DagInvalidTriggerRuleError);
+    expect(error).toBeInstanceOf(DagInvalidTriggerRuleError);
+  });
+
+  it("records a caught late-registration error on a closed DAG context", () => {
+    const { context } = make();
+    const internal = context as unknown as InternalDurableContext;
+    const dagContext = new DagContextImpl(internal, "1", undefined);
+    dagContext.close();
+
+    expect(() => dagContext.step("late", [], stepFn)).toThrow(
+      DagRegistrationClosedError,
+    );
+    expect(() => dagContext.validate()).toThrow(DagRegistrationClosedError);
+  });
+
+  it("raises a caught registration error before a later cycle", async () => {
+    const { context } = make();
+
+    const error = await rejectionOf(
+      dag(context, "caught-then-cycle", (d) => {
+        const a = d.step("a", [], stepFn);
+        try {
+          d.step("a", [], stepFn);
+        } catch {
+          // The recorded error still fails the DAG.
+        }
+        const b = d.step("b", [a], stepFn);
+        a.after(b);
+      }),
+    );
+
+    expect(error).toBeInstanceOf(DagDuplicateTaskError);
+  });
+
+  it("rejects a foreign handle in the second dependency position", async () => {
+    const { context } = make();
+    let foreign: TaskHandle<string, number> | undefined;
+
+    await expect(
+      dag(context, "first", (d) => {
+        foreign = d.step("fetch", [], stepFn);
+      }),
+    ).rejects.toBeInstanceOf(DagNotImplementedError);
+
+    await expect(
+      dag(context, "second-data", (d) => {
+        const a = d.step("a", [], stepFn);
+        d.step("uses", [a, foreign as TaskHandle<string, number>], stepFn);
+      }),
+    ).rejects.toBeInstanceOf(DagForeignDependencyError);
+
+    await expect(
+      dag(context, "second-ordering", (d) => {
+        const a = d.step("a", [], stepFn);
+        d.step("uses", [], stepFn).after(
+          a,
+          foreign as TaskHandle<string, number>,
+        );
+      }),
+    ).rejects.toBeInstanceOf(DagForeignDependencyError);
+  });
+
+  it("adds every handle passed to after", async () => {
+    const { context } = make();
+
+    await expect(
+      dag(context, "after-many", (d) => {
+        const a = d.step("a", [], stepFn);
+        const b = d.step("b", [a], stepFn);
+        const c = d.step("c", [], stepFn);
+        a.after(c, b);
+      }),
+    ).rejects.toBeInstanceOf(DagCycleError);
+  });
+
+  it("chains a supported trigger rule call", async () => {
+    const { context } = make();
+    let chained = false;
+
+    await expect(
+      dag(context, "chain-rule", (d) => {
+        const a = d.step("a", [], stepFn);
+        const b = d.step("b", [], stepFn);
+        chained = b.triggerRule(TriggerRule.ALL_SUCCESS).after(a) === b;
+      }),
+    ).rejects.toBeInstanceOf(DagNotImplementedError);
+
+    expect(chained).toBe(true);
+  });
+
   it("rejects a handle from another DAG as a data dependency", async () => {
     const { context } = make();
     let foreign: TaskHandle<string, number> | undefined;

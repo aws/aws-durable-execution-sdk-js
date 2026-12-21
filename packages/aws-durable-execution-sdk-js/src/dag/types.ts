@@ -328,6 +328,7 @@ export type DagCompletionConfig =
 export interface DagConfig {
   /**
    * Maximum number of task operations running at once. Defaults to 40.
+   * A value below 1 is invalid.
    */
   maxConcurrency?: number;
 
