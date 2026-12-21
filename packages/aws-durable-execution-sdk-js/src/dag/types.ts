@@ -233,7 +233,11 @@ export interface TaskExecution<TResult> {
  * @experimental
  */
 export type ResultOf<THandle> =
-  THandle extends TaskHandle<string, infer TResult> ? TResult : never;
+  THandle extends TaskHandle<string, infer TResult>
+    ? TResult
+    : THandle extends AnyTaskHandle
+      ? unknown
+      : never;
 
 /**
  * The result of a DAG.

@@ -6,11 +6,13 @@
 
 import { expectTypeOf } from "vitest";
 import type {
+  AnyTaskHandle,
   DagCompletionReason,
   DagContext,
   DagRegister,
   DagResult,
   DepsMap,
+  ResultOf,
   TaskHandle,
 } from "./index";
 import type { DurableContext, DurablePromise } from "../index";
@@ -90,6 +92,17 @@ const asyncHandlesDag = dag(context, "async-handles", async (dagContext) => {
 expectTypeOf(asyncHandlesDag).toEqualTypeOf<
   DurablePromise<DagResult<{ asyncFetch: TaskHandle<"asyncFetch", number> }>>
 >();
+
+// A registration callback can return a dynamically assembled handle record
+// whose result types are erased. The result entries remain readable as unknown.
+declare const erasedHandles: Record<string, AnyTaskHandle>;
+const erasedDag = dag(context, "erased-handles", () => erasedHandles);
+expectTypeOf(erasedDag).toEqualTypeOf<
+  DurablePromise<DagResult<Record<string, AnyTaskHandle>>>
+>();
+declare const erasedResult: Awaited<typeof erasedDag>;
+expectTypeOf(erasedResult.tasks.foo?.result).toEqualTypeOf<unknown>();
+expectTypeOf<ResultOf<AnyTaskHandle>>().toEqualTypeOf<unknown>();
 
 // An explicitly supplied handle type still infers the returned handles.
 const explicitDag = dag<{ explicit: TaskHandle<"explicit", number> }>(
