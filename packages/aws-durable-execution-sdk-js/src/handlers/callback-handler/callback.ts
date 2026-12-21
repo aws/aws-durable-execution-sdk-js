@@ -26,6 +26,7 @@ import {
   toOperationInfo,
 } from "../../utils/operation/operation";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
+import { leaveReplayModeOfActiveContext } from "../../utils/context-tracker/context-tracker";
 
 export const createPassThroughSerdes = <T>(): Serdes<T> => ({
   serialize: async (value: T | undefined) => value as string | undefined,
@@ -79,6 +80,8 @@ export const createCallback = (
 
     // Phase 1: Setup and checkpoint
     let isCompleted = false;
+    // Whether the callback finished between the previous invocation and this one.
+    let isNewResult = false;
 
     const phase1Promise = (async (): Promise<void> => {
       log("📞", "Callback phase 1:", { stepId, name });
@@ -120,6 +123,7 @@ export const createCallback = (
         backfillOperationInfo(operationInfo, opInfo);
         const isUpdatedBetweenInvocation =
           context.isOperationUpdatedBetweenInvocation(opInfo.id);
+        isNewResult = isUpdatedBetweenInvocation;
         await plugin.onOperationEnd?.({
           ...operationInfo,
           isReplay: !isUpdatedBetweenInvocation,
@@ -155,6 +159,7 @@ export const createCallback = (
         backfillOperationInfo(operationInfo, opInfo);
         const isUpdatedBetweenInvocation =
           context.isOperationUpdatedBetweenInvocation(opInfo.id);
+        isNewResult = isUpdatedBetweenInvocation;
         await plugin.onOperationEnd?.({
           ...operationInfo,
           isReplay: !isUpdatedBetweenInvocation,
@@ -245,9 +250,14 @@ export const createCallback = (
               ),
           );
 
-          const resolvedPromise = new DurablePromise(
-            async (): Promise<T> => deserializedResult as T,
-          );
+          // The callback's result is new to the context that awaits it when
+          // the callback finished while the execution was suspended.
+          const resolvedPromise = new DurablePromise(async (): Promise<T> => {
+            if (isNewResult) {
+              leaveReplayModeOfActiveContext();
+            }
+            return deserializedResult as T;
+          });
 
           return [resolvedPromise, callbackData.CallbackId];
         }
@@ -282,6 +292,9 @@ export const createCallback = (
             : new CallbackExternalError("Callback failed");
 
         const rejectedPromise = new DurablePromise(async (): Promise<T> => {
+          if (isNewResult) {
+            leaveReplayModeOfActiveContext();
+          }
           throw callbackError;
         });
         return [rejectedPromise, callbackData.CallbackId];

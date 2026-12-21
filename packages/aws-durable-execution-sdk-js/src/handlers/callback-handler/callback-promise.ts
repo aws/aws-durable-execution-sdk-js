@@ -14,6 +14,7 @@ import type { Serdes } from "../../utils/serdes/serdes";
 import { log } from "../../utils/logger/logger";
 import type { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
 import { completeAfter } from "../../utils/checkpoint/complete-after";
+import { leaveReplayModeOfActiveContext } from "../../utils/context-tracker/context-tracker";
 import type {
   DurableInstrumentationPlugin,
   OperationInfo,
@@ -39,6 +40,10 @@ export const createCallbackPromise = <T>(
     checkpoint.markOperationAwaited(stepId);
 
     await checkpoint.waitForStatusChange(stepId);
+    // The callback finished during this invocation, so its result is new to
+    // the context that awaits it, which can differ from the one that created
+    // the callback.
+    leaveReplayModeOfActiveContext();
 
     const stepData = context.getStepData(stepId);
 

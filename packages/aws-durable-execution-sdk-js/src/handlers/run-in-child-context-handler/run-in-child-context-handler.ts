@@ -27,7 +27,10 @@ import {
   DurableOperationError,
   ChildContextError,
 } from "../../errors/durable-error/durable-error";
-import { runWithContext } from "../../utils/context-tracker/context-tracker";
+import {
+  getContextModeState,
+  runWithContext,
+} from "../../utils/context-tracker/context-tracker";
 import { DurablePromise } from "../../types/durable-promise";
 import type { DurableLogger } from "../../types/durable-logger";
 import { resolveChildArgs } from "./resolve-child-args";
@@ -51,7 +54,12 @@ export const determineChildReplayMode = (
   const stepData = context.getStepData(stepId);
 
   if (!stepData) {
-    return DurableExecutionMode.ExecutionMode;
+    // A virtual context (a FLAT map or parallel item) has no record of its
+    // own. Its first operation's record shows that it ran in an earlier
+    // invocation, so it replays, as checkAndUpdateReplayMode decides for it.
+    return context.getStepData(`${stepId}-1`)
+      ? DurableExecutionMode.ReplayMode
+      : DurableExecutionMode.ExecutionMode;
   }
 
   if (
@@ -461,6 +469,7 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
       undefined,
       childReplayMode,
       name,
+      getContextModeState(durableChildContext),
     )) as T;
 
     markExecuting();

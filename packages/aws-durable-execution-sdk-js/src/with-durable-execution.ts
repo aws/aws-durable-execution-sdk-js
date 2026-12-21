@@ -35,7 +35,10 @@ import {
 } from "./types";
 import { log } from "./utils/logger/logger";
 import { createErrorObjectFromError } from "./utils/error-object/error-object";
-import { runWithRootContext } from "./utils/context-tracker/context-tracker";
+import {
+  getContextModeState,
+  runWithRootContext,
+} from "./utils/context-tracker/context-tracker";
 import { createDefaultLogger } from "./utils/logger/default-logger";
 import type {
   DurableExecutionConfig,
@@ -284,6 +287,7 @@ async function runHandler<
             enrichLogContext: plugin.enrichLogContext?.bind(plugin),
           },
           () => handler(customerHandlerEvent, durableContext),
+          getContextModeState(durableContext),
         ).then((result) => {
           handlerPromiseResolved = true;
           log("🏆", "Handler promise resolved first!");

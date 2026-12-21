@@ -20,6 +20,7 @@ import {
   toOperationInfo,
 } from "../../utils/operation/operation";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
+import { leaveReplayModeOfActiveContext } from "../../utils/context-tracker/context-tracker";
 
 export const createWaitHandler = (
   context: ExecutionContext,
@@ -55,6 +56,8 @@ export const createWaitHandler = (
 
     // Phase 1: Start wait operation
     let isCompleted = false;
+    // Whether the wait finished between the previous invocation and this one.
+    let isNewResult = false;
 
     const phase1Promise = (async (): Promise<void> => {
       log("⏲️", "Wait phase 1:", {
@@ -101,6 +104,7 @@ export const createWaitHandler = (
         backfillOperationInfo(operationInfo, opInfo);
         const isUpdatedBetweenInvocation =
           context.isOperationUpdatedBetweenInvocation(opInfo.id);
+        isNewResult = isUpdatedBetweenInvocation;
         await plugin.onOperationEnd?.({
           ...operationInfo,
           isReplay: !isUpdatedBetweenInvocation,
@@ -163,8 +167,12 @@ export const createWaitHandler = (
       // Wait for phase 1
       await phase1Promise;
 
-      // If already completed in phase 1, skip phase 2
+      // If already completed in phase 1, skip phase 2. A wait that finished
+      // while the execution was suspended is new to the context that awaits it.
       if (isCompleted) {
+        if (isNewResult) {
+          leaveReplayModeOfActiveContext();
+        }
         return;
       }
 
@@ -182,6 +190,7 @@ export const createWaitHandler = (
       if (stepData?.Status === OperationStatus.SUCCEEDED) {
         log("✅", "Wait completed:", { stepId });
         checkAndUpdateReplayMode?.();
+        leaveReplayModeOfActiveContext();
 
         // Mark as completed
         checkpoint.markOperationState(

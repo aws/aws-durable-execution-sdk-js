@@ -27,6 +27,7 @@ import {
   toOperationInfo,
 } from "../../utils/operation/operation";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
+import { leaveReplayModeOfActiveContext } from "../../utils/context-tracker/context-tracker";
 
 /**
  * Builds the {@link InvokeError} thrown for a failed chained invoke.
@@ -115,6 +116,8 @@ export const createInvokeHandler = (
 
     // Phase 1: Start invoke operation
     let isCompleted = false;
+    // Whether the invoke finished between the previous invocation and this one.
+    let isNewResult = false;
 
     const phase1Promise = (async (): Promise<void> => {
       log("🔗", "Invoke phase 1:", { stepId, name: name || funcId });
@@ -156,6 +159,7 @@ export const createInvokeHandler = (
         backfillOperationInfo(operationInfo, opInfo);
         const isUpdatedBetweenInvocation =
           context.isOperationUpdatedBetweenInvocation(opInfo.id);
+        isNewResult = isUpdatedBetweenInvocation;
         await plugin.onOperationEnd?.({
           ...operationInfo,
           isReplay: !isUpdatedBetweenInvocation,
@@ -192,6 +196,7 @@ export const createInvokeHandler = (
         backfillOperationInfo(operationInfo, opInfo);
         const isUpdatedBetweenInvocation =
           context.isOperationUpdatedBetweenInvocation(opInfo.id);
+        isNewResult = isUpdatedBetweenInvocation;
         await plugin.onOperationEnd?.({
           ...operationInfo,
           isReplay: !isUpdatedBetweenInvocation,
@@ -273,6 +278,11 @@ export const createInvokeHandler = (
       await phase1Promise;
 
       if (isCompleted) {
+        // An invoke that finished while the execution was suspended is new to
+        // the context that awaits it.
+        if (isNewResult) {
+          leaveReplayModeOfActiveContext();
+        }
         const stepData = context.getStepData(stepId);
 
         if (stepData?.Status === OperationStatus.SUCCEEDED) {
@@ -301,6 +311,7 @@ export const createInvokeHandler = (
       checkpoint.markOperationAwaited(stepId);
 
       await checkpoint.waitForStatusChange(stepId);
+      leaveReplayModeOfActiveContext();
 
       const stepData = context.getStepData(stepId);
 

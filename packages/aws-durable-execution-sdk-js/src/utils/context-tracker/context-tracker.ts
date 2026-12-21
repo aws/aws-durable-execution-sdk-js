@@ -23,16 +23,72 @@ export interface ActiveExecutionIdentity {
     | undefined;
 }
 
+/**
+ * The replay mode of a durable context (the root context or a child context).
+ *
+ * The mode of a durable context changes while its function runs: it moves from replay to
+ * execution at its first operation that is new in this invocation. So the context tracker keeps
+ * this live view, not a copy of the mode the context started with.
+ */
+export interface ContextModeState {
+  /** Returns the context's mode now. */
+  getDurableExecutionMode(): DurableExecutionMode;
+  /** Moves the context from `ReplayMode` to `ExecutionMode`. Any other mode stays. */
+  leaveReplayMode(): void;
+}
+
 interface ContextInfo {
   contextId: string;
   parentId?: string | undefined;
   attempt?: number | undefined;
+  /**
+   * The mode of a context whose mode does not change while it is active, such as a step or a
+   * `waitForCondition` check. A durable context sets `modeState` instead.
+   */
   durableExecutionMode?: DurableExecutionMode | undefined;
+  /** The live mode of a durable context. */
+  modeState?: ContextModeState | undefined;
   operationName?: string | undefined;
   execution?: ActiveExecutionIdentity | undefined;
 }
 
 const asyncLocalStorage = createContextStorage<ContextInfo>();
+
+const contextModeStates = new WeakMap<object, ContextModeState>();
+
+/** Records the mode state of a durable context, for {@link getContextModeState}. */
+export const registerContextModeState = (
+  context: object,
+  modeState: ContextModeState,
+): void => {
+  contextModeStates.set(context, modeState);
+};
+
+/** Returns the mode state that a durable context registered, if any. */
+export const getContextModeState = (
+  context: object,
+): ContextModeState | undefined => contextModeStates.get(context);
+
+/**
+ * Moves the active child context out of replay.
+ *
+ * An operation calls this when the caller awaits a result that is new in this invocation: the
+ * operation finished during this invocation, or between the previous invocation and this one.
+ * No earlier invocation ran the code after that `await`, so the child context that awaits must
+ * not stay in replay. The context that awaits can differ from the context that started the
+ * operation, for example when a child context awaits a callback its parent created. A
+ * `DurablePromise` runs its executor when it is first awaited, so the active context there is
+ * the one that awaits.
+ *
+ * The root context keeps its own rule: it leaves replay at its first operation that has no
+ * record or has not finished.
+ */
+export const leaveReplayModeOfActiveContext = (): void => {
+  const activeContext = getActiveContext();
+  if (activeContext?.contextId !== "root") {
+    activeContext?.modeState?.leaveReplayMode();
+  }
+};
 
 export const getActiveContext = (): ContextInfo | undefined => {
   return asyncLocalStorage.getStore();
@@ -57,6 +113,7 @@ export const runWithContext = <T>(
   attempt?: number,
   durableExecutionMode?: DurableExecutionMode,
   operationName?: string,
+  modeState?: ContextModeState,
 ): T => {
   return asyncLocalStorage.run(
     {
@@ -64,6 +121,7 @@ export const runWithContext = <T>(
       parentId,
       attempt,
       durableExecutionMode,
+      modeState,
       operationName,
       execution: asyncLocalStorage.getStore()?.execution,
     },
@@ -78,8 +136,9 @@ export const runWithContext = <T>(
 export const runWithRootContext = <T>(
   execution: ActiveExecutionIdentity,
   fn: () => T,
+  modeState?: ContextModeState,
 ): T => {
-  return asyncLocalStorage.run({ contextId: "root", execution }, fn);
+  return asyncLocalStorage.run({ contextId: "root", execution, modeState }, fn);
 };
 
 export const validateContextUsage = (
