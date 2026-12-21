@@ -136,8 +136,10 @@ The test needs AWS credentials that can invoke the function and read its history
 ### Run a function from the command line
 
 ```bash
-npx run-durable --skip-time path/to/handler.js
+npx --package=@aws/durable-execution-sdk-js-testing run-durable --skip-time path/to/handler.js
 ```
+
+The `--package` option makes npx use the AWS-published testing SDK.
 
 See the [run-durable CLI guide](./RUN_DURABLE_CLI.md).
 
