@@ -6,6 +6,7 @@
 
 import { expectTypeOf } from "vitest";
 import type {
+  DagCompletionReason,
   DagContext,
   DagRegister,
   DagResult,
@@ -100,6 +101,15 @@ const explicitDag = dag<{ explicit: TaskHandle<"explicit", number> }>(
 );
 expectTypeOf(explicitDag).toEqualTypeOf<
   DurablePromise<DagResult<{ explicit: TaskHandle<"explicit", number> }>>
+>();
+
+expectTypeOf<DagCompletionReason>().toEqualTypeOf<
+  | "ALL_COMPLETED"
+  | "COMPLETED_WITH_FAILURES"
+  | "MIN_SUCCESSFUL_REACHED"
+  | "FAILURE_TOLERANCE_EXCEEDED"
+  | "CUSTOM_COMPLETION_SUCCEEDED"
+  | "CUSTOM_COMPLETION_FAILED"
 >();
 
 declare const result: DagResult<{

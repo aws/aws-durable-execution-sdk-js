@@ -206,7 +206,13 @@ export type SkipReason = "TRIGGER_RULE" | "RUN_IF_PREDICATE";
  *
  * @experimental
  */
-export type DagCompletionReason = "ALL_COMPLETED" | "COMPLETED_WITH_FAILURES";
+export type DagCompletionReason =
+  | "ALL_COMPLETED"
+  | "COMPLETED_WITH_FAILURES"
+  | "MIN_SUCCESSFUL_REACHED"
+  | "FAILURE_TOLERANCE_EXCEEDED"
+  | "CUSTOM_COMPLETION_SUCCEEDED"
+  | "CUSTOM_COMPLETION_FAILED";
 
 /**
  * The outcome of one task.

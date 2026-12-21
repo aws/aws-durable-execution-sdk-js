@@ -7,6 +7,7 @@ import {
   DagInvalidTaskNameError,
   DagRegistrationClosedError,
   DagInvalidTriggerRuleError,
+  DurableOperationError,
 } from "../errors/durable-error/durable-error";
 import {
   type AnyTaskHandle,
@@ -25,14 +26,14 @@ const MAX_TASK_NAME_LENGTH = 100;
 const TASK_ID_MARKER = "DAG_NODE_T_";
 
 /**
- * Per-registration state. Handles carry this owner token, so a handle from a
- * different DAG is rejected as a foreign dependency.
+ * Per-registration state. Each handle carries its registration, which supplies
+ * the ownership check that rejects a handle from another DAG.
  */
 interface DagRegistration {
-  readonly owner: object;
   readonly dagId: string;
   readonly config: DagConfig | undefined;
   closed: boolean;
+  firstError: DurableOperationError | undefined;
   readonly tasks: RegisteredTask[];
   readonly byName: Map<string, RegisteredTask>;
 }
@@ -71,37 +72,61 @@ class TaskHandleImpl<TName extends string, TResult>
 
   triggerRule(rule: TriggerRule): this {
     assertRegistrationOpen(this.registration);
-    assertSupportedTriggerRule(rule);
+    assertSupportedTriggerRule(this.registration, rule);
     this.task.triggerRule = rule;
     return this;
   }
 }
 
+function throwRegistrationError(
+  registration: DagRegistration,
+  error: DurableOperationError,
+): never {
+  registration.firstError ??= error;
+  throw error;
+}
+
 function assertRegistrationOpen(registration: DagRegistration): void {
   if (registration.closed) {
-    throw new DagRegistrationClosedError(
-      "DAG registration is closed. Register all tasks before register returns.",
+    throwRegistrationError(
+      registration,
+      new DagRegistrationClosedError(
+        "DAG registration is closed. Register all tasks before register returns.",
+      ),
     );
   }
 }
 
-function assertSupportedTriggerRule(rule: TriggerRule): void {
+function assertSupportedTriggerRule(
+  registration: DagRegistration,
+  rule: TriggerRule,
+): void {
   if (rule !== TriggerRule.ALL_SUCCESS) {
-    throw new DagInvalidTriggerRuleError(
-      `Trigger rule "${rule}" is not supported yet. Only "ALL_SUCCESS" is available.`,
+    throwRegistrationError(
+      registration,
+      new DagInvalidTriggerRuleError(
+        `Trigger rule "${rule}" is not supported yet. Only "ALL_SUCCESS" is available.`,
+      ),
     );
   }
 }
 
-function assertValidTaskName(name: string): void {
+function assertValidTaskName(
+  registration: DagRegistration,
+  name: string,
+): void {
   if (
+    typeof name !== "string" ||
     name.length < 1 ||
     name.length > MAX_TASK_NAME_LENGTH ||
     !TASK_NAME_PATTERN.test(name) ||
     name.includes(TASK_ID_MARKER)
   ) {
-    throw new DagInvalidTaskNameError(
-      `Invalid DAG task name "${name}". A task name must match ^[a-zA-Z0-9_]+$, contain 1 to 100 characters, and not contain "${TASK_ID_MARKER}".`,
+    throwRegistrationError(
+      registration,
+      new DagInvalidTaskNameError(
+        `Invalid DAG task name "${String(name)}". A task name must match ^[a-zA-Z0-9_]+$, contain 1 to 100 characters, and not contain "${TASK_ID_MARKER}".`,
+      ),
     );
   }
 }
@@ -114,8 +139,11 @@ function assertOwnedHandle(
     !(handle instanceof TaskHandleImpl) ||
     handle.registration !== registration
   ) {
-    throw new DagForeignDependencyError(
-      "A DAG dependency must be a task handle created by this DAG's registration.",
+    throwRegistrationError(
+      registration,
+      new DagForeignDependencyError(
+        "A DAG dependency must be a task handle created by this DAG's registration.",
+      ),
     );
   }
 }
@@ -138,11 +166,14 @@ function task<
   start: TaskStart<TResult>,
 ): TaskHandle<TName, TResult> {
   assertRegistrationOpen(registration);
-  assertValidTaskName(name);
+  assertValidTaskName(registration, name);
 
   if (registration.byName.has(name)) {
-    throw new DagDuplicateTaskError(
-      `Duplicate DAG task name "${name}". Task names must be unique within one DAG.`,
+    throwRegistrationError(
+      registration,
+      new DagDuplicateTaskError(
+        `Duplicate DAG task name "${name}". Task names must be unique within one DAG.`,
+      ),
     );
   }
 
@@ -152,7 +183,7 @@ function task<
 
   const triggerRule =
     registration.config?.defaultTriggerRule ?? TriggerRule.ALL_SUCCESS;
-  assertSupportedTriggerRule(triggerRule);
+  assertSupportedTriggerRule(registration, triggerRule);
 
   const taskId = `${registration.dagId}-${TASK_ID_MARKER}${name}`;
   const record: RegisteredTask = {
@@ -222,10 +253,10 @@ export class DagContextImpl<TLogger extends DurableLogger = DurableLogger>
     config: DagConfig | undefined,
   ) {
     this.registration = {
-      owner: {},
       dagId,
       config,
       closed: false,
+      firstError: undefined,
       tasks: [],
       byName: new Map(),
     };
@@ -260,6 +291,9 @@ export class DagContextImpl<TLogger extends DurableLogger = DurableLogger>
   }
 
   validate(): void {
+    if (this.registration.firstError !== undefined) {
+      throw this.registration.firstError;
+    }
     validateAcyclic(this.registration);
   }
 }

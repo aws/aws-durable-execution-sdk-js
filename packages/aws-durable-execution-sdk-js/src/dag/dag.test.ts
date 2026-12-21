@@ -134,6 +134,27 @@ describe("dag registration", () => {
     expect(seen).toEqual(["registered"]);
   });
 
+  it("closes sync registration before queued microtasks run", async () => {
+    const { context } = make();
+    let lateError: unknown;
+
+    await expect(
+      dag(context, "sync-close", (d) => {
+        const a = d.step("a", [], stepFn);
+        queueMicrotask(() => {
+          try {
+            d.step("late", [], stepFn);
+          } catch (error) {
+            lateError = error;
+          }
+        });
+        return { a };
+      }),
+    ).rejects.toBeInstanceOf(DagNotImplementedError);
+
+    expect(lateError).toBeInstanceOf(DagRegistrationClosedError);
+  });
+
   it("accepts a chain of data dependencies through graph validation", async () => {
     const { context, checkpoint } = make();
     const task = vi.fn(stepFn);
@@ -306,6 +327,21 @@ describe("dag registration", () => {
     }
   });
 
+  it("rejects non-string task names before duplicate detection", () => {
+    const { context } = make();
+    const internal = context as unknown as InternalDurableContext;
+    const dagContext = new DagContextImpl(internal, "1", undefined);
+    dagContext.step("a", [], stepFn);
+
+    expect(() =>
+      dagContext.step(new String("a") as unknown as string, [], stepFn),
+    ).toThrow(DagInvalidTaskNameError);
+    expect(() => dagContext.step(42 as unknown as string, [], stepFn)).toThrow(
+      DagInvalidTaskNameError,
+    );
+    expect(dagContext.registration.tasks).toHaveLength(1);
+  });
+
   it("accepts a valid 100-character task name", async () => {
     const { context } = make();
     const name = "a".repeat(100);
@@ -326,6 +362,33 @@ describe("dag registration", () => {
         d.step("same", [], stepFn);
       }),
     ).rejects.toBeInstanceOf(DagDuplicateTaskError);
+  });
+
+  it("keeps the first registration error when register catches errors", async () => {
+    const { context } = make();
+    let duplicateError: unknown;
+    let invalidNameError: unknown;
+
+    const error = await rejectionOf(
+      dag(context, "caught-errors", (d) => {
+        d.step("same", [], stepFn);
+        try {
+          d.step("same", [], stepFn);
+        } catch (error) {
+          duplicateError = error;
+        }
+        try {
+          d.step("bad-name", [], stepFn);
+        } catch (error) {
+          invalidNameError = error;
+        }
+        d.step("later", [], stepFn);
+      }),
+    );
+
+    expect(duplicateError).toBeInstanceOf(DagDuplicateTaskError);
+    expect(invalidNameError).toBeInstanceOf(DagInvalidTaskNameError);
+    expect(error).toBeInstanceOf(DagDuplicateTaskError);
   });
 
   it("rejects a handle from another DAG as a data dependency", async () => {

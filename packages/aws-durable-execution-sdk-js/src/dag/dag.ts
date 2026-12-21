@@ -38,6 +38,12 @@ function isDagError(error: DurableOperationError): boolean {
   );
 }
 
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    typeof (value as { then?: unknown } | null | undefined)?.then === "function"
+  );
+}
+
 /**
  * Registers a DAG and runs it as a child context with subtype `Dag`.
  *
@@ -71,14 +77,14 @@ export function dag<
     async (childContext) => {
       const internalChild =
         childContext as unknown as InternalDurableContext<TLogger>;
-      const dagId = internalChild._getStepPrefix();
-      if (dagId === undefined) {
-        throw new Error("A DAG child context must have a logical ID.");
-      }
-
+      // biome-ignore lint/style/noNonNullAssertion: runInChildContext sets the child step prefix to its entity ID.
+      const dagId = internalChild._getStepPrefix()!;
       const dagContext = new DagContextImpl(internalChild, dagId, config);
       try {
-        await register(dagContext);
+        const result = register(dagContext);
+        if (isThenable(result)) {
+          await result;
+        }
       } finally {
         dagContext.close();
       }
