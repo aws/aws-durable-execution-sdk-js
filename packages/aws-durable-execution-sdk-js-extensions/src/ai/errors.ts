@@ -138,6 +138,78 @@ export class LlmMaxTokensError extends AiError {
 }
 
 /**
+ * The gateway could not be reached, or answered with an HTTP error. The
+ * gateway is Amazon Bedrock Gateway, and the request used the Anthropic
+ * Messages API.
+ *
+ * @public
+ *
+ * @experimental This class is experimental and may be changed or removed in future releases.
+ */
+export class LlmGatewayError extends AiError {
+  override readonly errorType: string = "LlmGatewayError";
+
+  constructor(
+    message: string,
+    options?: AiErrorOptions & {
+      /** The HTTP status, when the gateway answered. */
+      status?: number;
+      /** The `x-amzn-gateway-refusal` code, when the gateway sent one. */
+      refusal?: string;
+      /** The `retry-after` value in seconds, when the gateway sent one. */
+      retryAfter?: number;
+    },
+  ) {
+    const data: Record<string, unknown> = {};
+    if (options?.status !== undefined) data.status = options.status;
+    if (options?.refusal !== undefined) data.refusal = options.refusal;
+    if (options?.retryAfter !== undefined) {
+      data.retryAfter = options.retryAfter;
+    }
+    super(message, {
+      cause: options?.cause,
+      errorData:
+        options?.errorData ??
+        (Object.keys(data).length > 0 ? JSON.stringify(data) : undefined),
+    });
+  }
+
+  /** The HTTP status, when the gateway answered. */
+  get status(): number | undefined {
+    const status = dataField(this.errorData, "status");
+    return typeof status === "number" ? status : undefined;
+  }
+
+  /** The gateway's refusal code, such as `gateway_spending_limit_exceeded`. */
+  get refusal(): string | undefined {
+    const refusal = dataField(this.errorData, "refusal");
+    return typeof refusal === "string" ? refusal : undefined;
+  }
+
+  /** The `retry-after` value in seconds, when the gateway sent one. */
+  get retryAfter(): number | undefined {
+    const retryAfter = dataField(this.errorData, "retryAfter");
+    return typeof retryAfter === "number" ? retryAfter : undefined;
+  }
+}
+
+/**
+ * Amazon Bedrock Gateway refused the request because a spend or rate limit
+ * is used up. The gateway answers HTTP 429 and sets
+ * `x-amzn-gateway-refusal: gateway_spending_limit_exceeded`. The request
+ * stays over the limit until the limit refills, so a retry fails. The default
+ * retry strategy still retries it: set a `retryStrategy` on `llm()` that
+ * stops on this error. `retryAfter` says when to try again.
+ *
+ * @public
+ *
+ * @experimental This class is experimental and may be changed or removed in future releases.
+ */
+export class LlmGatewayBudgetExceededError extends LlmGatewayError {
+  override readonly errorType: string = "LlmGatewayBudgetExceededError";
+}
+
+/**
  * Restores an AI error from the error that the SDK rebuilt from a
  * checkpoint, or returns `undefined` for any other error.
  *
@@ -164,6 +236,10 @@ export function rebuildAiError(error: unknown): AiError | undefined {
       return new DeciderInvalidResponseError(error.message, options);
     case "LlmMaxTokensError":
       return new LlmMaxTokensError(error.message, options);
+    case "LlmGatewayError":
+      return new LlmGatewayError(error.message, options);
+    case "LlmGatewayBudgetExceededError":
+      return new LlmGatewayBudgetExceededError(error.message, options);
     case "LlmStoppedError": {
       const reason = dataField(error.errorData, "stopReason");
       return new LlmStoppedError(

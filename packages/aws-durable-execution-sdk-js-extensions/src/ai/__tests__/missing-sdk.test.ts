@@ -22,6 +22,9 @@ afterEach(() => {
   vi.doUnmock("@aws-sdk/client-bedrock-agentcore");
   vi.doUnmock("@aws-sdk/client-sagemaker-runtime");
   vi.doUnmock("@aws-sdk/client-lambda");
+  vi.doUnmock("@aws-sdk/credential-providers");
+  vi.doUnmock("@smithy/signature-v4");
+  vi.doUnmock("@aws-crypto/sha256-js");
   vi.resetModules();
 });
 
@@ -293,5 +296,55 @@ it.each(["MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND"])(
     expect(error?.message).toContain(
       "lambdaTransport() needs the @aws-sdk/client-lambda package",
     );
+  },
+);
+
+it("names the credential package for a signed gateway request", async () => {
+  const missing = missingModule();
+  const ai = await loadWithout("@aws-sdk/credential-providers", missing);
+  const transport = ai.gatewayTransport({
+    endpoint:
+      "https://bedrock-runtime.us-east-1.amazonaws.com/gateway/gw_test/anthropic",
+  });
+
+  const error = await transport(
+    { system: "s", prompt: "p", maxTokens: 1 },
+    {},
+  ).then(
+    () => undefined,
+    (e: unknown) => e as Error,
+  );
+
+  expect(error).toBeInstanceOf(ai.AiError);
+  expect(error?.message).toContain(
+    "gatewayTransport() needs the @aws-sdk/credential-providers package",
+  );
+  expect(rootCause(error)).toBe(missing);
+});
+
+it.each(["@smithy/signature-v4", "@aws-crypto/sha256-js"])(
+  "names the signing package %s for a signed gateway request",
+  async (pkg) => {
+    const missing = missingModule();
+    const ai = await loadWithout(pkg, missing);
+    const transport = ai.gatewayTransport({
+      endpoint:
+        "https://bedrock-runtime.us-east-1.amazonaws.com/gateway/gw_test/anthropic",
+      credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
+    });
+
+    const error = await transport(
+      { system: "s", prompt: "p", maxTokens: 1 },
+      {},
+    ).then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    );
+
+    expect(error).toBeInstanceOf(ai.AiError);
+    expect(error?.message).toContain(
+      `gatewayTransport() needs the ${pkg} package`,
+    );
+    expect(rootCause(error)).toBe(missing);
   },
 );
