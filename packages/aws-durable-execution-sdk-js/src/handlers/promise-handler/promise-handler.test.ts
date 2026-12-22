@@ -2,6 +2,14 @@ import { vi, describe, it, expect, beforeEach, type Mock } from "vitest";
 import { createPromiseHandler } from "./promise-handler";
 import { DurablePromise } from "../../types/durable-promise";
 
+class Money {
+  constructor(readonly cents: number) {}
+
+  format(): string {
+    return `$${(this.cents / 100).toFixed(2)}`;
+  }
+}
+
 describe("Promise Handler", () => {
   let mockRunInChildContext: Mock;
   let promiseHandler: ReturnType<typeof createPromiseHandler>;
@@ -13,21 +21,15 @@ describe("Promise Handler", () => {
 
   describe("type constraints", () => {
     it("should only accept DurablePromise arrays", () => {
-      // This test verifies at compile time that only DurablePromise is accepted
       const durablePromises = [
         new DurablePromise(() => Promise.resolve(1)),
         new DurablePromise(() => Promise.resolve(2)),
       ];
 
-      // These should compile without errors
       expect(() => promiseHandler.all(durablePromises)).not.toThrow();
       expect(() => promiseHandler.allSettled(durablePromises)).not.toThrow();
       expect(() => promiseHandler.any(durablePromises)).not.toThrow();
       expect(() => promiseHandler.race(durablePromises)).not.toThrow();
-
-      // Regular Promise arrays would cause TypeScript compilation errors
-      // const regularPromises = [Promise.resolve(1), Promise.resolve(2)];
-      // promiseHandler.all(regularPromises); // ❌ Would not compile
     });
   });
 
@@ -77,169 +79,88 @@ describe("Promise Handler", () => {
     });
   });
 
-  describe("error deserialization", () => {
-    it("should use custom serdes for allSettled to preserve Error objects", async () => {
-      const promises = [
-        new DurablePromise(() => new DurablePromise(() => Promise.resolve(1))),
-        new DurablePromise(
-          () => new DurablePromise(() => Promise.reject(new Error("test"))),
-        ),
-      ];
-      mockRunInChildContext.mockImplementation(async (name, fn, config) => {
-        // Simulate serialization/deserialization cycle
-        const result = await fn();
-        const serialized = await config.serdes.serialize(result, {
-          entityId: "test",
-          durableExecutionArn: "arn",
-        });
-        return await config.serdes.deserialize(serialized, {
-          entityId: "test",
-          durableExecutionArn: "arn",
-        });
+  describe("member value preservation", () => {
+    it("all checkpoints only a completion marker and returns each member's own value", async () => {
+      let checkpointed: unknown;
+      mockRunInChildContext.mockImplementation(async (name, fn) => {
+        checkpointed = await fn();
+        return JSON.parse(JSON.stringify(checkpointed));
       });
+      const first = new Money(100);
+      const second = new Money(200);
 
-      const result = await promiseHandler.allSettled(promises);
-
-      expect(result).toHaveLength(2);
-      expect(result[0]).toEqual({ status: "fulfilled", value: 1 });
-      expect(result[1].status).toBe("rejected");
-      expect((result[1] as PromiseRejectedResult).reason).toBeInstanceOf(Error);
-      expect((result[1] as PromiseRejectedResult).reason.message).toBe("test");
-    });
-
-    it("should use real errorAwareSerdes for allSettled", async () => {
-      const promises = [
-        new DurablePromise(() => new DurablePromise(() => Promise.resolve(1))),
-        new DurablePromise(
-          () => new DurablePromise(() => Promise.reject(new Error("test"))),
-        ),
-      ];
-
-      // Spy on runInChildContext to capture the actual serdes and use it
-      mockRunInChildContext.mockImplementation(async (name, fn, config) => {
-        const result = await fn();
-
-        // Actually call the real serdes methods to test them
-        if (config?.serdes) {
-          const serialized = await config.serdes.serialize(result, {
-            entityId: "test",
-            durableExecutionArn: "arn",
-          });
-          expect(serialized).toBeDefined();
-          expect(typeof serialized).toBe("string");
-
-          const deserialized = await config.serdes.deserialize(serialized, {
-            entityId: "test",
-            durableExecutionArn: "arn",
-          });
-          return deserialized;
-        }
-        return result;
-      });
-
-      const result = await promiseHandler.allSettled(promises);
-
-      expect(result).toHaveLength(2);
-      expect(result[0]).toEqual({ status: "fulfilled", value: 1 });
-      expect(result[1].status).toBe("rejected");
-      expect((result[1] as PromiseRejectedResult).reason).toBeInstanceOf(Error);
-      expect((result[1] as PromiseRejectedResult).reason.message).toBe("test");
-    });
-
-    it("should preserve Error properties during serialization cycle", async () => {
-      const customError = new TypeError("Custom type error");
-      customError.stack = "Custom stack trace";
-
-      const promises = [
-        new DurablePromise(() => Promise.resolve(1)),
-        new DurablePromise(() => Promise.reject(customError)),
-      ];
-      mockRunInChildContext.mockImplementation(async (name, fn, config) => {
-        const result = await fn();
-        const serialized = await config.serdes.serialize(result, {
-          entityId: "test",
-          durableExecutionArn: "arn",
-        });
-        return await config.serdes.deserialize(serialized, {
-          entityId: "test",
-          durableExecutionArn: "arn",
-        });
-      });
-
-      const result = await promiseHandler.allSettled(promises);
-
-      const rejectedResult = result[1] as PromiseRejectedResult;
-      expect(rejectedResult.reason).toBeInstanceOf(Error);
-      expect(rejectedResult.reason.name).toBe("TypeError");
-      expect(rejectedResult.reason.message).toBe("Custom type error");
-      expect(rejectedResult.reason.stack).toBe("Custom stack trace");
-    });
-
-    it("should handle undefined values in errorAwareSerdes", async () => {
-      mockRunInChildContext.mockImplementation(async (name, fn, config) => {
-        // Test the serdes with undefined values
-        if (config?.serdes) {
-          // Test serialize with undefined
-          const serializedUndefined = await config.serdes.serialize(undefined, {
-            entityId: "test",
-            durableExecutionArn: "arn",
-          });
-          expect(serializedUndefined).toBeUndefined();
-
-          // Test deserialize with undefined
-          const deserializedUndefined = await config.serdes.deserialize(
-            undefined,
-            { entityId: "test", durableExecutionArn: "arn" },
-          );
-          expect(deserializedUndefined).toBeUndefined();
-        }
-
-        return await fn();
-      });
-
-      await promiseHandler.allSettled([
-        new DurablePromise(() => Promise.resolve(1)),
+      const result = await promiseHandler.all([
+        new DurablePromise(() => Promise.resolve(first)),
+        new DurablePromise(() => Promise.resolve(second)),
       ]);
+
+      expect(checkpointed).toBe(true);
+      expect(result[0]).toBe(first);
+      expect(result[1]).toBe(second);
+      expect(result[0].format()).toBe("$1.00");
+      expect(result[1].format()).toBe("$2.00");
     });
 
-    it("should handle errors without name property", async () => {
-      const promises = [
-        new DurablePromise(() => Promise.resolve(1)),
-        new DurablePromise(() => Promise.reject(new Error("test"))),
-      ];
-      mockRunInChildContext.mockImplementation(async (name, fn, config) => {
-        const result = await fn();
-        // Manually create a result with an error that has no name property
-        const modifiedResult = [
-          result[0],
-          {
-            status: "rejected",
-            reason: {
-              message: "error without name",
-              stack: "some stack",
-              // Note: no 'name' property
-            },
-          },
-        ];
-        const serialized = await config.serdes.serialize(modifiedResult, {
-          entityId: "test",
-          durableExecutionArn: "arn",
-        });
-        return await config.serdes.deserialize(serialized, {
-          entityId: "test",
-          durableExecutionArn: "arn",
-        });
+    it("allSettled checkpoints only a completion marker and returns each member's own value", async () => {
+      let checkpointed: unknown;
+      mockRunInChildContext.mockImplementation(async (name, fn) => {
+        checkpointed = await fn();
+        return JSON.parse(JSON.stringify(checkpointed));
       });
+      const money = new Money(100);
+      const failure = new Error("boom");
 
-      const result = await promiseHandler.allSettled(promises);
+      const result = await promiseHandler.allSettled([
+        new DurablePromise(() => Promise.resolve(money)),
+        new DurablePromise(() => Promise.reject(failure)),
+      ]);
 
-      expect(result).toHaveLength(2);
-      expect(result[1].status).toBe("rejected");
-      expect((result[1] as PromiseRejectedResult).reason).toBeInstanceOf(Error);
-      expect((result[1] as PromiseRejectedResult).reason.name).toBe("Error"); // Should default to "Error"
-      expect((result[1] as PromiseRejectedResult).reason.message).toBe(
-        "error without name",
-      );
+      expect(checkpointed).toBe(true);
+      expect(result[0]).toEqual({ status: "fulfilled", value: money });
+      expect((result[0] as PromiseFulfilledResult<Money>).value).toBe(money);
+      expect(result[1]).toEqual({ status: "rejected", reason: failure });
+    });
+
+    it("race checkpoints only the winner index and returns the winner's own value", async () => {
+      let checkpointed: unknown;
+      mockRunInChildContext.mockImplementation(async (name, fn) => {
+        checkpointed = await fn();
+        return JSON.parse(JSON.stringify(checkpointed));
+      });
+      const slow = new Money(200);
+      const fast = new Money(100);
+
+      const result = await promiseHandler.race<Money>([
+        new DurablePromise(
+          () =>
+            new Promise<Money>((resolve) =>
+              setTimeout(() => resolve(slow), 20),
+            ),
+        ),
+        new DurablePromise(() => Promise.resolve(fast)),
+      ]);
+
+      expect(checkpointed).toBe(1);
+      expect(result).toBe(fast);
+      expect(result.format()).toBe("$1.00");
+    });
+
+    it("any checkpoints only the winner index and returns the winner's own value", async () => {
+      let checkpointed: unknown;
+      mockRunInChildContext.mockImplementation(async (name, fn) => {
+        checkpointed = await fn();
+        return JSON.parse(JSON.stringify(checkpointed));
+      });
+      const winner = new Money(100);
+
+      const result = await promiseHandler.any([
+        new DurablePromise(() => Promise.reject(new Error("nope"))),
+        new DurablePromise(() => Promise.resolve(winner)),
+      ]);
+
+      expect(checkpointed).toBe(1);
+      expect(result).toBe(winner);
+      expect(result.format()).toBe("$1.00");
     });
   });
 
@@ -295,21 +216,14 @@ describe("Promise Handler", () => {
         new DurablePromise(() => Promise.resolve(1)),
         new DurablePromise(() => Promise.resolve(2)),
       ];
-      const expectedResult = [
-        { status: "fulfilled", value: 1 },
-        { status: "fulfilled", value: 2 },
-      ];
-      mockRunInChildContext.mockResolvedValue(expectedResult);
+      mockRunInChildContext.mockImplementation(async (name, fn) => await fn());
 
       await promiseHandler.allSettled(promises);
 
       expect(mockRunInChildContext).toHaveBeenCalledWith(
         undefined,
         expect.any(Function),
-        expect.objectContaining({
-          serdes: expect.any(Object),
-          errorMapper: expect.any(Function),
-        }),
+        expect.objectContaining({ errorMapper: expect.any(Function) }),
       );
     });
 
@@ -328,10 +242,7 @@ describe("Promise Handler", () => {
       expect(mockRunInChildContext).toHaveBeenCalledWith(
         "test-allSettled",
         expect.any(Function),
-        expect.objectContaining({
-          serdes: expect.any(Object),
-          errorMapper: expect.any(Function),
-        }),
+        expect.objectContaining({ errorMapper: expect.any(Function) }),
       );
       expect(result).toHaveLength(2);
       expect(result[0]).toEqual({ status: "fulfilled", value: 1 });
@@ -371,7 +282,7 @@ describe("Promise Handler", () => {
         expect.any(Function),
         expect.objectContaining({ errorMapper: expect.any(Function) }),
       );
-      expect(result).toBe(1); // Promise.any returns the first resolved value
+      expect(result).toBe(1);
     });
 
     it("should call runInChildContext with name when name provided", async () => {
@@ -388,7 +299,7 @@ describe("Promise Handler", () => {
         expect.any(Function),
         expect.objectContaining({ errorMapper: expect.any(Function) }),
       );
-      expect(result).toBe(1); // Promise.any returns the first resolved value
+      expect(result).toBe(1);
     });
 
     it("should throw AggregateError when all promises reject", async () => {
@@ -430,7 +341,7 @@ describe("Promise Handler", () => {
         expect.any(Function),
         expect.objectContaining({ errorMapper: expect.any(Function) }),
       );
-      expect(result).toBe(1); // Promise.race returns the first resolved value
+      expect(result).toBe(1);
     });
 
     it("should call runInChildContext with name when name provided", async () => {
@@ -447,7 +358,7 @@ describe("Promise Handler", () => {
         expect.any(Function),
         expect.objectContaining({ errorMapper: expect.any(Function) }),
       );
-      expect(result).toBe(1); // Promise.race returns the first resolved value
+      expect(result).toBe(1);
     });
 
     it("should throw error when fastest promise rejects", async () => {

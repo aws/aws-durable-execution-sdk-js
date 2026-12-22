@@ -25,6 +25,42 @@ describe("ctx.promise.*", () => {
   );
   afterAll(() => LocalDurableTestRunner.teardownTestEnvironment());
 
+  it("returns each member's own value, with its class methods", async () => {
+    const handler = withDurableExecution(
+      async (_event: unknown, ctx: DurableContext) => {
+        const a = ctx.step("a", async () => money(100), {
+          serdes: moneySerdes,
+        });
+        const b = ctx.step("b", async () => money(200), {
+          serdes: moneySerdes,
+        });
+        const [pa, pb] = await ctx.promise.all([a, b]);
+        return pa.format() + pb.format();
+      },
+    );
+    const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+    const execution = await runner.run();
+
+    expect(execution.getStatus()).toBe(ExecutionStatus.SUCCEEDED);
+    expect(execution.getResult()).toBe("$1.00$2.00");
+  });
+
+  it("keeps BatchResult methods through a combinator", async () => {
+    const handler = withDurableExecution(
+      async (_event: unknown, ctx: DurableContext) => {
+        const batch = ctx.map("m", [1, 2], async (c, n) =>
+          c.step(async () => n),
+        );
+        const [result] = await ctx.promise.all([batch]);
+        return result.hasFailure;
+      },
+    );
+    const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+    const execution = await runner.run();
+
+    expect(execution.getResult()).toBe(false);
+  });
+
   it("allows a combinator inside another combinator", async () => {
     const handler = withDurableExecution(
       async (_event: unknown, ctx: DurableContext) => {
