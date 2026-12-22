@@ -28,6 +28,12 @@ export interface Checkpoint {
   hasPendingAncestorCompletion?(stepId: string): boolean;
   waitForQueueCompletion(): Promise<void>;
   markAncestorFinished(stepId: string): void;
+  /**
+   * True when a context that contains this operation has already finished.
+   * The checkpoint manager drops this operation's checkpoints then, so the
+   * handlers skip its plugin hooks.
+   */
+  hasFinishedAncestor?(stepId: string): boolean;
 
   // ===== New Methods (Lifecycle & Termination) =====
 

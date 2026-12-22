@@ -267,6 +267,10 @@ export const createStepHandler = <Logger extends DurableLogger>(
 
       async function executeStepLogic(): Promise<T> {
         stepData = context.getStepData(stepId);
+        // The checkpoint manager drops the checkpoints of an operation whose
+        // ancestor context finished, so no end hook could follow a start hook.
+        const hooks: DurableInstrumentationPlugin =
+          checkpoint.hasFinishedAncestor?.(stepId) ? {} : plugin;
         if (stepData?.Status !== OperationStatus.STARTED) {
           if (semantics === StepSemantics.AtMostOnce) {
             await checkpoint.checkpoint(stepId, {
@@ -281,7 +285,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
             const operationInfo = toOperationInfo(stepData);
             backfillOperationInfo(operationInfo, opInfo);
             const isRetryAttempt = (stepData?.StepDetails?.Attempt || 0) >= 1;
-            await plugin.onOperationStart?.({
+            await hooks.onOperationStart?.({
               ...operationInfo,
               isReplay: isRetryAttempt,
             });
@@ -298,7 +302,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
             });
             const operationInfo = toOperationInfo(stepData);
             backfillOperationInfo(operationInfo, opInfo);
-            await plugin.onOperationStart?.({
+            await hooks.onOperationStart?.({
               ...opInfo,
               status: PluginOperationStatus.STARTED,
               isReplay: isRetryAttempt,
@@ -307,7 +311,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
         } else {
           const operationInfo = toOperationInfo(stepData);
           backfillOperationInfo(operationInfo, opInfo);
-          await plugin.onOperationStart?.({ ...operationInfo, isReplay: true });
+          await hooks.onOperationStart?.({ ...operationInfo, isReplay: true });
         }
 
         try {
@@ -336,15 +340,15 @@ export const createStepHandler = <Logger extends DurableLogger>(
           const attemptInfo = toAttemptInfo(stepData, currentAttempt);
           backfillOperationInfo(attemptInfo, opInfo);
           attemptInfo.startTimestamp = new Date();
-          await plugin.onOperationAttemptStart?.(attemptInfo);
+          await hooks.onOperationAttemptStart?.(attemptInfo);
           const stepFn = (): Promise<T> => fn(stepContext);
-          const wrapOperationAttemptFn = plugin.wrapOperationAttemptFn;
+          const wrapOperationAttemptFn = hooks.wrapOperationAttemptFn;
           const result = (await runWithContext(
             stepId,
             parentId,
             wrapOperationAttemptFn
               ? (): CustomerFnResult =>
-                  wrapOperationAttemptFn.call(plugin, attemptInfo, stepFn)
+                  wrapOperationAttemptFn.call(hooks, attemptInfo, stepFn)
               : stepFn,
             currentAttempt,
             DurableExecutionMode.ExecutionMode,
@@ -399,8 +403,8 @@ export const createStepHandler = <Logger extends DurableLogger>(
             attemptEndInfo.endTimestamp = new Date();
           }
           backfillOperationInfo(attemptEndInfo, opInfo);
-          await plugin.onOperationAttemptEnd?.(attemptEndInfo);
-          await plugin.onOperationEnd?.({ ...attemptEndInfo, isReplay: false });
+          await hooks.onOperationAttemptEnd?.(attemptEndInfo);
+          await hooks.onOperationEnd?.({ ...attemptEndInfo, isReplay: false });
 
           // The step stays EXECUTING (marked above) until the result is deserialized.
           return await completeAfter(checkpoint, stepId, () =>
@@ -454,8 +458,8 @@ export const createStepHandler = <Logger extends DurableLogger>(
               },
             );
             backfillOperationInfo(attemptEndInfo, opInfo);
-            await plugin.onOperationAttemptEnd?.(attemptEndInfo);
-            await plugin.onOperationEnd?.({
+            await hooks.onOperationAttemptEnd?.(attemptEndInfo);
+            await hooks.onOperationEnd?.({
               ...attemptEndInfo,
               isReplay: false,
               error: error instanceof Error ? error : new Error(String(error)),
@@ -494,7 +498,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
             },
           );
           backfillOperationInfo(attemptEndInfo, opInfo);
-          await plugin.onOperationAttemptEnd?.(attemptEndInfo);
+          await hooks.onOperationAttemptEnd?.(attemptEndInfo);
           // Requested while the step is still EXECUTING, so the invocation cannot
           // suspend during the call.
           const paused =

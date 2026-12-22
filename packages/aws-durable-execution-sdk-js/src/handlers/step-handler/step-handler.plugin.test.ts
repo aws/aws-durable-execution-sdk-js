@@ -271,6 +271,33 @@ describe("Step Handler - plugin hooks", () => {
     expect(result).toBe("result");
   });
 
+  it("should not call plugin hooks when an ancestor context has finished", async () => {
+    (mockCheckpoint as any).hasFinishedAncestor = vi.fn().mockReturnValue(true);
+    mockPlugin.onOperationStart = vi.fn();
+    mockPlugin.onOperationEnd = vi.fn();
+    const stepHandler = createStepHandler(
+      mockContext,
+      mockCheckpoint,
+      mockParentContext,
+      createStepId,
+      createDefaultLogger(),
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+
+    const stepFn = vi.fn().mockResolvedValue("result");
+    await stepHandler("late-step", stepFn);
+
+    expect(stepFn).toHaveBeenCalledTimes(1);
+    expect(mockCheckpoint.hasFinishedAncestor).toHaveBeenCalledWith("step-1");
+    expect(mockPlugin.onOperationStart).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationAttemptStart).not.toHaveBeenCalled();
+    expect(mockPlugin.wrapOperationAttemptFn).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationAttemptEnd).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationEnd).not.toHaveBeenCalled();
+  });
+
   it("should call onOperationStart with isReplay true on subsequent retry attempts", async () => {
     const stepId = "step-1";
     const hashedStepId = hashId(stepId);
