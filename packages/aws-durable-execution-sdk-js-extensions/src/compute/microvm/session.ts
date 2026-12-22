@@ -103,7 +103,8 @@ import type {
  *
  * @param context - The context to create the durable operations in.
  * @param name - The child context name. It also prefixes the session's own
- * operation names.
+ * operation names. It must have at most 246 characters, because the longest
+ * of them, `<name>.terminate`, may have at most 256.
  * @param config - The MicroVM configuration. `timeout` bounds the whole
  * session.
  * @param handler - Sends the jobs. It receives the session handle and the
@@ -112,8 +113,8 @@ import type {
  * fails the session with a `TypeError`, wrapped in `ChildContextError`, and
  * the terminate step still ends the MicroVM.
  * @returns The handler's return value.
- * @throws \{TypeError\} When `name` is invalid, or `executionRoleArn` is
- * missing.
+ * @throws \{TypeError\} When `name` is empty or has more than 246 characters,
+ * or `executionRoleArn` is missing.
  * @throws \{RangeError\} When `timeout` is not between 1 second and 8 hours,
  * or `autoSuspendIdleTime` is shorter than 10 seconds or longer than
  * `timeout`.

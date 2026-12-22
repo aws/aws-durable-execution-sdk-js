@@ -71,7 +71,8 @@ import type { MicrovmConfig, MicrovmRunHookPayload } from "./types";
  *
  * @param context - The context to create the durable operations in.
  * @param name - The child context name. It also prefixes the inner
- * operation names.
+ * operation names. It must have at most 246 characters, because the longest
+ * inner name, `<name>.terminate`, may have at most 256.
  * @param input - The job input. It must be JSON-serializable, and it must be
  * the same on every replay. The operation encodes it with `JSON.stringify`
  * once, when `microvm` is called. So a `toJSON` method runs once per call,
@@ -81,7 +82,8 @@ import type { MicrovmConfig, MicrovmRunHookPayload } from "./types";
  * @param config - The MicroVM, delivery, and callback configuration.
  * @returns The value that the MicroVM passed to
  * `SendDurableExecutionCallbackSuccess`, parsed as JSON.
- * @throws \{TypeError\} When `name` or `request` is invalid,
+ * @throws \{TypeError\} When `name` is empty or has more than 246 characters,
+ * `request` is invalid,
  * `executionRoleArn` is missing, or `JSON.stringify` cannot encode `input`.
  * A `request` with `suspendAfter` set is invalid, because only a session job
  * can suspend its MicroVM after the job.

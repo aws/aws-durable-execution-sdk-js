@@ -351,6 +351,13 @@ function decideOnOriginalMessage(strategy: RetryStrategy): RetryStrategy {
   };
 }
 
+/** The service accepts operation names of 1 to 256 characters. */
+const MAX_OPERATION_NAME_LENGTH = 256;
+/** The longest suffix that an operation adds to its name, for example `<name>.terminate`. */
+const LONGEST_SUFFIX = ".terminate";
+/** The longest `name` that `microvm` and `microvmSession` accept: 246. */
+const MAX_BASE_NAME_LENGTH = MAX_OPERATION_NAME_LENGTH - LONGEST_SUFFIX.length;
+
 /**
  * Validates the fields that both operations share.
  *
@@ -359,6 +366,10 @@ function decideOnOriginalMessage(strategy: RetryStrategy): RetryStrategy {
  * callback APIs, and those calls need the role. So a MicroVM without a role
  * cannot complete the job. So this function throws a `TypeError` when
  * `executionRoleArn` is not a string.
+ *
+ * The operations add a suffix to `name`, up to `.terminate`, and the service
+ * accepts operation names of at most 256 characters. So this function throws
+ * a `TypeError` when `name` has more than 246 characters.
  *
  * The RunMicrovm model requires `imageIdentifier`. So RunMicrovm rejects a
  * launch without it, and this function does not check it.
@@ -376,6 +387,11 @@ export function validateBaseConfig(
 ): number {
   if (typeof name !== "string" || name.length === 0) {
     throw new TypeError("a MicroVM operation requires a non-empty name");
+  }
+  if (name.length > MAX_BASE_NAME_LENGTH) {
+    throw new TypeError(
+      `a MicroVM operation name must have at most ${MAX_BASE_NAME_LENGTH} characters, because the operation adds a suffix of up to ${LONGEST_SUFFIX.length} characters (${LONGEST_SUFFIX}) and an operation name has at most ${MAX_OPERATION_NAME_LENGTH}. Got ${name.length}.`,
+    );
   }
   if (typeof config?.executionRoleArn !== "string") {
     throw new TypeError(`MicroVM "${name}": executionRoleArn is required`);
