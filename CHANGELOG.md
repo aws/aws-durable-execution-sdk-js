@@ -16,6 +16,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking.** `ctx.promise.all`, `allSettled`, `any` and `race` now claim
+  their operation ID when they are called, and they checkpoint only their own
+  outcome. `all` and `allSettled` checkpoint a completion marker. `race` and
+  `any` checkpoint the winner index. The checkpoint no longer holds member
+  values; each member replays through its own checkpoint, so class instances
+  and `BatchResult` methods survive.
+  - Await a combinator where you create it. A combinator created before other
+    operations but awaited later now takes the earlier ID, so an execution in
+    flight during the upgrade can replay with different IDs for the operations
+    between the call and the await, and can fail with
+    `NonDeterministicExecutionError`.
+  - A member that is a plain promise instead of a durable operation is created
+    again on replay. Its value can then differ from the first run. Use durable
+    operations when the value must be stable.
+  - Code that reads `getContextDetails().result` for a combinator sees the
+    winner index for `race` and `any`, or `true` for `all` and `allSettled`.
+  - Combinator checkpoints always use the SDK's default JSON serdes, even when
+    the context sets a custom default serdes. A `race` or `any` checkpoint
+    written by an older SDK holds the winner's value, and the new code returns
+    that value as is.
+
 - **Breaking (experimental).** `@aws/durable-execution-sdk-js-extras` is renamed to
   `@aws/durable-execution-sdk-js-extensions`. Change `from "@aws/durable-execution-sdk-js-extras/..."`
   to `from "@aws/durable-execution-sdk-js-extensions/..."`. The subpaths and the exported names do

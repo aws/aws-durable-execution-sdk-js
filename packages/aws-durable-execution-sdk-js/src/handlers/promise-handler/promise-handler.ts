@@ -7,6 +7,7 @@ import {
   type DurableOperationError,
   PromiseCombinatorError,
 } from "../../errors/durable-error/durable-error";
+import { defaultSerdes } from "../../utils/serdes/serdes";
 
 export const createPromiseHandler = <Logger extends DurableLogger>(
   runInChildContextSkippingDepth: DurableContext<Logger>["runInChildContext"],
@@ -49,7 +50,20 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
   // own serdes restored (class instances, BatchResult). A combinator also has
   // no children of its own, so it runs through the internal path that keeps
   // childOperationsDepth from preserving it.
-  const combinatorOptions = { errorMapper };
+  const combinatorOptions = { errorMapper, serdes: defaultSerdes };
+
+  // A race/any checkpoint written by this version holds the winner index under
+  // this key. The key also tells it apart from a checkpoint written by an
+  // older SDK, which holds the winner's value itself.
+  const winnerIndexMarker = "__durablePromiseCombinatorWinnerIndex";
+
+  const getWinnerIndex = (value: unknown): number | undefined => {
+    if (typeof value !== "object" || value === null) return undefined;
+    const index = (value as Record<string, unknown>)[winnerIndexMarker];
+    return typeof index === "number" && Number.isInteger(index) && index >= 0
+      ? index
+      : undefined;
+  };
 
   const all = <T>(
     nameOrPromises: string | undefined | DurablePromise<T>[],
@@ -101,18 +115,25 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
   ): DurablePromise<T> => {
     const { name, promises } = parseParams(nameOrPromises, maybePromises);
 
-    const winnerIndex = runInChildContextSkippingDepth(
+    const storedWinner = runInChildContextSkippingDepth(
       name,
-      async () =>
-        await Promise.any(
+      async () => ({
+        [winnerIndexMarker]: await Promise.any(
           promises.map((promise, index) => promise.then(() => index)),
         ),
+      }),
       combinatorOptions,
     );
 
     return new DurablePromise(async () => {
-      // biome-ignore lint/style/noNonNullAssertion: the winner index always points at a member.
-      return await promises[await winnerIndex]!;
+      const stored: unknown = await storedWinner;
+      const winnerIndex = getWinnerIndex(stored);
+      if (winnerIndex !== undefined && winnerIndex < promises.length) {
+        // biome-ignore lint/style/noNonNullAssertion: bounds checked above.
+        return await promises[winnerIndex]!;
+      }
+      // A checkpoint written by an older SDK holds the winner's value.
+      return stored as T;
     });
   };
 
@@ -122,18 +143,25 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
   ): DurablePromise<T> => {
     const { name, promises } = parseParams(nameOrPromises, maybePromises);
 
-    const winnerIndex = runInChildContextSkippingDepth(
+    const storedWinner = runInChildContextSkippingDepth(
       name,
-      async () =>
-        await Promise.race(
+      async () => ({
+        [winnerIndexMarker]: await Promise.race(
           promises.map((promise, index) => promise.then(() => index)),
         ),
+      }),
       combinatorOptions,
     );
 
     return new DurablePromise(async () => {
-      // biome-ignore lint/style/noNonNullAssertion: the winner index always points at a member.
-      return await promises[await winnerIndex]!;
+      const stored: unknown = await storedWinner;
+      const winnerIndex = getWinnerIndex(stored);
+      if (winnerIndex !== undefined && winnerIndex < promises.length) {
+        // biome-ignore lint/style/noNonNullAssertion: bounds checked above.
+        return await promises[winnerIndex]!;
+      }
+      // A checkpoint written by an older SDK holds the winner's value.
+      return stored as T;
     });
   };
 

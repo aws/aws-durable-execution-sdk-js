@@ -628,10 +628,12 @@ export interface DurableContext<TLogger extends DurableLogger = DurableLogger> {
      * Waits for all promises to resolve and returns an array of all results
      *
      * @remarks
-     * **Await the returned promise right away, in the context that created it.**
-     * The combinator claims its operation ID when it is called. Prefer `map()`
-     * or `parallel()` with `completionConfig` for completion policies,
-     * concurrency control and durability.
+     * **Await the returned promise right away.** The combinator claims its
+     * operation ID when it is called, like `step`. Prefer `map()` or
+     * `parallel()` with `completionConfig` for completion policies,
+     * concurrency control and durability. Only members that are durable
+     * operations replay their saved value. A plain promise is created again
+     * when the handler replays.
      *
      * **IMPORTANT**: Promise combinators accept already-created promises that start executing immediately.
      * They cannot control concurrency, implement completion policies, or provide durability.
@@ -683,10 +685,12 @@ export interface DurableContext<TLogger extends DurableLogger = DurableLogger> {
      * Waits for all promises to resolve and returns an array of all results
      *
      * @remarks
-     * **Await the returned promise right away, in the context that created it.**
-     * The combinator claims its operation ID when it is called. Prefer `map()`
-     * or `parallel()` with `completionConfig` for completion policies,
-     * concurrency control and durability.
+     * **Await the returned promise right away.** The combinator claims its
+     * operation ID when it is called, like `step`. Prefer `map()` or
+     * `parallel()` with `completionConfig` for completion policies,
+     * concurrency control and durability. Only members that are durable
+     * operations replay their saved value. A plain promise is created again
+     * when the handler replays.
      *
      * **IMPORTANT**: Promises start executing immediately when created. Consider using `map()` or `parallel()`
      * for concurrency control, durability, and completion policies. See the named overload for details.
@@ -715,10 +719,12 @@ export interface DurableContext<TLogger extends DurableLogger = DurableLogger> {
      * Waits for all promises to settle (resolve or reject) and returns results with status
      *
      * @remarks
-     * **Await the returned promise right away, in the context that created it.**
-     * The combinator claims its operation ID when it is called. Prefer `map()`
-     * or `parallel()` with `completionConfig` for completion policies,
-     * concurrency control and durability.
+     * **Await the returned promise right away.** The combinator claims its
+     * operation ID when it is called, like `step`. Prefer `map()` or
+     * `parallel()` with `completionConfig` for completion policies,
+     * concurrency control and durability. Only members that are durable
+     * operations replay their saved value. A plain promise is created again
+     * when the handler replays.
      *
      * **IMPORTANT**: Promise combinators accept already-created promises that start executing immediately.
      * Consider using `map()` or `parallel()` with completion policies for better control over failure handling.
@@ -761,10 +767,12 @@ export interface DurableContext<TLogger extends DurableLogger = DurableLogger> {
      * Waits for all promises to settle (resolve or reject) and returns results with status
      *
      * @remarks
-     * **Await the returned promise right away, in the context that created it.**
-     * The combinator claims its operation ID when it is called. Prefer `map()`
-     * or `parallel()` with `completionConfig` for completion policies,
-     * concurrency control and durability.
+     * **Await the returned promise right away.** The combinator claims its
+     * operation ID when it is called, like `step`. Prefer `map()` or
+     * `parallel()` with `completionConfig` for completion policies,
+     * concurrency control and durability. Only members that are durable
+     * operations replay their saved value. A plain promise is created again
+     * when the handler replays.
      *
      * **IMPORTANT**: Promises start executing immediately. Consider using `map()` or `parallel()`
      * for better failure handling and durability. See the named overload for details.
@@ -779,10 +787,12 @@ export interface DurableContext<TLogger extends DurableLogger = DurableLogger> {
      * Waits for the first promise to resolve successfully, ignoring rejections until all fail
      *
      * @remarks
-     * **Await the returned promise right away, in the context that created it.**
-     * The combinator claims its operation ID when it is called. Prefer `map()`
-     * or `parallel()` with `completionConfig` for completion policies,
-     * concurrency control and durability.
+     * **Await the returned promise right away.** The combinator claims its
+     * operation ID when it is called, like `step`. Prefer `map()` or
+     * `parallel()` with `completionConfig` for completion policies,
+     * concurrency control and durability. Only members that are durable
+     * operations replay their saved value. A plain promise is created again
+     * when the handler replays.
      *
      * **IMPORTANT**: Promise combinators accept already-created promises that start executing immediately.
      * All promises race simultaneously with no control over execution order or resource usage.
@@ -826,10 +836,12 @@ export interface DurableContext<TLogger extends DurableLogger = DurableLogger> {
      * Waits for the first promise to resolve successfully, ignoring rejections until all fail
      *
      * @remarks
-     * **Await the returned promise right away, in the context that created it.**
-     * The combinator claims its operation ID when it is called. Prefer `map()`
-     * or `parallel()` with `completionConfig` for completion policies,
-     * concurrency control and durability.
+     * **Await the returned promise right away.** The combinator claims its
+     * operation ID when it is called, like `step`. Prefer `map()` or
+     * `parallel()` with `completionConfig` for completion policies,
+     * concurrency control and durability. Only members that are durable
+     * operations replay their saved value. A plain promise is created again
+     * when the handler replays.
      *
      * **IMPORTANT**: Promises start executing immediately. Consider using `parallel()` with
      * `minSuccessful: 1` for durable racing. See the named overload for details.
@@ -842,10 +854,12 @@ export interface DurableContext<TLogger extends DurableLogger = DurableLogger> {
      * Returns the result of the first promise to settle (resolve or reject)
      *
      * @remarks
-     * **Await the returned promise right away, in the context that created it.**
-     * The combinator claims its operation ID when it is called. Prefer `map()`
-     * or `parallel()` with `completionConfig` for completion policies,
-     * concurrency control and durability.
+     * **Await the returned promise right away.** The combinator claims its
+     * operation ID when it is called, like `step`. Prefer `map()` or
+     * `parallel()` with `completionConfig` for completion policies,
+     * concurrency control and durability. Only members that are durable
+     * operations replay their saved value. A plain promise is created again
+     * when the handler replays.
      *
      * **IMPORTANT**: Promise combinators accept already-created promises that start executing immediately.
      * All promises race simultaneously with no control over execution.
@@ -881,10 +895,12 @@ export interface DurableContext<TLogger extends DurableLogger = DurableLogger> {
      * Returns the result of the first promise to settle (resolve or reject)
      *
      * @remarks
-     * **Await the returned promise right away, in the context that created it.**
-     * The combinator claims its operation ID when it is called. Prefer `map()`
-     * or `parallel()` with `completionConfig` for completion policies,
-     * concurrency control and durability.
+     * **Await the returned promise right away.** The combinator claims its
+     * operation ID when it is called, like `step`. Prefer `map()` or
+     * `parallel()` with `completionConfig` for completion policies,
+     * concurrency control and durability. Only members that are durable
+     * operations replay their saved value. A plain promise is created again
+     * when the handler replays.
      *
      * **IMPORTANT**: Promises start executing immediately. Use only for simple timeout patterns.
      * See the named overload for details.

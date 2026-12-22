@@ -140,7 +140,9 @@ describe("Promise Handler", () => {
         new DurablePromise(() => Promise.resolve(fast)),
       ]);
 
-      expect(checkpointed).toBe(1);
+      expect(checkpointed).toEqual({
+        __durablePromiseCombinatorWinnerIndex: 1,
+      });
       expect(result).toBe(fast);
       expect(result.format()).toBe("$1.00");
     });
@@ -158,7 +160,9 @@ describe("Promise Handler", () => {
         new DurablePromise(() => Promise.resolve(winner)),
       ]);
 
-      expect(checkpointed).toBe(1);
+      expect(checkpointed).toEqual({
+        __durablePromiseCombinatorWinnerIndex: 1,
+      });
       expect(result).toBe(winner);
       expect(result.format()).toBe("$1.00");
     });
@@ -323,6 +327,18 @@ describe("Promise Handler", () => {
 
       const result = await promiseHandler.any(promises);
       expect(result).toBe("success");
+    });
+  });
+
+  describe("checkpoint compatibility", () => {
+    it("returns a winner value checkpoint written by an older SDK", async () => {
+      mockRunInChildContext.mockResolvedValue("fast");
+
+      const result = await promiseHandler.race([
+        new DurablePromise(() => Promise.resolve("slow")),
+      ]);
+
+      expect(result).toBe("fast");
     });
   });
 
