@@ -18,11 +18,6 @@ import {
 import { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
 import { DurableInstrumentationPlugin } from "../../types/plugin";
 
-// A fake Serdes. The handler passes it to the real safeSerialize and
-// safeDeserialize, so the tests stub and assert on its methods.
-let fakeSerdes: { serialize: Mock; deserialize: Mock };
-const getFakeSerdes = () => fakeSerdes;
-
 describe("InvokeHandler - plugin hooks", () => {
   let mockContext: ExecutionContext;
   let mockCheckpoint: Checkpoint;
@@ -31,7 +26,6 @@ describe("InvokeHandler - plugin hooks", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    fakeSerdes = { serialize: vi.fn(), deserialize: vi.fn() };
     mockCreateStepId = vi.fn().mockReturnValue("test-step-1");
     mockCheckpoint = {
       checkpoint: vi.fn().mockResolvedValue(undefined),
@@ -54,8 +48,6 @@ describe("InvokeHandler - plugin hooks", () => {
       onOperationAttemptStart: vi.fn(),
       onOperationAttemptEnd: vi.fn(),
     };
-    fakeSerdes.serialize.mockResolvedValue('{"serialized":"data"}');
-    fakeSerdes.deserialize.mockResolvedValue({ result: "success" });
   });
 
   it("should call onOperationEnd on replay succeeded", async () => {
@@ -70,7 +62,6 @@ describe("InvokeHandler - plugin hooks", () => {
       mockCreateStepId,
       undefined,
       vi.fn(),
-      getFakeSerdes,
       mockPlugin,
     );
 
@@ -96,7 +87,6 @@ describe("InvokeHandler - plugin hooks", () => {
       mockCreateStepId,
       undefined,
       vi.fn(),
-      getFakeSerdes,
       mockPlugin,
     );
 
@@ -125,7 +115,6 @@ describe("InvokeHandler - plugin hooks", () => {
       mockCreateStepId,
       undefined,
       vi.fn(),
-      getFakeSerdes,
       mockPlugin,
     );
 
@@ -161,7 +150,6 @@ describe("InvokeHandler - plugin hooks", () => {
       mockCreateStepId,
       undefined,
       vi.fn(),
-      getFakeSerdes,
       mockPlugin,
     );
 
@@ -215,7 +203,6 @@ describe("InvokeHandler - plugin hooks", () => {
         mockCreateStepId,
         undefined,
         vi.fn(),
-        getFakeSerdes,
         mockPlugin,
       );
       const caught = await handler("test-function", {}).catch(
@@ -270,7 +257,6 @@ describe("InvokeHandler - plugin hooks", () => {
       mockCreateStepId,
       undefined,
       vi.fn(),
-      getFakeSerdes,
       {},
     );
 

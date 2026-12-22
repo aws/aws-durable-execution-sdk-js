@@ -64,8 +64,11 @@ export type AnySerdesDeserializer = Pick<AnySerdes, "deserialize">;
  */
 export interface SerdesConfig {
   /**
-   * Default serdes used for step, runInChildContext, invoke, and waitForCondition results.
+   * Default serdes used for step, runInChildContext, and waitForCondition results.
    * Falls back to the built-in JSON serdes if not provided.
+   *
+   * invoke does not use this default. Its payload and result are plain JSON
+   * unless `payloadSerdes` or `resultSerdes` is set on the invoke call.
    */
   defaultSerdes?: AnySerdes;
 

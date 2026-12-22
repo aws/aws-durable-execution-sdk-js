@@ -5,10 +5,17 @@ import { DurablePromise } from "../../types/durable-promise";
 import { OperationStatus } from "../../types/wire";
 import { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
 
-// A fake Serdes. The handler passes it to the real safeSerialize and
-// safeDeserialize, so the tests stub and assert on its methods.
+// A fake Serdes. invoke uses the module's defaultSerdes when no per-call
+// serdes is set, so the mock swaps it for this fake. The handler passes it to
+// the real safeSerialize and safeDeserialize, so the tests stub and assert on
+// its methods.
 let fakeSerdes: { serialize: Mock; deserialize: Mock };
-const getFakeSerdes = () => fakeSerdes;
+vi.mock("../../utils/serdes/serdes", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/serdes/serdes")>()),
+  get defaultSerdes() {
+    return fakeSerdes;
+  },
+}));
 
 describe("Invoke Handler Two-Phase Execution", () => {
   let mockContext: ExecutionContext;
@@ -53,7 +60,6 @@ describe("Invoke Handler Two-Phase Execution", () => {
       createStepId,
       undefined,
       undefined,
-      getFakeSerdes,
     );
 
     const invokePromise = invokeHandler("test-function", { input: "data" });
@@ -85,7 +91,6 @@ describe("Invoke Handler Two-Phase Execution", () => {
       createStepId,
       undefined,
       undefined,
-      getFakeSerdes,
     );
 
     const invokePromise = invokeHandler("test-function", { input: "data" });
@@ -111,7 +116,6 @@ describe("Invoke Handler Two-Phase Execution", () => {
       createStepId,
       undefined,
       undefined,
-      getFakeSerdes,
     );
 
     const invoke1 = invokeHandler("function1", { input: "data1" });
@@ -145,7 +149,6 @@ describe("Invoke Handler Two-Phase Execution", () => {
       createStepId,
       undefined,
       undefined,
-      getFakeSerdes,
     );
 
     const invokePromise = invokeHandler("test-function", { input: "data" });
@@ -177,7 +180,6 @@ describe("Invoke Handler Two-Phase Execution", () => {
       createStepId,
       undefined,
       undefined,
-      getFakeSerdes,
     );
 
     const invokePromise = invokeHandler("test-function", { input: "data" });
@@ -203,7 +205,6 @@ describe("Invoke Handler Two-Phase Execution", () => {
       createStepId,
       undefined,
       checkAndUpdateReplayMode,
-      getFakeSerdes,
     );
 
     const invokePromise = invokeHandler("test-function", { input: "data" });
@@ -236,7 +237,6 @@ describe("Invoke Handler Two-Phase Execution", () => {
       createStepId,
       undefined,
       undefined,
-      getFakeSerdes,
     );
 
     const invokePromise = invokeHandler("test-function", { input: "data" });
@@ -261,7 +261,6 @@ describe("Invoke Handler Two-Phase Execution", () => {
       createStepId,
       undefined,
       undefined,
-      getFakeSerdes,
     );
 
     const _invokePromise = invokeHandler("test-function", { input: "data" });

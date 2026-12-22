@@ -625,7 +625,6 @@ export class DurableContextImpl<Logger extends DurableLogger>
         this.stepIdSource(explicitId),
         this._parentId,
         this.replayModeChecker(explicitId),
-        () => this._defaultSerdes,
         this.durableExecution.plugin,
       );
       return invokeHandler<I, O>(

@@ -402,3 +402,46 @@ describe("invoke START propagation through the public SDK", () => {
     expect(service.starts[0]).toEqual(service.starts[1]);
   });
 });
+
+describe("invoke serdes through the public SDK", () => {
+  // A context default that wraps every value, as createFileSystemSerdes does.
+  const wrappingSerdes = {
+    serialize: async (value: unknown) =>
+      value === undefined ? undefined : JSON.stringify({ wrapped: value }),
+    deserialize: async (data: string | undefined) =>
+      data === undefined ? undefined : JSON.parse(data).wrapped,
+  };
+
+  it("sends plain JSON and reads a plain JSON result when the context sets defaultSerdes", async () => {
+    const service = new InvokeService();
+    const result = await service.run(
+      async (_: unknown, ctx: DurableContext) => {
+        ctx.configureSerdes({ defaultSerdes: wrappingSerdes });
+        return ctx.invoke("call", "callee:1", { input: "original" });
+      },
+    );
+    expect(service.starts).toHaveLength(1);
+    expect(service.starts[0].Payload).toBe('{"input":"original"}');
+    expect(result).toMatchObject({
+      Status: "SUCCEEDED",
+      Result: '{"input":"original"}',
+    });
+  });
+
+  it("still uses per-call payloadSerdes and resultSerdes", async () => {
+    const service = new InvokeService();
+    const result = await service.run(async (_: unknown, ctx: DurableContext) =>
+      ctx.invoke(
+        "call",
+        "callee:1",
+        { input: "original" },
+        { payloadSerdes: wrappingSerdes, resultSerdes: wrappingSerdes },
+      ),
+    );
+    expect(service.starts[0].Payload).toBe('{"wrapped":{"input":"original"}}');
+    expect(result).toMatchObject({
+      Status: "SUCCEEDED",
+      Result: '{"input":"original"}',
+    });
+  });
+});
