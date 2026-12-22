@@ -804,13 +804,23 @@ export class ConcurrencyController<Logger extends DurableLogger> {
           status: resultItems[item.index]?.status,
         }));
 
-      const buildCompletionStatus = (): CompletionStatus => ({
-        successCount,
-        failureCount,
-        completedCount,
-        totalCount: items.length,
-        items: buildItemStatuses(),
-      });
+      // The predicate runs about three times per item. Building the N-item
+      // snapshot on every call made a large batch O(N^2), even for a
+      // predicate that reads only the counts. So the snapshot is built on the
+      // first read of `items` and cached for that call.
+      const buildCompletionStatus = (): CompletionStatus => {
+        let itemStatuses: CompletionItemStatus[] | undefined;
+        return {
+          successCount,
+          failureCount,
+          completedCount,
+          totalCount: items.length,
+          get items(): readonly CompletionItemStatus[] {
+            itemStatuses ??= buildItemStatuses();
+            return itemStatuses;
+          },
+        };
+      };
 
       const shouldContinue = (): boolean => {
         const completion = config.completionConfig;

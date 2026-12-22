@@ -787,6 +787,72 @@ describe("ConcurrencyController", () => {
         }
       });
 
+      it("builds the items snapshot only when the predicate reads it", async () => {
+        const items = Array.from({ length: 50 }, (_, index) => ({
+          id: `item-${index}`,
+          data: index,
+          index,
+        }));
+        const mapSpy = vi.spyOn(items, "map");
+        mockParentContext.runInChildContext.mockImplementation(
+          () => new DurablePromise(async () => "ok"),
+        );
+        let predicateCalls = 0;
+
+        const result = await controller.executeItems(
+          items,
+          vi.fn(),
+          mockParentContext,
+          {
+            completionConfig: {
+              shouldComplete: ({ successCount, totalCount }) => {
+                predicateCalls++;
+                return successCount === totalCount
+                  ? completeBatch()
+                  : continueBatch();
+              },
+            },
+          },
+        );
+
+        expect(result.successCount).toBe(50);
+        expect(predicateCalls).toBeGreaterThan(100);
+        // Only the final completion reason builds a snapshot. The predicate
+        // calls that read only counts build none.
+        expect(mapSpy.mock.calls.length).toBeLessThanOrEqual(1);
+      });
+
+      it("gives the predicate a correct items snapshot when it reads it", async () => {
+        const items = [
+          { id: "item-0", data: "d0", index: 0, name: "a" },
+          { id: "item-1", data: "d1", index: 1, name: "b" },
+        ];
+        mockParentContext.runInChildContext
+          .mockResolvedValueOnce("result1")
+          .mockImplementation(
+            () => new DurablePromise(() => new Promise(() => {})),
+          );
+        const seen: unknown[] = [];
+
+        await controller.executeItems(items, vi.fn(), mockParentContext, {
+          completionConfig: {
+            shouldComplete: (status) => {
+              // Two reads in one call return the same snapshot.
+              expect(status.items).toBe(status.items);
+              seen.push(status.items.map((item) => ({ ...item })));
+              return status.successCount >= 1
+                ? completeBatch()
+                : continueBatch();
+            },
+          },
+        });
+
+        expect(seen).toContainEqual([
+          { index: 0, name: "a", status: BatchItemStatus.SUCCEEDED },
+          { index: 1, name: "b", status: BatchItemStatus.STARTED },
+        ]);
+      });
+
       it("should run all items when the predicate never completes early", async () => {
         const items = [
           { id: "item-0", data: "data1", index: 0 },
