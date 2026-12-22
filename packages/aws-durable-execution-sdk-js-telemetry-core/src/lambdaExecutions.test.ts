@@ -1067,6 +1067,24 @@ describe("buildOperations: retries and finished executions (#1118)", () => {
     expect(op).toMatchObject({ status: "INCOMPLETE", resultTruncated: true });
   });
 
+  it("clears the previous check's result and flag when the last check returns undefined", () => {
+    const [op] = buildOperations([
+      started(0),
+      truncatedCheck(1),
+      started(6),
+      {
+        EventType: "StepSucceeded",
+        Id: "s",
+        SubType: "WaitForCondition",
+        EventTimestamp: t(7),
+        StepSucceededDetails: { Result: {}, RetryDetails: undefined },
+      },
+    ]);
+    expect(op.status).toBe("SUCCEEDED");
+    expect(op.result).toBeUndefined();
+    expect(op.resultTruncated).toBeUndefined();
+  });
+
   it("clears the result's flag when a later result is complete", () => {
     const [op] = buildOperations([
       started(0),
