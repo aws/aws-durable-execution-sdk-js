@@ -561,6 +561,18 @@ export class CheckpointManager implements Checkpoint {
         return;
       }
 
+      // The same holds when the invocation was terminated while this batch was in flight, for
+      // example at the deadline. Resuming the callers would start more of the handler's code
+      // after the invocation ended, such as a step function whose START was just accepted. A
+      // batch with the execution's own terminal update is the exception, as in processBatch:
+      // the execution is finished, and that caller needs the answer.
+      if (
+        this.isTerminating &&
+        !batch.some((item) => item.data.Type === OperationType.EXECUTION)
+      ) {
+        return;
+      }
+
       batch.forEach((item) => {
         item.resolve();
       });

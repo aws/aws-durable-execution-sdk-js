@@ -161,20 +161,20 @@ describe("CheckpointManager", () => {
 
       const settled = vi.fn();
       void checkpointHandler.checkpoint("queued-step", {}).then(settled);
+      void inFlight.then(settled);
       checkpointHandler.dispose();
       finishCheckpoint({
         CheckpointToken: mockNewTaskToken,
         NewExecutionState: undefined,
       });
-      await inFlight;
-      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setTimeout(resolve, 20));
 
       expect(mockState.checkpoint).toHaveBeenCalledTimes(1);
       expect(checkpointHandler.getQueueStatus().queueLength).toBe(0);
       expect(settled).not.toHaveBeenCalled();
     });
 
-    it("should complete an in-flight forced checkpoint after disposal", async () => {
+    it("should send an in-flight forced checkpoint after disposal without resuming its caller", async () => {
       let finishCheckpoint!: (
         value: CheckpointDurableExecutionResponse,
       ) => void;
@@ -184,7 +184,8 @@ describe("CheckpointManager", () => {
             finishCheckpoint = resolve;
           }),
       );
-      const forced = checkpointHandler.forceCheckpoint();
+      const settled = vi.fn();
+      void checkpointHandler.forceCheckpoint().then(settled);
       await new Promise((resolve) => setImmediate(resolve));
       expect(mockState.checkpoint).toHaveBeenCalledTimes(1);
       expect(mockState.checkpoint.mock.calls[0][0].Updates).toEqual([]);
@@ -195,7 +196,8 @@ describe("CheckpointManager", () => {
         NewExecutionState: undefined,
       });
 
-      await expect(forced).resolves.toBeUndefined();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(settled).not.toHaveBeenCalled();
       expect(mockState.checkpoint).toHaveBeenCalledTimes(1);
     });
 
@@ -249,7 +251,9 @@ describe("CheckpointManager", () => {
         const settled = vi.fn();
         const queued = checkpointHandler.checkpoint("queued-step", {});
         void queued.then(settled, settled);
-        // Force waiters attached to the active request must survive either transition.
+        // The caller of the active request is not resumed after either transition.
+        const activeSettled = vi.fn();
+        void active.then(activeSettled, activeSettled);
         const forced = checkpointHandler.forceCheckpoint();
         const result = checkpointHandler.checkpointExecutionResult(
           "execution",
@@ -266,15 +270,16 @@ describe("CheckpointManager", () => {
           NewExecutionState: undefined,
         });
 
-        await expect(active).resolves.toBeUndefined();
-        await expect(forced).resolves.toBeUndefined();
         await drained;
         expect(checkpointHandler.getQueueStatus()).toEqual({
           queueLength: 0,
           isProcessing: false,
         });
+        expect(activeSettled).not.toHaveBeenCalled();
         if (transition === "termination") {
+          // The next batch carries the execution's result, so its callers are answered.
           await expect(queued).resolves.toBeUndefined();
+          await expect(forced).resolves.toBeUndefined();
           await expect(result).resolves.toBe("sent");
           expect(mockState.checkpoint).toHaveBeenCalledTimes(2);
           expect(mockState.checkpoint.mock.calls[1][0].Updates).toEqual([
@@ -884,8 +889,13 @@ describe("CheckpointManager", () => {
       // Resolve the ongoing checkpoint
       resolveCheckpoint!({ CheckpointToken: "new-token" });
 
-      // Ongoing checkpoint should complete normally
-      await expect(ongoingCheckpoint).resolves.toBeUndefined();
+      // The batch is accepted, but its caller is not resumed after the termination.
+      let ongoingResolved = false;
+      void ongoingCheckpoint.then(() => {
+        ongoingResolved = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(ongoingResolved).toBe(false);
 
       // New checkpoints should not resolve
       const newCheckpoint = checkpointHandler.checkpoint("new-step", {

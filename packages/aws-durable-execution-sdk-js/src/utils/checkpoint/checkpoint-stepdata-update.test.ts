@@ -193,6 +193,52 @@ describe("CheckpointManager - StepData Update", () => {
     expect(keyReads).toBe(0);
   });
 
+  describe("termination while a batch is in flight", () => {
+    const deferCheckpoint = (): { respond: () => void } => {
+      let respond: () => void = () => {};
+      mockState.checkpoint.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            respond = (): void => resolve({ CheckpointToken: "new-token" });
+          }),
+      );
+      return { respond: (): void => respond() };
+    };
+    const settle = (): Promise<void> =>
+      new Promise<void>((resolve) => setTimeout(resolve, 20));
+
+    it("leaves the caller of an accepted checkpoint unresolved", async () => {
+      const pending = deferCheckpoint();
+      let resumed = false;
+      void checkpointHandler
+        .checkpoint("step-1", { Action: "START", Type: OperationType.STEP })
+        .then(() => {
+          resumed = true;
+        });
+      await settle();
+
+      checkpointHandler.setTerminating();
+      pending.respond();
+      await settle();
+
+      expect(resumed).toBe(false);
+    });
+
+    it("still answers the execution result checkpoint as sent", async () => {
+      const pending = deferCheckpoint();
+      const outcome = checkpointHandler.checkpointExecutionResult("exec", {
+        Action: "SUCCEED",
+        Type: OperationType.EXECUTION,
+      });
+      await settle();
+
+      checkpointHandler.setTerminating();
+      pending.respond();
+
+      await expect(outcome).resolves.toBe("sent");
+    });
+  });
+
   it("should handle checkpoint response without newExecutionState", async () => {
     // Arrange
     const checkpointResponse: CheckpointDurableExecutionResponse = {
