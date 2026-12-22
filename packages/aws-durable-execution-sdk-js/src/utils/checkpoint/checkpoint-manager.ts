@@ -866,9 +866,16 @@ export class CheckpointManager implements Checkpoint {
       );
     }
 
-    // Resolve immediately if the step was completed already
+    // Resolve immediately if the step was completed already, or if the service already marked
+    // the retry READY. READY can arrive before this call, for example in a sibling's checkpoint
+    // response while a pause request was still in flight. A READY seen now is never a later
+    // "change", so waiting for one would never wake the step.
     const stepData = this.stepData[hashId(stepId)];
-    if (stepData?.Status && TERMINAL_STATUSES.includes(stepData.Status)) {
+    if (
+      stepData?.Status &&
+      (TERMINAL_STATUSES.includes(stepData.Status) ||
+        stepData.Status === OperationStatus.READY)
+    ) {
       return Promise.resolve();
     }
 

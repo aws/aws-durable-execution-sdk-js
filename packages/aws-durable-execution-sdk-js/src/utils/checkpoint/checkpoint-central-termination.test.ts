@@ -438,6 +438,39 @@ describe("CheckpointManager - Centralized Termination", () => {
     });
   });
 
+  describe("retry wait on a READY step", () => {
+    it("resolves at once without arming a poll timer", async () => {
+      const stepId = "step-1";
+      const hashed = hashId(stepId);
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.RETRY_WAITING,
+        {
+          metadata: {
+            stepId,
+            type: OperationType.STEP,
+            subType: OperationSubType.STEP,
+          },
+          endTimestamp: new Date(Date.now() + 5000),
+        },
+      );
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+      };
+      vi.clearAllTimers();
+
+      await expect(
+        checkpointManager.waitForRetryTimer(stepId),
+      ).resolves.toBeUndefined();
+
+      expect(vi.getTimerCount()).toBe(0);
+      expect(
+        checkpointManager.getAllOperations().get(stepId)?.resolver,
+      ).toBeUndefined();
+    });
+  });
+
   describe("retry poll backoff across waits", () => {
     it("starts every retry wait with a fresh poll count", async () => {
       const stepId = "step-1";
