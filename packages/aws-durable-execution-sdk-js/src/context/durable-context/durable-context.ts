@@ -30,6 +30,7 @@ import {
 import type { InternalDurableContext } from "../../types/internal-context";
 import type { Context } from "aws-lambda";
 import { CheckpointManager } from "../../utils/checkpoint/checkpoint-manager";
+import { TERMINAL_STATUSES } from "../../utils/operation/terminal-statuses";
 import { EventEmitter } from "events";
 import { createStepHandler } from "../../handlers/step-handler/step-handler";
 import { createInvokeHandler } from "../../handlers/invoke-handler/invoke-handler";
@@ -79,6 +80,10 @@ export interface DurableExecution {
     | ((error: Error, attemptCount: number) => RetryDecision)
     | undefined;
 }
+
+/** Whether a record has a final outcome that replay returns as is. */
+const isTerminal = (status: OperationStatus | undefined): boolean =>
+  status !== undefined && TERMINAL_STATUSES.includes(status);
 
 export const DURABLE_CONTEXT_BRAND = Symbol.for(
   "@aws/durable-execution-sdk-js/durable-context",
@@ -447,11 +452,9 @@ export class DurableContextImpl<Logger extends DurableLogger>
       // explicit-ID call.
       const pendingStepId = explicitId ?? this.peekStepId();
       const pendingStepData = this._executionContext.getStepData(pendingStepId);
-      if (
-        pendingStepData &&
-        pendingStepData.Status !== OperationStatus.SUCCEEDED &&
-        pendingStepData.Status !== OperationStatus.FAILED
-      ) {
+      // A terminal record (also TIMED_OUT or STOPPED) replays its outcome, so
+      // only an operation that was still running is parked.
+      if (pendingStepData && !isTerminal(pendingStepData.Status)) {
         return new Promise<never>(() => {}); // Non-resolving promise
       }
     }
