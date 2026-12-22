@@ -242,7 +242,9 @@ export class DurableContextImpl<Logger extends DurableLogger>
       return true;
     }
 
-    if (activeContext.contextId === "root") {
+    // This context's own mode changes when its replay ends. The mode that
+    // the active context recorded when it started does not.
+    if (activeContext.contextId === (this._stepPrefix ?? "root")) {
       return this.durableExecutionMode === DurableExecutionMode.ExecutionMode;
     }
 

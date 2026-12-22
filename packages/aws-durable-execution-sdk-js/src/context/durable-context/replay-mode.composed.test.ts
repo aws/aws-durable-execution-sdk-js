@@ -387,3 +387,44 @@ describe("root logs on replay", () => {
     expect(lines).toEqual(["final"]);
   });
 });
+
+describe("virtual child context logs on replay", () => {
+  const item = async (
+    context: DurableContext<DurableLogger>,
+  ): Promise<void> => {
+    await context.runInChildContext(
+      "item",
+      async (child) => {
+        child.logger.info("start");
+        await child.step("charge", async () => 1);
+        child.logger.info("mid");
+        await child.wait("hold", { seconds: 60 });
+        child.logger.info("end");
+      },
+      { virtualContext: true },
+    );
+  };
+  const itemRecords = [
+    op("1-1", OperationType.STEP, OperationStatus.SUCCEEDED, {
+      SubType: "Step",
+      Name: "charge",
+      StepDetails: { Result: "1" },
+    }),
+    op("1-2", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+      SubType: "Wait",
+      Name: "hold",
+    }),
+  ];
+
+  it("writes only the lines after the point where the earlier invocation stopped", async () => {
+    const lines = await replayRoot(itemRecords, item, ["1-2"]);
+
+    expect(lines).toEqual(["end"]);
+  });
+
+  it("writes no line again for a virtual context that finished earlier", async () => {
+    const lines = await replayRoot(itemRecords, item);
+
+    expect(lines).toEqual([]);
+  });
+});

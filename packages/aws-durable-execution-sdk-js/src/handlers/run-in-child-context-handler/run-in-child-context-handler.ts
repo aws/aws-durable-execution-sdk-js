@@ -44,6 +44,19 @@ import { hashId } from "../../utils/step-id-utils/step-id-utils";
 
 import { CHECKPOINT_SIZE_LIMIT_BYTES } from "../../utils/constants/constants";
 
+/**
+ * Whether a virtual child context ran in an earlier invocation. A virtual
+ * context has no record of its own, so this reads the record of its first
+ * operation.
+ *
+ * shortcut: a virtual context that ran no operation reads as new, so its
+ * lines repeat on replay; record the context itself if that case matters.
+ */
+export const hasVirtualContextRun = (
+  context: ExecutionContext,
+  entityId: string,
+): boolean => context.getStepData(`${entityId}-1`) !== undefined;
+
 export const determineChildReplayMode = (
   context: ExecutionContext,
   stepId: string,
@@ -51,7 +64,9 @@ export const determineChildReplayMode = (
   const stepData = context.getStepData(stepId);
 
   if (!stepData) {
-    return DurableExecutionMode.ExecutionMode;
+    return hasVirtualContextRun(context, stepId)
+      ? DurableExecutionMode.ReplayMode
+      : DurableExecutionMode.ExecutionMode;
   }
 
   if (
