@@ -17,7 +17,11 @@ import {
   type DurableLogger,
   NestingType,
 } from "../../types";
-import { OperationStatus } from "../../types/wire";
+import {
+  type Operation,
+  OperationStatus,
+  OperationType,
+} from "../../types/wire";
 import { log } from "../../utils/logger/logger";
 import type { Serdes } from "../../utils/serdes/serdes";
 import {
@@ -31,6 +35,40 @@ import {
 } from "../../errors/durable-error/durable-error";
 import { TerminationManager } from "../../termination-manager/termination-manager";
 import { TerminationReason } from "../../termination-manager/types";
+
+/**
+ * Whether an operation record is final for the replay probe. Replay re-drives
+ * a finished item in ReplaySucceededContext, so only SUCCEEDED and FAILED,
+ * which every handler returns from cache, count.
+ */
+const isFinalForReplay = (op: Operation): boolean =>
+  op.Status === OperationStatus.SUCCEEDED ||
+  op.Status === OperationStatus.FAILED;
+
+/**
+ * Whether an operation record is final on resume of a FLAT batch.
+ *
+ * SUCCEEDED and FAILED are final for every operation. A callback, invoke or
+ * wait also settles from a TIMED_OUT, STOPPED or CANCELLED record: its
+ * handler waits for a status change, which resolves at once for those
+ * statuses, and then returns or throws. A step or a nested child context in
+ * such a status runs again, so for them only SUCCEEDED and FAILED count.
+ */
+const isFinalForResume = (op: Operation): boolean => {
+  if (isFinalForReplay(op)) return true;
+  if (
+    op.Type === OperationType.CALLBACK ||
+    op.Type === OperationType.CHAINED_INVOKE ||
+    op.Type === OperationType.WAIT
+  ) {
+    return (
+      op.Status === OperationStatus.TIMED_OUT ||
+      op.Status === OperationStatus.STOPPED ||
+      op.Status === OperationStatus.CANCELLED
+    );
+  }
+  return false;
+};
 
 /**
  * Whether `failureCount` of `totalCount` items is more than
@@ -520,9 +558,10 @@ export class ConcurrencyController<Logger extends DurableLogger> {
   }
 
   /**
-   * Whether a virtual item finished, inferred from its own checkpointed
-   * operations. Used ONLY for summaries written before per-item statuses were
-   * recorded.
+   * Used for summaries written before per-item statuses were recorded, and for
+   * the resume path of a FLAT batch: a FLAT item has no context record, so its
+   * own operations are the only evidence that an earlier invocation finished
+   * it.
    *
    * A virtual (FLAT) item has no context checkpoint, so its operations are
    * probed directly. Probing only the first operation would be unsound: an item
@@ -542,6 +581,7 @@ export class ConcurrencyController<Logger extends DurableLogger> {
   private isVirtualItemTerminalByProbe(
     executionContext: ExecutionContext,
     childEntityId: string,
+    isFinal: (op: Operation) => boolean = isFinalForReplay,
   ): boolean {
     let found = false;
     for (let opIndex = 1; ; opIndex++) {
@@ -550,10 +590,7 @@ export class ConcurrencyController<Logger extends DurableLogger> {
         break;
       }
       found = true;
-      if (
-        op.Status !== OperationStatus.SUCCEEDED &&
-        op.Status !== OperationStatus.FAILED
-      ) {
+      if (!isFinal(op)) {
         return false;
       }
     }
@@ -807,6 +844,23 @@ export class ConcurrencyController<Logger extends DurableLogger> {
    * faster than a cached success. For example, `successCount === 1 &&
    * failureCount === 0` can see (0, 1) and then (1, 1) on resume, and never
    * complete.
+   *
+   * A FLAT item has no context record. Its terminal state comes from its own
+   * operations, walked by step id from 1 until the first missing id: an item
+   * whose recorded operations are all final counts as recorded. This has
+   * limits:
+   *
+   *  - An item that was still running, with its recorded operations final,
+   *    also counts as recorded. It runs again and finishes its remaining
+   *    operations, even when the outcome is already decided, so early
+   *    completion waits for it and its final outcome can change
+   *    completionReason or hasFailure.
+   *  - An item whose body creates no durable operation leaves nothing to
+   *    probe, so it is not recorded.
+   *  - A virtual context inside the item (a FLAT map or parallel, or a
+   *    virtual child context) writes no record at its own id, so the walk
+   *    stops there. An item whose first operation is such a context is not
+   *    recorded. Operations with explicit ids are not walked.
    */
   private async executeItemsConcurrently<T, R>(
     items: ConcurrentExecutionItem<T>[],
@@ -828,25 +882,33 @@ export class ConcurrencyController<Logger extends DurableLogger> {
     let successCount = 0;
     let failureCount = 0;
 
-    // Items whose child context already has a terminal record from an
-    // earlier invocation. Items start in index order, so item i is the child
-    // entity `${batchEntityId}-${i + 1}`, as in replayItems. A FLAT item has
-    // no context record, so it is not in this set.
+    // Items that already have a recorded outcome from an earlier invocation.
+    // Items start in index order, so item i is the child entity
+    // `${batchEntityId}-${i + 1}`, as in replayItems. A NESTED item has its own
+    // context record. A FLAT item has no context record, so its own operations
+    // are probed instead. An item with no recorded operation is left out: it
+    // never started, or its body created no durable operation and so left no
+    // trace.
     const recordedTerminal = new Set<number>();
     let lastRecorded = -1;
-    if (
-      batchEntityId !== undefined &&
-      executionContext !== undefined &&
-      config.nesting !== NestingType.FLAT
-    ) {
+    if (batchEntityId !== undefined && executionContext !== undefined) {
+      const flat = config.nesting === NestingType.FLAT;
       for (let i = 0; i < items.length; i++) {
-        const status = executionContext.getStepData(
-          `${batchEntityId}-${i + 1}`,
-        )?.Status;
-        if (
-          status === OperationStatus.SUCCEEDED ||
-          status === OperationStatus.FAILED
-        ) {
+        const childEntityId = `${batchEntityId}-${i + 1}`;
+        let recorded: boolean;
+        if (flat) {
+          recorded = this.isVirtualItemTerminalByProbe(
+            executionContext,
+            childEntityId,
+            isFinalForResume,
+          );
+        } else {
+          const status = executionContext.getStepData(childEntityId)?.Status;
+          recorded =
+            status === OperationStatus.SUCCEEDED ||
+            status === OperationStatus.FAILED;
+        }
+        if (recorded) {
           recordedTerminal.add(i);
           lastRecorded = i;
         }
