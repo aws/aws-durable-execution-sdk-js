@@ -399,7 +399,6 @@ describe("dag registration", () => {
           handles.push(d.step(`t${i}`, [], stepFn));
         }
         for (let i = 0; i < handles.length - 1; i++) {
-          // biome-ignore lint/style/noNonNullAssertion: both indexes are in range.
           handles[i]!.after(handles[i + 1]!);
         }
       }),
