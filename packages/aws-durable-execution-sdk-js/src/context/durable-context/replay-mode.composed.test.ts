@@ -175,4 +175,35 @@ describe("root logs on replay", () => {
 
     expect(lines).toEqual(["L3 after w1"]);
   });
+
+  it("stays in replay after an early pending callback while later operations have records", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CALLBACK, OperationStatus.STARTED, {
+          SubType: "Callback",
+          Name: "callback",
+          CallbackDetails: { CallbackId: "cb-1" },
+        }),
+        op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "before-wait",
+          StepDetails: { Result: "1" },
+        }),
+        op("3", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "wait",
+        }),
+      ],
+      async (context) => {
+        await context.createCallback<string>("callback");
+        context.logger.info("callback created");
+        await context.step("before-wait", async () => 2);
+        context.logger.info("before-wait done");
+        await context.wait("wait", { seconds: 1 });
+        context.logger.info("after wait");
+      },
+    );
+
+    expect(lines).toEqual(["after wait"]);
+  });
 });

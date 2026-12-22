@@ -14,6 +14,21 @@ export class ModeManagement {
     private setDurableExecutionMode: (mode: DurableExecutionMode) => void,
   ) {}
 
+  /**
+   * Runs after an operation whose record has not finished. A later operation
+   * can still have a record, for example a step that ran while a callback was
+   * pending. So replay ends only when the next operation has no record. An
+   * explicit-ID operation has no next counter ID to look at, so replay ends at
+   * the operation itself.
+   */
+  private leaveReplayAfterUnfinished(explicitId: string | undefined): void {
+    if (explicitId === undefined) {
+      this.checkAndUpdateReplayMode();
+    } else {
+      this.setDurableExecutionMode(DurableExecutionMode.ExecutionMode);
+    }
+  }
+
   withModeManagement<T>(
     operation: () => Promise<T>,
     explicitId?: string,
@@ -29,7 +44,7 @@ export class ModeManagement {
       return operation();
     } finally {
       if (shouldSwitchToExecutionMode) {
-        this.setDurableExecutionMode(DurableExecutionMode.ExecutionMode);
+        this.leaveReplayAfterUnfinished(explicitId);
       }
     }
   }
@@ -55,7 +70,7 @@ export class ModeManagement {
       return operation();
     } finally {
       if (shouldSwitchToExecutionMode) {
-        this.setDurableExecutionMode(DurableExecutionMode.ExecutionMode);
+        this.leaveReplayAfterUnfinished(explicitId);
       }
     }
   }
