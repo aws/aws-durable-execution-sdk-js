@@ -192,6 +192,13 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
       async function executeCheckLogic(): Promise<T> {
         stepData = context.getStepData(stepId);
 
+        // The checkpoint manager drops the checkpoints of an operation whose
+        // ancestor context finished, so no end hook can follow a start hook.
+        // Check per attempt: an ancestor can finish during a retry wait, and
+        // then the next attempt must not send a start hook either.
+        const hooks: DurableInstrumentationPlugin =
+          checkpoint.hasFinishedAncestor?.(stepId) ? {} : plugin;
+
         // Mark the operation EXECUTING before deserializing the current state.
         // Otherwise the invocation could suspend while an async deserializer
         // runs, before the check starts.
@@ -264,7 +271,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
           });
           const operationInfo = toOperationInfo(stepData);
           backfillOperationInfo(operationInfo, opInfo);
-          await plugin.onOperationStart?.({
+          await hooks.onOperationStart?.({
             ...opInfo,
             status: PluginOperationStatus.STARTED,
             isReplay: isRetryAttempt,
@@ -272,7 +279,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
         } else {
           const operationInfo = toOperationInfo(stepData);
           backfillOperationInfo(operationInfo, opInfo);
-          await plugin.onOperationStart?.({ ...operationInfo, isReplay: true });
+          await hooks.onOperationStart?.({ ...operationInfo, isReplay: true });
         }
 
         try {
@@ -287,15 +294,15 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
           const checkFunc = (): Promise<T> =>
             check(currentState, waitForConditionContext);
 
-          await plugin.onOperationAttemptStart?.(attemptInfo);
+          await hooks.onOperationAttemptStart?.(attemptInfo);
 
-          const wrapOperationAttemptFn = plugin.wrapOperationAttemptFn;
+          const wrapOperationAttemptFn = hooks.wrapOperationAttemptFn;
           const newState: T = (await runWithContext(
             stepId,
             parentId,
             wrapOperationAttemptFn
               ? (): CustomerFnResult =>
-                  wrapOperationAttemptFn.call(plugin, attemptInfo, checkFunc)
+                  wrapOperationAttemptFn.call(hooks, attemptInfo, checkFunc)
               : checkFunc,
             currentAttempt,
             DurableExecutionMode.ExecutionMode,
@@ -343,11 +350,11 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
               },
             );
             backfillOperationInfo(attemptEndInfo, opInfo);
-            await plugin.onOperationAttemptEnd?.({
+            await hooks.onOperationAttemptEnd?.({
               ...attemptEndInfo,
               startTimestamp: attemptEndInfo.endTimestamp,
             });
-            await plugin.onOperationEnd?.({
+            await hooks.onOperationEnd?.({
               ...attemptEndInfo,
               isReplay: false,
             });
@@ -388,7 +395,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
             },
           );
           backfillOperationInfo(attemptEndInfo, opInfo);
-          await plugin.onOperationAttemptEnd?.({
+          await hooks.onOperationAttemptEnd?.({
             ...attemptEndInfo,
             startTimestamp: attemptEndInfo.endTimestamp,
           });
@@ -432,11 +439,11 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
             },
           );
           backfillOperationInfo(attemptEndInfo, opInfo);
-          await plugin.onOperationAttemptEnd?.({
+          await hooks.onOperationAttemptEnd?.({
             ...attemptEndInfo,
             startTimestamp: attemptEndInfo.endTimestamp,
           });
-          await plugin.onOperationEnd?.({
+          await hooks.onOperationEnd?.({
             ...attemptEndInfo,
             isReplay: false,
             error: error instanceof Error ? error : new Error(String(error)),

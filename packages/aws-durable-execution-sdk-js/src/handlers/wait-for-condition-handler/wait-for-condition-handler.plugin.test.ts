@@ -250,6 +250,72 @@ describe("WaitForCondition Handler - plugin hooks", () => {
     expect(checkFunc).toHaveBeenCalled();
   });
 
+  it("should skip the hooks of a later attempt when an ancestor finishes during the retry wait", async () => {
+    (mockPlugin.wrapOperationAttemptFn as Mock).mockImplementation(
+      (_info: unknown, fn: () => unknown) => fn(),
+    );
+    mockPlugin.onOperationStart = vi.fn();
+    // Attempt 1 runs before the ancestor finishes, attempt 2 after it.
+    (mockCheckpoint as any).hasFinishedAncestor = vi
+      .fn()
+      .mockReturnValueOnce(false)
+      .mockReturnValue(true);
+    const handler = createWaitForConditionHandler(
+      mockContext,
+      mockCheckpoint,
+      createStepId,
+      createDefaultLogger(),
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+
+    await handler("my-condition", vi.fn().mockResolvedValue(1), {
+      waitStrategy: vi
+        .fn()
+        .mockReturnValueOnce({ shouldContinue: true, delay: { seconds: 1 } })
+        .mockReturnValue({ shouldContinue: false }),
+      initialState: 0,
+    });
+
+    expect(mockPlugin.onOperationStart).toHaveBeenCalledTimes(1);
+    expect(mockPlugin.onOperationAttemptStart).toHaveBeenCalledTimes(1);
+    expect(mockPlugin.onOperationAttemptEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("should not call plugin hooks when an ancestor context has finished", async () => {
+    (mockCheckpoint as any).hasFinishedAncestor = vi.fn().mockReturnValue(true);
+    mockPlugin.onOperationStart = vi.fn();
+    mockPlugin.onOperationEnd = vi.fn();
+
+    const handler = createWaitForConditionHandler(
+      mockContext,
+      mockCheckpoint,
+      createStepId,
+      createDefaultLogger(),
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+
+    const checkFunc: WaitForConditionCheckFunc<string, DurableLogger> = vi
+      .fn()
+      .mockResolvedValue("done");
+
+    await handler("my-condition", checkFunc, {
+      waitStrategy: () => ({ shouldContinue: false }),
+      initialState: "start",
+    });
+
+    expect(checkFunc).toHaveBeenCalledTimes(1);
+    expect(mockCheckpoint.hasFinishedAncestor).toHaveBeenCalledWith("step-1");
+    expect(mockPlugin.onOperationStart).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationAttemptStart).not.toHaveBeenCalled();
+    expect(mockPlugin.wrapOperationAttemptFn).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationAttemptEnd).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationEnd).not.toHaveBeenCalled();
+  });
+
   it("should not throw when plugin hooks are undefined", async () => {
     const emptyPlugin: DurableInstrumentationPlugin = {};
 

@@ -209,7 +209,7 @@ export class CheckpointManager implements Checkpoint {
    * Checks if any ancestor of the given stepId is finished
    * Only applies to operations that are descendants of run-in-child-context operations
    */
-  private hasFinishedAncestor(stepId: string): boolean {
+  hasFinishedAncestor(stepId: string): boolean {
     // Only use getParentId to avoid mixing hashed and original stepIds
     let currentParentId: string | undefined = this.getParentId(stepId);
 
