@@ -554,6 +554,81 @@ describe("createFileSystemSerdes with preview", () => {
     expect(envelope.preview).toEqual({ id: "abc" });
   });
 
+  it("builds the preview from the stored JSON, so toJSON-hidden fields stay hidden", async () => {
+    class Account {
+      constructor(
+        public id: string,
+        public passwordHash: string,
+      ) {}
+      toJSON() {
+        return { id: this.id };
+      }
+    }
+    const serdes = createFileSystemSerdes(BASE_PATH, {
+      generatePreview: (value) =>
+        buildPreview(value, { mode: PreviewMode.INCLUDE_ALL }),
+    });
+
+    const result = await serdes.serialize(
+      { account: new Account("a-1", "hash") },
+      mockContext,
+    );
+    const envelope = JSON.parse(result!);
+
+    expect(envelope.preview).toEqual({ account: { id: "a-1" } });
+  });
+
+  it("does not walk a cycle that toJSON hides", async () => {
+    const parent: Record<string, unknown> = { id: "root" };
+    const child = {
+      id: "child",
+      parent,
+      toJSON() {
+        return { id: this.id };
+      },
+    };
+    parent.children = [child];
+    const serdes = createFileSystemSerdes(BASE_PATH, {
+      generatePreview: (value) =>
+        buildPreview(value, {
+          mode: PreviewMode.EXCLUDE_ALL,
+          include: [{ name: "id" }],
+        }),
+    });
+
+    const result = await serdes.serialize(parent, mockContext);
+    const envelope = JSON.parse(result!);
+
+    expect(envelope.preview).toEqual({ id: "root", children: { id: "child" } });
+  });
+
+  it("OVERFLOW mode: builds the preview from the stored JSON", async () => {
+    class Secret {
+      constructor(
+        public id: string,
+        public token: string,
+      ) {}
+      toJSON() {
+        return { id: this.id };
+      }
+    }
+    const serdes = createFileSystemSerdes(BASE_PATH, {
+      storageMode: FileSystemSerdesMode.OVERFLOW,
+      generatePreview: (value) =>
+        buildPreview(value, { mode: PreviewMode.INCLUDE_ALL }),
+    });
+
+    const value = {
+      secret: new Secret("s-1", "tok"),
+      data: "x".repeat(256 * 1024),
+    };
+    const result = await serdes.serialize(value, mockContext);
+    const envelope = JSON.parse(result!);
+
+    expect(envelope).toHaveProperty("file");
+    expect(envelope.preview.secret).toEqual({ id: "s-1" });
+  });
+
   it("OVERFLOW mode: no preview for inline payloads", async () => {
     const serdes = createFileSystemSerdes(BASE_PATH, {
       storageMode: FileSystemSerdesMode.OVERFLOW,
