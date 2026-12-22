@@ -104,6 +104,11 @@ export class CheckpointManager implements Checkpoint {
   // Reverse index: hashed step ID → original operations-map key. Keeps
   // resolveWaitingOperation O(1) instead of hashing every tracked operation.
   private hashedIdIndex = new Map<string, string>();
+  // shouldTerminate runs on every lifecycle change. COMPLETED entries stay in the map for their
+  // metadata, so scanning the map would cost O(N) per change and O(N^2) per invocation. These
+  // track the only states it reads.
+  private executingCount = 0;
+  private waitingOps = new Set<OperationInfo>();
 
   // Termination check scheduled for the next event-loop turn
   private terminationImmediate: NodeJS.Immediate | null = null;
@@ -846,9 +851,12 @@ export class CheckpointManager implements Checkpoint {
       };
       this.operations.set(stepId, op);
       this.hashedIdIndex.set(hashId(stepId), stepId);
+      this.countState(op, 1);
     } else {
       // Update existing operation
+      this.countState(op, -1);
       op.state = state;
+      this.countState(op, 1);
       if (options?.endTimestamp !== undefined) {
         op.endTimestamp = options.endTimestamp;
       }
@@ -863,6 +871,16 @@ export class CheckpointManager implements Checkpoint {
     // Don't check for IDLE_NOT_AWAITED - operation might be awaited later or intentionally not awaited
     if (state !== OperationLifecycleState.IDLE_NOT_AWAITED) {
       this.checkAndTerminate();
+    }
+  }
+
+  /** Adds (`1`) or removes (`-1`) the operation's current state from the counters. */
+  private countState(op: OperationInfo, delta: 1 | -1): void {
+    if (op.state === OperationLifecycleState.EXECUTING) {
+      this.executingCount += delta;
+    } else if (isWaitingState(op.state)) {
+      if (delta === 1) this.waitingOps.add(op);
+      else this.waitingOps.delete(op);
     }
   }
 
@@ -1047,51 +1065,33 @@ export class CheckpointManager implements Checkpoint {
       return undefined;
     }
 
-    const allOps = Array.from(this.operations.values());
-
     // Rule 4: Can't terminate if any operation is EXECUTING
-    const hasExecuting = allOps.some(
-      (op) => op.state === OperationLifecycleState.EXECUTING,
-    );
-
-    if (hasExecuting) {
+    if (this.executingCount > 0) {
       return undefined;
     }
 
-    // Rule 5: Clean up operations whose ancestors are complete or pending completion
-    for (const op of allOps) {
-      if (
-        op.state === OperationLifecycleState.RETRY_WAITING ||
-        op.state === OperationLifecycleState.IDLE_NOT_AWAITED ||
-        op.state === OperationLifecycleState.IDLE_AWAITED
-      ) {
-        // Use the original stepId from metadata, not the potentially hashed op.stepId
-        const originalStepId = op.metadata.stepId;
-        if (this.hasFinishedAncestor(originalStepId)) {
-          log(
-            "🧹",
-            `Cleaning up operation with completed ancestor: ${originalStepId}`,
-          );
-          this.cleanupOperation(op.stepId);
-          this.operations.delete(op.stepId);
-          this.hashedIdIndex.delete(hashId(op.stepId));
-        }
+    // Rule 5: Clean up waiting operations whose ancestors are complete or pending completion
+    const waitingOps: OperationInfo[] = [];
+    for (const op of this.waitingOps) {
+      // Use the original stepId from metadata, not the potentially hashed op.stepId
+      const originalStepId = op.metadata.stepId;
+      if (this.hasFinishedAncestor(originalStepId)) {
+        log(
+          "🧹",
+          `Cleaning up operation with completed ancestor: ${originalStepId}`,
+        );
+        this.cleanupOperation(op.stepId);
+        this.operations.delete(op.stepId);
+        this.hashedIdIndex.delete(hashId(op.stepId));
+        this.waitingOps.delete(op);
+      } else {
+        waitingOps.push(op);
       }
     }
 
-    // Re-check operations after cleanup
-    const remainingOps = Array.from(this.operations.values());
-
     // Determine if we should terminate
-    const hasWaiting = remainingOps.some(
-      (op) =>
-        op.state === OperationLifecycleState.RETRY_WAITING ||
-        op.state === OperationLifecycleState.IDLE_NOT_AWAITED ||
-        op.state === OperationLifecycleState.IDLE_AWAITED,
-    );
-
-    if (hasWaiting) {
-      return this.determineTerminationReason(remainingOps);
+    if (waitingOps.length > 0) {
+      return this.determineTerminationReason(waitingOps);
     }
 
     return undefined;
@@ -1316,4 +1316,12 @@ export class CheckpointManager implements Checkpoint {
       }, nextDelay);
     }
   }
+}
+
+function isWaitingState(state: OperationLifecycleState): boolean {
+  return (
+    state === OperationLifecycleState.RETRY_WAITING ||
+    state === OperationLifecycleState.IDLE_NOT_AWAITED ||
+    state === OperationLifecycleState.IDLE_AWAITED
+  );
 }

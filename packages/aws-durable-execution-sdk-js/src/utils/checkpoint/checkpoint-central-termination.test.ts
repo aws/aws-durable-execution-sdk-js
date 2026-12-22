@@ -438,6 +438,81 @@ describe("CheckpointManager - Centralized Termination", () => {
     });
   });
 
+  describe("termination check cost", () => {
+    const meta = (stepId: string): any => ({
+      metadata: {
+        stepId,
+        type: OperationType.STEP,
+        subType: OperationSubType.STEP,
+      },
+    });
+
+    it("does not walk completed operations on each lifecycle change", () => {
+      for (let i = 0; i < 100; i++) {
+        checkpointManager.markOperationState(
+          `done-${i}`,
+          OperationLifecycleState.COMPLETED,
+          meta(`done-${i}`),
+        );
+      }
+      const values = vi.spyOn(
+        (checkpointManager as any).operations as Map<string, unknown>,
+        "values",
+      );
+
+      checkpointManager.markOperationState(
+        "next",
+        OperationLifecycleState.EXECUTING,
+        meta("next"),
+      );
+      checkpointManager.markOperationState(
+        "next",
+        OperationLifecycleState.COMPLETED,
+      );
+
+      expect(values).not.toHaveBeenCalled();
+    });
+
+    it("counts an operation that is marked EXECUTING again after COMPLETED", () => {
+      checkpointManager.markOperationState(
+        "wait-1",
+        OperationLifecycleState.IDLE_AWAITED,
+        {
+          metadata: {
+            stepId: "wait-1",
+            type: OperationType.WAIT,
+            subType: OperationSubType.WAIT,
+          },
+        },
+      );
+      checkpointManager.markOperationState(
+        "step-1",
+        OperationLifecycleState.EXECUTING,
+        meta("step-1"),
+      );
+      checkpointManager.markOperationState(
+        "step-1",
+        OperationLifecycleState.COMPLETED,
+      );
+      // completeAfter marks the same step EXECUTING again while it deserializes.
+      checkpointManager.markOperationState(
+        "step-1",
+        OperationLifecycleState.EXECUTING,
+      );
+      vi.advanceTimersByTime(200);
+      expect(mockTerminationManager.terminate).not.toHaveBeenCalled();
+
+      checkpointManager.markOperationState(
+        "step-1",
+        OperationLifecycleState.COMPLETED,
+      );
+      vi.advanceTimersByTime(200);
+      expect(mockTerminationManager.terminate).toHaveBeenCalledWith({
+        reason: TerminationReason.WAIT_SCHEDULED,
+      });
+    });
+  });
+
   describe("retry wait on a READY step", () => {
     it("resolves at once without arming a poll timer", async () => {
       const stepId = "step-1";
