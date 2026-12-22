@@ -209,18 +209,19 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
           },
         );
 
-        // Get current state
-        const checkpointData =
-          stepData?.Status === OperationStatus.STARTED ||
-          stepData?.Status === OperationStatus.READY
-            ? stepData.StepDetails?.Result
-            : undefined;
+        // Get current state. A previous attempt saved its state when the
+        // attempt count is 1 or more, even if the serialized state is empty
+        // or missing (for example "" or an undefined state).
+        const hasSavedState =
+          (stepData?.Status === OperationStatus.STARTED ||
+            stepData?.Status === OperationStatus.READY) &&
+          (stepData.StepDetails?.Attempt ?? 0) >= 1;
 
         let currentState: T;
-        if (checkpointData) {
+        if (hasSavedState) {
           currentState = await safeDeserialize(
             serdes,
-            checkpointData,
+            stepData?.StepDetails?.Result,
             stepId,
             name,
             context.terminationManager,
