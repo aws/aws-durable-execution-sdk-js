@@ -9,6 +9,7 @@ import {
   isErrorRetryable,
   resolveRetryableErrors,
 } from "../retry-common/retry-common";
+import { dropUndefined } from "../retry-common/drop-undefined";
 
 /**
  * Configuration options for creating a linear backoff retry strategy.
@@ -153,7 +154,7 @@ export const createLinearRetryStrategy = (
 
   const finalConfig: Required<LinearRetryStrategyConfig> = {
     ...DEFAULT_CONFIG,
-    ...config,
+    ...dropUndefined(config),
     retryableErrors,
     retryableErrorTypes,
   };

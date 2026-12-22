@@ -506,4 +506,83 @@ describe("createWaitStrategy", () => {
       expect(strategy(true, 1).shouldContinue).toBe(false);
     });
   });
+
+  describe("explicit undefined config values", () => {
+    it("keeps the default maxAttempts", () => {
+      const strategy = createWaitStrategy({
+        maxAttempts: undefined,
+        shouldContinuePolling: () => true,
+      });
+
+      expect(() => strategy("test", 59)).not.toThrow();
+      expect(() => strategy("test", 60)).toThrow(
+        "waitForCondition exceeded maximum attempts (60)",
+      );
+    });
+
+    it("keeps the default initialDelay", () => {
+      const strategy = createWaitStrategy({
+        initialDelay: undefined,
+        jitter: JitterStrategy.NONE,
+        shouldContinuePolling: () => true,
+      });
+
+      const decision = strategy("test", 1);
+      expect(decision).toEqual({
+        shouldContinue: true,
+        delay: { seconds: 5 },
+      });
+    });
+
+    it("keeps the default maxDelay", () => {
+      const strategy = createWaitStrategy({
+        initialDelay: { seconds: 100 },
+        maxDelay: undefined,
+        backoffRate: 4,
+        jitter: JitterStrategy.NONE,
+        shouldContinuePolling: () => true,
+      });
+
+      // 100 * 4 = 400 seconds, capped at the 300 second default maxDelay.
+      const decision = strategy("test", 2);
+      expect(decision).toEqual({
+        shouldContinue: true,
+        delay: { seconds: 300 },
+      });
+    });
+
+    it("keeps the default backoffRate", () => {
+      const strategy = createWaitStrategy({
+        initialDelay: { seconds: 10 },
+        backoffRate: undefined,
+        jitter: JitterStrategy.NONE,
+        shouldContinuePolling: () => true,
+      });
+
+      const decision = strategy("test", 2);
+      expect(decision).toEqual({
+        shouldContinue: true,
+        delay: { seconds: 15 },
+      });
+    });
+
+    it("keeps the default jitter", () => {
+      const random = vi.spyOn(Math, "random").mockReturnValue(0);
+      try {
+        const strategy = createWaitStrategy({
+          initialDelay: { seconds: 10 },
+          jitter: undefined,
+          shouldContinuePolling: () => true,
+        });
+
+        const decision = strategy("test", 1);
+        expect(decision).toEqual({
+          shouldContinue: true,
+          delay: { seconds: 1 },
+        });
+      } finally {
+        random.mockRestore();
+      }
+    });
+  });
 });

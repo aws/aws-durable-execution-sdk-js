@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createLinearRetryStrategy } from "./linear-retry-strategy";
 import { JitterStrategy } from "../../../types";
 
@@ -202,6 +202,78 @@ describe("createLinearRetryStrategy", () => {
       expect(strategy(new TimeoutError("timed out"), 1).shouldRetry).toBe(true);
       expect(strategy(new Error("Network failure"), 1).shouldRetry).toBe(true);
       expect(strategy(new Error("invalid input"), 1).shouldRetry).toBe(false);
+    });
+  });
+
+  describe("explicit undefined config values", () => {
+    const error = new Error("test");
+
+    it("keeps the default maxAttempts", () => {
+      const strategy = createLinearRetryStrategy({
+        maxAttempts: undefined,
+        jitter: JitterStrategy.NONE,
+      });
+
+      expect(strategy(error, 5).shouldRetry).toBe(true);
+      expect(strategy(error, 6)).toEqual({ shouldRetry: false });
+    });
+
+    it("keeps the default initialDelay", () => {
+      const strategy = createLinearRetryStrategy({
+        initialDelay: undefined,
+        jitter: JitterStrategy.NONE,
+      });
+
+      expect(strategy(error, 1)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 1 },
+      });
+    });
+
+    it("keeps the default increment", () => {
+      const strategy = createLinearRetryStrategy({
+        initialDelay: { seconds: 2 },
+        increment: undefined,
+        jitter: JitterStrategy.NONE,
+      });
+
+      expect(strategy(error, 2)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 3 },
+      });
+    });
+
+    it("keeps the default maxDelay", () => {
+      const strategy = createLinearRetryStrategy({
+        initialDelay: { seconds: 100 },
+        increment: { seconds: 300 },
+        maxDelay: undefined,
+        jitter: JitterStrategy.NONE,
+      });
+
+      // 100 + 300 = 400 seconds, capped at the 300 second default maxDelay.
+      expect(strategy(error, 2)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 300 },
+      });
+    });
+
+    it("keeps the default jitter", () => {
+      const random = vi.spyOn(Math, "random").mockReturnValue(0);
+      try {
+        const strategy = createLinearRetryStrategy({
+          initialDelay: { seconds: 10 },
+          increment: { seconds: 0 },
+          jitter: undefined,
+        });
+
+        expect(strategy(error, 1)).toEqual({
+          shouldRetry: true,
+          delay: { seconds: 1 },
+        });
+      } finally {
+        random.mockRestore();
+      }
     });
   });
 });

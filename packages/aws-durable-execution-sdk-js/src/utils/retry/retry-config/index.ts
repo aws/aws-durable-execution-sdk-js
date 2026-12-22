@@ -9,6 +9,7 @@ import {
   isErrorRetryable,
   resolveRetryableErrors,
 } from "../retry-common/retry-common";
+import { dropUndefined } from "../retry-common/drop-undefined";
 
 /**
  * Configuration options for creating a retry strategy
@@ -216,7 +217,7 @@ export const createRetryStrategy = (config: RetryStrategyConfig = {}) => {
 
   const finalConfig: Required<Omit<RetryStrategyConfig, "pauseEvery">> = {
     ...DEFAULT_CONFIG,
-    ...config,
+    ...dropUndefined(config),
     retryableErrors,
     retryableErrorTypes,
   };
