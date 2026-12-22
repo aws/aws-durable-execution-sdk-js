@@ -19,6 +19,7 @@ import {
 } from "../../types";
 import { OperationStatus } from "../../types/wire";
 import { log } from "../../utils/logger/logger";
+import type { Serdes } from "../../utils/serdes/serdes";
 import {
   BatchResultImpl,
   restoreBatchResult,
@@ -236,6 +237,29 @@ export class ConcurrencyController<Logger extends DurableLogger> {
           recordedCompletionReason =
             this.parseRecordedCompletionReason(summaryPayload);
           recordedItemStatuses = this.parseRecordedItemStatuses(summaryPayload);
+          // Under childOperationsDepth the payload is the FULL result written
+          // by the configured serdes, which need not be JSON (compressed,
+          // encrypted, or a pointer to external storage). JSON.parse then
+          // finds neither field, so the payload is read back through that
+          // serdes. A payload that is already a JSON batch record (an empty
+          // batch, or one whose fields failed validation) is not read again.
+          if (
+            recordedCompletionReason === undefined &&
+            recordedItemStatuses === undefined &&
+            config.serdes &&
+            !this.isJsonBatchRecord(summaryPayload)
+          ) {
+            const recorded = await this.deserializeRecordedResult(
+              config.serdes,
+              summaryPayload,
+              entityId,
+              executionContext.durableExecutionArn,
+            );
+            if (recorded) {
+              recordedCompletionReason = recorded.completionReason;
+              recordedItemStatuses = recorded.itemStatuses;
+            }
+          }
           log("📊", "Recovered completion reason from summary:", {
             recordedCompletionReason,
             hasRecordedItemStatuses: recordedItemStatuses !== undefined,
@@ -384,6 +408,77 @@ export class ConcurrencyController<Logger extends DurableLogger> {
     }
 
     return undefined;
+  }
+
+  /**
+   * Whether the payload is a JSON object with a field the SDK writes for a
+   * batch: the summary's `completionReason` or `itemStatuses`, or a full
+   * result's `all`. Such a payload was not written by a non-JSON serdes.
+   */
+  private isJsonBatchRecord(payload: string): boolean {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      return false;
+    }
+    return (
+      !!parsed &&
+      typeof parsed === "object" &&
+      (Object.hasOwn(parsed, "completionReason") ||
+        Object.hasOwn(parsed, "itemStatuses") ||
+        Object.hasOwn(parsed, "all"))
+    );
+  }
+
+  /**
+   * Reads the completion reason and per-item markers from a full BatchResult
+   * that the configured batch serdes wrote. Returns undefined when the serdes
+   * cannot read the payload or it holds no non-empty `all` array (for example
+   * a legacy free-form summary), so replay falls back as before.
+   */
+  private async deserializeRecordedResult<R>(
+    serdes: Serdes<BatchResult<R>>,
+    payload: string,
+    entityId: string,
+    durableExecutionArn: string,
+  ): Promise<
+    | {
+        completionReason: CompletionReason | undefined;
+        itemStatuses: string | undefined;
+      }
+    | undefined
+  > {
+    let value: unknown;
+    try {
+      value = await serdes.deserialize(payload, {
+        entityId,
+        durableExecutionArn,
+      });
+    } catch {
+      log("⚠️", "Could not deserialize batch result for completion reason");
+      return undefined;
+    }
+    if (!value || typeof value !== "object") {
+      return undefined;
+    }
+    const record = value as { all?: unknown; completionReason?: unknown };
+    // An empty `all` is not trusted. A serdes built on restoreBatchResult
+    // returns an empty ALL_COMPLETED result for a payload it does not
+    // recognise, such as a custom summary. A batch with no started item
+    // re-infers the same reason anyway.
+    if (!Array.isArray(record.all) || record.all.length === 0) {
+      return undefined;
+    }
+    const reason = record.completionReason;
+    return {
+      completionReason:
+        typeof reason === "string" &&
+        Object.hasOwn(VALID_COMPLETION_REASONS, reason)
+          ? (reason as CompletionReason)
+          : undefined,
+      itemStatuses: this.encodeStatusesFromBatchItems(record.all),
+    };
   }
 
   /**
