@@ -428,11 +428,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
     // checkpoint instead of peeking the counter.
     const pendingStepId = explicitId ?? this.peekStepId();
     const stepData = this._executionContext.getStepData(pendingStepId);
-    const wasNotFinished = !!(
-      stepData &&
-      stepData.Status !== OperationStatus.SUCCEEDED &&
-      stepData.Status !== OperationStatus.FAILED
-    );
+    const wasNotFinished = !!stepData && !isTerminal(stepData.Status);
     return wasInReplayMode && wasNotFinished;
   }
 
