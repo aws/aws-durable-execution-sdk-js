@@ -80,6 +80,15 @@ export const createCallback = (
     // Phase 1: Setup and checkpoint
     let isCompleted = false;
 
+    // Replay can end at the await of a callback that ended between
+    // invocations: the previous invocation stopped there. It cannot end at
+    // creation, because the code before the await already ran.
+    const checkReplayAtAwait = (): void => {
+      if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
+        checkAndUpdateReplayMode();
+      }
+    };
+
     const phase1Promise = (async (): Promise<void> => {
       log("📞", "Callback phase 1:", { stepId, name });
 
@@ -100,7 +109,6 @@ export const createCallback = (
       // Check if already completed
       if (stepData?.Status === OperationStatus.SUCCEEDED) {
         log("⏭️", "Callback already completed:", { stepId });
-        checkAndUpdateReplayMode();
 
         checkpoint.markOperationState(
           stepId,
@@ -135,7 +143,6 @@ export const createCallback = (
         stepData?.Status === OperationStatus.TIMED_OUT
       ) {
         log("❌", "Callback already failed:", { stepId });
-        checkAndUpdateReplayMode();
 
         checkpoint.markOperationState(
           stepId,
@@ -245,9 +252,10 @@ export const createCallback = (
               ),
           );
 
-          const resolvedPromise = new DurablePromise(
-            async (): Promise<T> => deserializedResult as T,
-          );
+          const resolvedPromise = new DurablePromise(async (): Promise<T> => {
+            checkReplayAtAwait();
+            return deserializedResult as T;
+          });
 
           return [resolvedPromise, callbackData.CallbackId];
         }
@@ -282,6 +290,7 @@ export const createCallback = (
             : new CallbackExternalError("Callback failed");
 
         const rejectedPromise = new DurablePromise(async (): Promise<T> => {
+          checkReplayAtAwait();
           throw callbackError;
         });
         return [rejectedPromise, callbackData.CallbackId];

@@ -197,6 +197,11 @@ describe("Invoke Handler Two-Phase Execution", () => {
       ChainedInvokeDetails: { Result: '{"result":"data"}' },
     });
 
+    // The invoke ended between invocations, so replay can end at its await.
+    (mockContext.isOperationUpdatedBetweenInvocation as Mock).mockReturnValue(
+      true,
+    );
+
     const invokeHandler = createInvokeHandler(
       mockContext,
       mockCheckpoint,
@@ -215,10 +220,12 @@ describe("Invoke Handler Two-Phase Execution", () => {
       OperationLifecycleState.COMPLETED,
       expect.any(Object),
     );
-    expect(checkAndUpdateReplayMode).toHaveBeenCalled();
+    // Replay ends at the await, not at creation.
+    expect(checkAndUpdateReplayMode).not.toHaveBeenCalled();
 
     await invokePromise;
 
+    expect(checkAndUpdateReplayMode).toHaveBeenCalledTimes(1);
     expect(mockCheckpoint.checkpoint).not.toHaveBeenCalled();
   });
 

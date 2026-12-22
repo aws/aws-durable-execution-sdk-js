@@ -29,6 +29,7 @@ const op = (
 const replayRoot = async (
   records: Op[],
   fn: (context: DurableContext<DurableLogger>) => Promise<unknown>,
+  updatedIds: string[] = [],
 ): Promise<string[]> => {
   const lines: string[] = [];
   const record = (message: unknown): void => {
@@ -37,6 +38,7 @@ const replayRoot = async (
   const { context } = createTestDurableContext({
     durableExecutionMode: DurableExecutionMode.ReplayMode,
     existingOperations: records as never,
+    updatedOperationIds: updatedIds.map((id) => hashId(id)),
   });
   context.configureLogger({
     customLogger: { info: record, warn: record, error: record, debug: record },
@@ -171,6 +173,7 @@ describe("root logs on replay", () => {
         await context.wait("w1", { seconds: 1 });
         context.logger.info("L3 after w1");
       },
+      ["2"],
     );
 
     expect(lines).toEqual(["L3 after w1"]);
@@ -202,8 +205,131 @@ describe("root logs on replay", () => {
         await context.wait("wait", { seconds: 1 });
         context.logger.info("after wait");
       },
+      ["3"],
     );
 
     expect(lines).toEqual(["after wait"]);
+  });
+
+  it("does not repeat lines between a finished callback's creation and its await", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
+          SubType: "Callback",
+          Name: "approval",
+          CallbackDetails: { CallbackId: "cb-1", Result: "ok" },
+        }),
+      ],
+      async (context) => {
+        const [approval] = await context.createCallback<string>("approval");
+        context.logger.info("approval requested");
+        await approval;
+        context.logger.info("final");
+      },
+      ["1"],
+    );
+
+    expect(lines).toEqual(["final"]);
+  });
+
+  it("does not repeat lines between a finished wait's creation and its await", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "w",
+        }),
+      ],
+      async (context) => {
+        const wait = context.wait("w", { seconds: 5 });
+        context.logger.info("x");
+        await wait;
+        context.logger.info("y");
+      },
+      ["1"],
+    );
+
+    expect(lines).toEqual(["y"]);
+  });
+
+  it("does not repeat lines between a finished invoke's creation and its await", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CHAINED_INVOKE, OperationStatus.SUCCEEDED, {
+          SubType: "ChainedInvoke",
+          Name: "call",
+          ChainedInvokeDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const call = context.invoke("call", "target-fn", {});
+        context.logger.info("x");
+        await call;
+        context.logger.info("y");
+      },
+      ["1"],
+    );
+
+    expect(lines).toEqual(["y"]);
+  });
+
+  it("ends replay at the await of a wait that finished between invocations", async () => {
+    // Invocation 1: the wait was pending, the step ran, "x" was logged, and
+    // the invocation stopped at `await wait`. So "y" and "z" are new.
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "w",
+        }),
+        op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "s",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const wait = context.wait("w", { seconds: 5 });
+        const step = context.step("s", async () => 1);
+        context.logger.info("x");
+        await wait;
+        context.logger.info("y");
+        await step;
+        context.logger.info("z");
+      },
+      ["1"],
+    );
+
+    expect(lines).toEqual(["y", "z"]);
+  });
+
+  it("stays in replay at the await of a wait that finished inside the earlier invocation", async () => {
+    // Invocation 1: the wait finished while it ran, so it logged "x" and "y"
+    // and stopped at `await approval`. Only "z" is new.
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "w",
+        }),
+        op("2", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
+          SubType: "Callback",
+          Name: "approval",
+          CallbackDetails: { CallbackId: "cb-1", Result: "ok" },
+        }),
+      ],
+      async (context) => {
+        const wait = context.wait("w", { seconds: 1 });
+        const [approval] = await context.createCallback<string>("approval");
+        context.logger.info("x");
+        await wait;
+        context.logger.info("y");
+        await approval;
+        context.logger.info("z");
+      },
+      ["2"],
+    );
+
+    expect(lines).toEqual(["z"]);
   });
 });

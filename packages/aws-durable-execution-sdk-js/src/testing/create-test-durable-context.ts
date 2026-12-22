@@ -48,6 +48,8 @@ export function createTestDurableContext(options?: {
   stepPrefix?: string;
   durableExecutionMode?: DurableExecutionMode;
   existingOperations?: Operation[];
+  /** Hashed IDs of the operations that changed between invocations. */
+  updatedOperationIds?: string[];
   lambdaContext?: Partial<Context>;
   plugin?: Partial<DurableExecution["plugin"]>;
 }): {
@@ -81,8 +83,8 @@ export function createTestDurableContext(options?: {
     getStepData(stepId: string): Operation | undefined {
       return getStepDataUtil(stepData, stepId);
     },
-    isOperationUpdatedBetweenInvocation(): boolean {
-      return false;
+    isOperationUpdatedBetweenInvocation(hashedOperationId: string): boolean {
+      return options?.updatedOperationIds?.includes(hashedOperationId) ?? false;
     },
     requestId: "mock-request-id",
     getRemainingTimeMs: (): number => Infinity,

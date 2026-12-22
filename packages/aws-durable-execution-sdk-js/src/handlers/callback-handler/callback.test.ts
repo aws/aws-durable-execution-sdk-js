@@ -70,6 +70,11 @@ describe("Callback Handler", () => {
         (mockContext as any)._stepData[hashedStepId],
       );
 
+      // The callback ended between invocations, so replay can end at its await.
+      (mockContext.isOperationUpdatedBetweenInvocation as Mock).mockReturnValue(
+        true,
+      );
+
       const handler = createCallback(
         mockContext,
         mockCheckpoint,

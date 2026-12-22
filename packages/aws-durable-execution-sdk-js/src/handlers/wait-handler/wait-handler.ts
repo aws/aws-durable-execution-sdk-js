@@ -80,7 +80,6 @@ export const createWaitHandler = (
       // Check if already completed
       if (stepData?.Status === OperationStatus.SUCCEEDED) {
         log("⏭️", "Wait already completed:", { stepId });
-        checkAndUpdateReplayMode?.();
 
         // Mark as completed
         checkpoint.markOperationState(
@@ -163,8 +162,14 @@ export const createWaitHandler = (
       // Wait for phase 1
       await phase1Promise;
 
-      // If already completed in phase 1, skip phase 2
+      // If already completed in phase 1, skip phase 2.
       if (isCompleted) {
+        // Replay can end at the await of a wait that ended between
+        // invocations: the previous invocation stopped there. It cannot end at
+        // creation, because the code before the await already ran.
+        if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
+          checkAndUpdateReplayMode?.();
+        }
         return;
       }
 

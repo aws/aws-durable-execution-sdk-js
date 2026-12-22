@@ -136,7 +136,6 @@ export const createInvokeHandler = (
       // Check if already completed
       if (stepData?.Status === OperationStatus.SUCCEEDED) {
         log("⏭️", "Invoke already completed:", { stepId });
-        checkAndUpdateReplayMode?.();
 
         checkpoint.markOperationState(
           stepId,
@@ -172,7 +171,6 @@ export const createInvokeHandler = (
         stepData?.Status === OperationStatus.STOPPED
       ) {
         log("❌", "Invoke already failed:", { stepId });
-        checkAndUpdateReplayMode?.();
 
         checkpoint.markOperationState(
           stepId,
@@ -273,6 +271,12 @@ export const createInvokeHandler = (
       await phase1Promise;
 
       if (isCompleted) {
+        // Replay can end at the await of an invoke that ended between
+        // invocations: the previous invocation stopped there. It cannot end at
+        // creation, because the code before the await already ran.
+        if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
+          checkAndUpdateReplayMode?.();
+        }
         const stepData = context.getStepData(stepId);
 
         if (stepData?.Status === OperationStatus.SUCCEEDED) {
