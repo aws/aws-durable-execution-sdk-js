@@ -20,7 +20,10 @@ import {
 import { validateReplayConsistency } from "../../utils/replay-validation/replay-validation";
 import { durationToSeconds } from "../../utils/duration/duration";
 import { createCallbackPromise } from "./callback-promise";
-import type { DurableInstrumentationPlugin } from "../../types/plugin";
+import {
+  type DurableInstrumentationPlugin,
+  PluginOperationStatus,
+} from "../../types/plugin";
 import {
   backfillOperationInfo,
   toOperationInfo,
@@ -83,7 +86,7 @@ export const createCallback = (
     const phase1Promise = (async (): Promise<void> => {
       log("📞", "Callback phase 1:", { stepId, name });
 
-      let stepData = context.getStepData(stepId);
+      const stepData = context.getStepData(stepId);
 
       // Validate replay consistency
       validateReplayConsistency(
@@ -166,7 +169,7 @@ export const createCallback = (
 
       // Start callback if not already started
       if (!stepData) {
-        await checkpoint.checkpoint(stepId, {
+        const startCheckpoint = checkpoint.checkpoint(stepId, {
           Id: stepId,
           ParentId: parentId,
           Action: "START",
@@ -182,12 +185,14 @@ export const createCallback = (
               : undefined,
           },
         });
-
-        // Refresh stepData after checkpoint
-        stepData = context.getStepData(stepId);
-        const operationInfo = toOperationInfo(stepData);
-        backfillOperationInfo(operationInfo, opInfo);
-        await plugin.onOperationStart?.({ ...operationInfo, isReplay: false });
+        // Called before the START reply, so the start time a plugin records
+        // does not include the round trip.
+        await plugin.onOperationStart?.({
+          ...opInfo,
+          status: PluginOperationStatus.STARTED,
+          isReplay: false,
+        });
+        await startCheckpoint;
       } else {
         const operationInfo = toOperationInfo(stepData);
         backfillOperationInfo(operationInfo, opInfo);

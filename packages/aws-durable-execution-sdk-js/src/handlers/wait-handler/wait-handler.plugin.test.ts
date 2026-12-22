@@ -70,12 +70,36 @@ describe("Wait Handler - plugin hooks", () => {
     );
   });
 
+  it("should call onOperationStart before the START checkpoint returns", async () => {
+    // START never returns, so the hook must not wait for it.
+    (mockCheckpoint.checkpoint as Mock).mockReturnValue(new Promise(() => {}));
+    const handler = createWaitHandler(
+      mockContext,
+      mockCheckpoint,
+      createStepId,
+      undefined,
+      vi.fn(),
+      mockPlugin,
+    );
+
+    void handler("test-wait", { seconds: 1 });
+
+    await vi.waitFor(() =>
+      expect(mockPlugin.onOperationStart).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "test-wait",
+          status: "STARTED",
+          isReplay: false,
+        }),
+      ),
+    );
+  });
+
   it("should call onOperationEnd on phase 2 succeeded", async () => {
     // Phase 1: not completed, checkpoint START
     // Phase 2: waitForStatusChange resolves, then SUCCEEDED
     (mockContext.getStepData as Mock)
       .mockReturnValueOnce(null) // phase 1 initial check
-      .mockReturnValueOnce(null) // after checkpoint (inside !stepData branch)
       .mockReturnValueOnce(null) // refresh stepData after checkpoint
       .mockReturnValueOnce({
         // phase 2 after waitForStatusChange

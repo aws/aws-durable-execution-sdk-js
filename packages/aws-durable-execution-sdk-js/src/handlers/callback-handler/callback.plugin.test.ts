@@ -141,6 +141,33 @@ describe("Callback Handler - plugin hooks", () => {
     );
   });
 
+  it("should call onOperationStart before the START checkpoint returns", async () => {
+    (mockContext.getStepData as Mock).mockReturnValue(undefined);
+    // START never returns, so the hook must not wait for it.
+    (mockCheckpoint.checkpoint as Mock).mockReturnValue(new Promise(() => {}));
+    const handler = createCallback(
+      mockContext,
+      mockCheckpoint,
+      createStepId,
+      checkAndUpdateReplayMode,
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+
+    void handler<string>("new-callback");
+
+    await vi.waitFor(() =>
+      expect(mockPlugin.onOperationStart).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "new-callback",
+          status: "STARTED",
+          isReplay: false,
+        }),
+      ),
+    );
+  });
+
   it("should call onOperationStart for new callback (phase 1 start)", async () => {
     (mockContext.getStepData as Mock).mockReturnValueOnce(null);
 

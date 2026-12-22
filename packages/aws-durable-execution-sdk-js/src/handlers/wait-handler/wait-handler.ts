@@ -14,7 +14,10 @@ import type { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
 import { validateReplayConsistency } from "../../utils/replay-validation/replay-validation";
 import { durationToSeconds } from "../../utils/duration/duration";
 import { DurablePromise } from "../../types/durable-promise";
-import type { DurableInstrumentationPlugin } from "../../types/plugin";
+import {
+  type DurableInstrumentationPlugin,
+  PluginOperationStatus,
+} from "../../types/plugin";
 import {
   backfillOperationInfo,
   toOperationInfo,
@@ -112,7 +115,7 @@ export const createWaitHandler = (
 
       // Start wait if not already started
       if (!stepData) {
-        await checkpoint.checkpoint(stepId, {
+        const startCheckpoint = checkpoint.checkpoint(stepId, {
           Id: stepId,
           ParentId: parentId,
           Action: OperationAction.START,
@@ -123,10 +126,14 @@ export const createWaitHandler = (
             WaitSeconds: actualSeconds,
           },
         });
-        stepData = context.getStepData(stepId);
-        const operationInfo = toOperationInfo(stepData);
-        backfillOperationInfo(operationInfo, opInfo);
-        await plugin.onOperationStart?.({ ...operationInfo, isReplay: false });
+        // Called before the START reply, so the start time a plugin records
+        // does not include the round trip.
+        await plugin.onOperationStart?.({
+          ...opInfo,
+          status: PluginOperationStatus.STARTED,
+          isReplay: false,
+        });
+        await startCheckpoint;
       } else {
         const operationInfo = toOperationInfo(stepData);
         backfillOperationInfo(operationInfo, opInfo);

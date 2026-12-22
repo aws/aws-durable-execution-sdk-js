@@ -271,6 +271,38 @@ describe("Step Handler - plugin hooks", () => {
     expect(result).toBe("result");
   });
 
+  it("should call onOperationStart before the AtMostOnce START checkpoint returns", async () => {
+    mockPlugin.onOperationStart = vi.fn();
+    // START never returns, so the hook must not wait for it.
+    (mockCheckpoint.checkpoint as Mock).mockReturnValue(new Promise(() => {}));
+    const stepHandler = createStepHandler(
+      mockContext,
+      mockCheckpoint,
+      mockParentContext,
+      createStepId,
+      createDefaultLogger(),
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+    const stepFn = vi.fn();
+
+    void stepHandler("charge", stepFn, {
+      semantics: StepSemantics.AtMostOnce,
+    });
+
+    await vi.waitFor(() =>
+      expect(mockPlugin.onOperationStart).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "charge",
+          status: "STARTED",
+          isReplay: false,
+        }),
+      ),
+    );
+    expect(stepFn).not.toHaveBeenCalled();
+  });
+
   describe("interrupted AtMostOnce step on replay", () => {
     const interruptedStep = (): void => {
       (mockContext.getStepData as Mock).mockReturnValue({

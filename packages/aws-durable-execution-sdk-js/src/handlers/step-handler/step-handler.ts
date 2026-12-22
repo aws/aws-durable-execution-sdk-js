@@ -298,7 +298,8 @@ export const createStepHandler = <Logger extends DurableLogger>(
           checkpoint.hasFinishedAncestor?.(stepId) ? {} : plugin;
         if (stepData?.Status !== OperationStatus.STARTED) {
           if (semantics === StepSemantics.AtMostOnce) {
-            await checkpoint.checkpoint(stepId, {
+            const isRetryAttempt = (stepData?.StepDetails?.Attempt || 0) >= 1;
+            const startCheckpoint = checkpoint.checkpoint(stepId, {
               Id: stepId,
               ParentId: parentId,
               Action: OperationAction.START,
@@ -306,14 +307,15 @@ export const createStepHandler = <Logger extends DurableLogger>(
               Type: OperationType.STEP,
               Name: name,
             });
-            stepData = context.getStepData(stepId);
-            const operationInfo = toOperationInfo(stepData);
-            backfillOperationInfo(operationInfo, opInfo);
-            const isRetryAttempt = (stepData?.StepDetails?.Attempt || 0) >= 1;
+            // Called before the START reply, like the other step semantics, so
+            // the start time a plugin records does not include the round trip.
             await hooks.onOperationStart?.({
-              ...operationInfo,
+              ...opInfo,
+              status: PluginOperationStatus.STARTED,
               isReplay: isRetryAttempt,
             });
+            await startCheckpoint;
+            stepData = context.getStepData(stepId);
           } else {
             const isRetryAttempt = (stepData?.StepDetails?.Attempt || 0) >= 1;
             // Not awaited on purpose. checkpoint() does not reject: a failed batch terminates the invocation.
