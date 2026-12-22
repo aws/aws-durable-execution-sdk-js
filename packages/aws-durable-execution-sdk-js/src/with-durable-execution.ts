@@ -54,8 +54,9 @@ import {
   PluginInvocationStatus,
 } from "./types/plugin";
 
-// Lambda response size limit is 6MB
-const LAMBDA_RESPONSE_SIZE_LIMIT = 6 * 1024 * 1024 - 50; // 6MB in bytes, minus 50 bytes for envelope
+// Lambda synchronous response size limit (6 MB). It is compared against the
+// whole serialized response envelope, so no envelope allowance is subtracted.
+const LAMBDA_RESPONSE_SIZE_LIMIT = 6 * 1024 * 1024;
 
 async function runHandler<
   Input,
@@ -419,10 +420,16 @@ async function runHandler<
         }
 
         log("✅", "Returning normal completion response");
-        // Stringify the result once to avoid multiple JSON.stringify calls
+        // Stringify the result once to avoid multiple JSON.stringify calls.
+        // The runtime serializes the response envelope again, so measure that
+        // final envelope rather than the result string.
         const serializedResult = JSON.stringify(result);
+        const serializedResponse = JSON.stringify({
+          Status: InvocationStatus.SUCCEEDED,
+          Result: serializedResult,
+        });
         const serializedSize = new TextEncoder().encode(
-          serializedResult,
+          serializedResponse,
         ).length;
 
         // Check if the response size exceeds the Lambda limit

@@ -614,6 +614,44 @@ describe("withDurableExecution", () => {
     });
   }, 30000);
 
+  it("should checkpoint when the final response envelope exceeds the Lambda limit", async () => {
+    // The result itself fits under the limit, but the runtime serializes it
+    // again inside the response envelope. The extra escaping pushes the
+    // response over 6 MB.
+    const result = Array.from({ length: 70_000 }, (_, i) => ({
+      orderId: `order-${String(i).padStart(7, "0")}`,
+      customer: `customer-${i % 5000}`,
+      status: "SHIPPED",
+      total: i * 1.25,
+    }));
+    const serializedResult = JSON.stringify(result);
+    const responseEnvelope = JSON.stringify({
+      Status: InvocationStatus.SUCCEEDED,
+      Result: serializedResult,
+    });
+    expect(new TextEncoder().encode(serializedResult).length).toBeLessThan(
+      6 * 1024 * 1024,
+    );
+    expect(new TextEncoder().encode(responseEnvelope).length).toBeGreaterThan(
+      6 * 1024 * 1024,
+    );
+
+    const mockHandler = vi.fn().mockResolvedValue(result);
+    mockTerminationManager.getTerminationPromise.mockReturnValue(
+      new Promise(() => {}),
+    );
+
+    const response = await withDurableExecution(mockHandler)(
+      mockEvent,
+      mockContext,
+    );
+
+    expect(response).toEqual({
+      Status: InvocationStatus.SUCCEEDED,
+      Result: "",
+    });
+  }, 30000);
+
   it("should checkpoint large results that exceed Lambda response size limit with large unicode characters", async () => {
     // Setup - Create a large result that exceeds 6MB
     const largeResult = { data: "\u{FFFF}".repeat(2 * 1024 * 1024) }; // 6MB of byte length, but only 2MB in length
