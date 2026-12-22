@@ -37,10 +37,18 @@ export function reserveStartsAt(
     : Date.now() + remaining - INVOCATION_RESERVE_MS;
 }
 
+/** The longest delay that `AbortSignal.timeout` and Node timers accept. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 /**
  * Returns how long the next call may run: at most `capMs`, and never past
  * `hardDeadline`. Throws the result of `onExpired` when less than
  * {@link MIN_CALL_MS} remains before `hardDeadline`.
+ *
+ * The result is a whole number of milliseconds that `AbortSignal.timeout`
+ * accepts. `AbortSignal.timeout` throws for a fractional delay, and Node turns
+ * a delay of 2^31 ms or more into 1 ms. A compute can report either as its
+ * remaining time. So the result is rounded down and capped at 2^31 - 1 ms.
  */
 export function callBudgetMs(
   hardDeadline: number | undefined,
@@ -48,13 +56,17 @@ export function callBudgetMs(
   onExpired: () => Error,
 ): number {
   if (hardDeadline === undefined) {
-    return capMs;
+    return timerDelay(capMs);
   }
   const left = hardDeadline - Date.now();
   if (left < MIN_CALL_MS) {
     throw onExpired();
   }
-  return Math.min(capMs, left);
+  return timerDelay(Math.min(capMs, left));
+}
+
+function timerDelay(ms: number): number {
+  return Math.max(0, Math.min(Math.floor(ms), MAX_TIMER_MS));
 }
 
 /**
