@@ -142,6 +142,7 @@ export const defaultSerdes: Serdes<any> = {
  * - Private fields (#field) cannot be serialized
  * - Getters/setters are not preserved
  * - Nested class instances lose their prototype
+ * - A saved null is returned as null, not as a class instance
  *
  * For classes with Date properties, use createClassSerdesWithDates instead.
  *
@@ -159,10 +160,15 @@ export function createClassSerdes<T extends object>(
     deserialize: async (
       data: string | undefined,
       _context: SerdesContext,
-    ): Promise<T | undefined> =>
-      data !== undefined
-        ? Object.assign(new cls(), JSON.parse(data))
-        : undefined,
+    ): Promise<T | undefined> => {
+      if (data === undefined) return undefined;
+      const parsed = JSON.parse(data) as T | null;
+      if (parsed === null) {
+        // A saved null is a value, not a class instance.
+        return null as unknown as T;
+      }
+      return Object.assign(new cls(), parsed);
+    },
   };
 }
 
@@ -216,6 +222,7 @@ export function createClassSerdes<T extends object>(
  * - Private fields (#field) cannot be serialized
  * - Getters/setters are not preserved
  * - Nested class instances lose their prototype
+ * - A saved null is returned as null, not as a class instance
  *
  * @beta
  */
@@ -237,7 +244,11 @@ export function createClassSerdesWithDates<T extends object>(
         return undefined;
       }
 
-      const parsed = JSON.parse(data);
+      const parsed = JSON.parse(data) as T | null;
+      if (parsed === null) {
+        // A saved null is a value, not a class instance.
+        return null as unknown as T;
+      }
       const instance = new cls();
 
       // Copy all properties from parsed object to the new instance

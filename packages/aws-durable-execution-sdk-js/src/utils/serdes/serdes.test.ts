@@ -119,6 +119,20 @@ describe("Serdes", () => {
       expect(deserialized?.getFullName()).toBe("-0");
     });
 
+    it("returns null for a saved null", async () => {
+      const testSerdes = createClassSerdes(TestClass);
+      const serialized = await testSerdes.serialize(
+        null as unknown as TestClass,
+        mockContext,
+      );
+      expect(serialized).toBe("null");
+      const deserialized = await testSerdes.deserialize(
+        serialized,
+        mockContext,
+      );
+      expect(deserialized).toBeNull();
+    });
+
     it("should handle undefined class instance", async () => {
       const testSerdes = createClassSerdes(TestClass);
       const serialized = await testSerdes.serialize(undefined, mockContext);
@@ -245,6 +259,14 @@ describe("Serdes", () => {
       expect(deserialized).toBeInstanceOf(ClassWithDate);
       expect(deserialized?.createdAt).toBeInstanceOf(Date);
       // Should not throw an error for non-existent property
+    });
+
+    it("returns null for a saved null", async () => {
+      const dateSerdes = createClassSerdesWithDates(ClassWithDate, [
+        "createdAt",
+      ]);
+      const deserialized = await dateSerdes.deserialize("null", mockContext);
+      expect(deserialized).toBeNull();
     });
 
     it("should handle undefined date", async () => {
