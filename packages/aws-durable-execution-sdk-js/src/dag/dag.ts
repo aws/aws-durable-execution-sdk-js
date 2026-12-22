@@ -79,7 +79,12 @@ export function dag<
         childContext as unknown as InternalDurableContext<TLogger>;
       // biome-ignore lint/style/noNonNullAssertion: runInChildContext sets the child step prefix to its entity ID.
       const dagId = internalChild._getStepPrefix()!;
-      const dagContext = new DagContextImpl(internalChild, dagId, config);
+      const dagContext = new DagContextImpl(
+        internalChild,
+        dagId,
+        config,
+        (error) => internalChild._failExecution(error),
+      );
       try {
         const result = register(dagContext);
         if (isThenable(result)) {
@@ -89,8 +94,12 @@ export function dag<
         dagContext.close();
       }
 
-      dagContext.validate();
-      throw new DagNotImplementedError();
+      try {
+        dagContext.validate();
+        throw new DagNotImplementedError();
+      } finally {
+        dagContext.end();
+      }
     },
     {
       subType: OperationSubType.DAG,

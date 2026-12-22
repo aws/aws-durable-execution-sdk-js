@@ -342,6 +342,112 @@ describe("dag registration", () => {
     expect(dagContext.registration.tasks).toHaveLength(1);
   });
 
+  it("rejects a task name that cannot be converted to a string", async () => {
+    const { context } = make();
+    const name = Object.create(null) as string;
+
+    const error = await rejectionOf(
+      dag(context, "null-prototype-name", (d) => {
+        d.step(name, [], stepFn);
+      }),
+    );
+
+    expect(error).toBeInstanceOf(DagInvalidTaskNameError);
+    expect(error.message).toContain("of type object");
+  });
+
+  it("rejects a trigger rule that cannot be converted to a string", async () => {
+    const { context } = make();
+    const rule = Object.create(null) as TriggerRule;
+
+    const error = await rejectionOf(
+      dag(context, "null-prototype-rule", (d) => {
+        d.step("a", [], stepFn).triggerRule(rule);
+      }),
+    );
+
+    expect(error).toBeInstanceOf(DagInvalidTriggerRuleError);
+    expect(error.message).toContain("of type object");
+  });
+
+  it("visits each task once in a chain of diamonds", async () => {
+    const { context } = make();
+
+    // Each diamond doubles the number of paths. Without the visited check,
+    // 30 diamonds mean about 2^30 visits.
+    await expectDagNotImplemented(
+      dag(context, "diamonds", (d) => {
+        let top: AnyTaskHandle = d.step("top0", [], stepFn);
+        for (let i = 0; i < 30; i++) {
+          const left = d.step(`left${i}`, [top], stepFn);
+          const right = d.step(`right${i}`, [top], stepFn);
+          top = d.step(`top${i + 1}`, [left, right], stepFn);
+        }
+      }),
+    );
+  }, 10_000);
+
+  it("validates a deep valid chain without overflowing the call stack", async () => {
+    const { context } = make();
+
+    await expectDagNotImplemented(
+      dag(context, "deep", (d) => {
+        // All handles exist before any edge, so the first search from t0
+        // walks the whole chain.
+        const handles: AnyTaskHandle[] = [];
+        for (let i = 0; i < 20000; i++) {
+          handles.push(d.step(`t${i}`, [], stepFn));
+        }
+        for (let i = 0; i < handles.length - 1; i++) {
+          // biome-ignore lint/style/noNonNullAssertion: both indexes are in range.
+          handles[i]!.after(handles[i + 1]!);
+        }
+      }),
+    );
+  });
+
+  it.each([
+    [
+      "map item",
+      async (
+        context: ReturnType<typeof make>["context"],
+        register: (d: DagContext) => void,
+      ) => {
+        await context.map("m", [1], async (child) => {
+          await dag(child, "d", register).catch(() => undefined);
+        });
+      },
+    ],
+    [
+      "parallel branch",
+      async (
+        context: ReturnType<typeof make>["context"],
+        register: (d: DagContext) => void,
+      ) => {
+        await context.parallel("p", [
+          async (branch) => {
+            await dag(branch, "d", register).catch(() => undefined);
+          },
+        ]);
+      },
+    ],
+  ])("uses the unhashed logical chain for a DAG in a %s", async (_, run) => {
+    const { context, checkpoint } = make();
+    let taskId: string | undefined;
+
+    await run(context, (d) => {
+      const handle = d.step("a", [], stepFn);
+      taskId = (handle as unknown as { task: { taskId: string } }).task.taskId;
+    });
+
+    // The container is 1, its item or branch is 1-1, and the DAG is 1-1-1.
+    expect(taskId).toBe("1-1-1-DAG_NODE_T_a");
+    const dagStart = checkpointCalls(checkpoint).find(
+      ([, data]) => data.SubType === OperationSubType.DAG,
+    );
+    expect(dagStart?.[0]).toBe("1-1-1");
+  });
+
   it("accepts a valid 100-character task name", async () => {
     const { context } = make();
     const name = "a".repeat(100);
@@ -446,6 +552,33 @@ describe("dag registration", () => {
       DagRegistrationClosedError,
     );
     expect(() => dagContext.validate()).toThrow(DagRegistrationClosedError);
+  });
+
+  it("fails the execution for a late call only after the DAG ends", () => {
+    const { context } = make();
+    const internal = context as unknown as InternalDurableContext;
+    const failExecution = vi.fn();
+    const dagContext = new DagContextImpl(
+      internal,
+      "1",
+      undefined,
+      failExecution,
+    );
+
+    dagContext.close();
+    expect(() => dagContext.step("closed", [], stepFn)).toThrow(
+      DagRegistrationClosedError,
+    );
+    expect(failExecution).not.toHaveBeenCalled();
+
+    dagContext.end();
+    expect(() => dagContext.step("ended", [], stepFn)).toThrow(
+      DagRegistrationClosedError,
+    );
+    expect(failExecution).toHaveBeenCalledTimes(1);
+    expect(failExecution.mock.calls[0]?.[0]).toBeInstanceOf(
+      DagRegistrationClosedError,
+    );
   });
 
   it("raises a caught registration error before a later cycle", async () => {

@@ -145,6 +145,12 @@ export interface InternalDurableContext<
   _getStepPrefix(): string | undefined;
 
   /**
+   * Fails the execution with an error that the caller cannot catch. The
+   * invocation answers FAILED with this error.
+   */
+  _failExecution(error: Error): void;
+
+  /**
    * `waitForCallback` variant that runs its native wait-for-callback child
    * context under a caller-supplied logical ID.
    */

@@ -58,6 +58,7 @@ import type {
   DurableLoggingContext,
 } from "../../types/durable-logger";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
+import { TerminationReason } from "../../termination-manager/types";
 import {
   type SerdesConfig,
   defaultSerdes,
@@ -319,6 +320,19 @@ export class DurableContextImpl<Logger extends DurableLogger>
    */
   _getStepPrefix(): string | undefined {
     return this._stepPrefix;
+  }
+
+  /**
+   * Fails the execution with an error that the caller cannot catch.
+   *
+   * @internal
+   */
+  _failExecution(error: Error): void {
+    this._executionContext.terminationManager.terminate({
+      reason: TerminationReason.CONTEXT_VALIDATION_ERROR,
+      message: error.message,
+      error,
+    });
   }
 
   /**
