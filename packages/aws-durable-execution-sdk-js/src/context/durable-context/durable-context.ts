@@ -566,6 +566,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
         this._signal,
         this.durableExecution.defaultStepSemantics,
         this.durableExecution.defaultRetryStrategy,
+        this.replayModeChecker(explicitId),
       );
 
       return stepHandler(nameOrFn, fnOrOptions, maybeOptions);
@@ -1050,6 +1051,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
         () => this._defaultSerdes,
         this.durableExecution.plugin,
         explicitId !== undefined,
+        this.replayModeChecker(explicitId),
       );
 
       return typeof nameOrCheckFunc === "string" ||

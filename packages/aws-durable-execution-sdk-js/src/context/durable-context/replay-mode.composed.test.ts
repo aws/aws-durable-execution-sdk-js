@@ -472,3 +472,93 @@ describe("root logs after a final status other than success or failure", () => {
     );
   });
 });
+
+describe("root logs after an operation that resumes in this invocation", () => {
+  const laterStep = op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+    SubType: "Step",
+    Name: "b",
+    StepDetails: { Result: "2" },
+  });
+
+  it("ends replay at the await of a step that retries now", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.STEP, OperationStatus.PENDING, {
+          SubType: "Step",
+          Name: "a",
+          StepDetails: { Attempt: 1 },
+        }),
+        laterStep,
+      ],
+      async (context) => {
+        const a = context.step("a", async () => 1);
+        const b = context.step("b", async () => 2);
+        await a;
+        await b;
+        context.logger.info("after both");
+      },
+    );
+
+    expect(lines).toEqual(["after both"]);
+  });
+
+  it("ends replay at the await of a waitForCondition that retries now", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.STEP, OperationStatus.PENDING, {
+          SubType: "WaitForCondition",
+          Name: "a",
+          StepDetails: { Attempt: 1 },
+        }),
+        laterStep,
+      ],
+      async (context) => {
+        const a = context.waitForCondition(
+          "a",
+          async (state: number) => state,
+          {
+            initialState: 0,
+            waitStrategy: () => ({ shouldContinue: false }),
+          },
+        );
+        const b = context.step("b", async () => 2);
+        await a;
+        await b;
+        context.logger.info("after both");
+      },
+    );
+
+    expect(lines).toEqual(["after both"]);
+  });
+
+  it("stays in replay at the await of a step that finished in the earlier invocation", async () => {
+    // Invocation 1 ran the step, logged "x" and "y", and stopped at
+    // `await approval`. Only "z" is new.
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "s",
+          StepDetails: { Result: "1" },
+        }),
+        op("2", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
+          SubType: "Callback",
+          Name: "approval",
+          CallbackDetails: { CallbackId: "cb-1", Result: "ok" },
+        }),
+      ],
+      async (context) => {
+        const step = context.step("s", async () => 1);
+        const [approval] = await context.createCallback<string>("approval");
+        context.logger.info("x");
+        await step;
+        context.logger.info("y");
+        await approval;
+        context.logger.info("z");
+      },
+      ["2"],
+    );
+
+    expect(lines).toEqual(["z"]);
+  });
+});
