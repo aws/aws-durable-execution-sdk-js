@@ -439,6 +439,26 @@ describe("CheckpointManager - Centralized Termination", () => {
   });
 
   describe("termination check cost", () => {
+    it("removes a waiting operation from the counter set when its ancestor finished", () => {
+      checkpointManager.markOperationState(
+        "1-2-3",
+        OperationLifecycleState.IDLE_AWAITED,
+        {
+          metadata: {
+            stepId: "1-2-3",
+            type: OperationType.STEP,
+            subType: OperationSubType.WAIT,
+            parentId: "1-2",
+          },
+        },
+      );
+      checkpointManager.markAncestorFinished("1-2");
+
+      (checkpointManager as any).shouldTerminate();
+
+      expect((checkpointManager as any).waitingOps.size).toBe(0);
+    });
+
     const meta = (stepId: string): any => ({
       metadata: {
         stepId,

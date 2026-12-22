@@ -566,11 +566,8 @@ export class CheckpointManager implements Checkpoint {
         return;
       }
 
-      // The same holds when the invocation was terminated while this batch was in flight, for
-      // example at the deadline. Resuming the callers would start more of the handler's code
-      // after the invocation ended, such as a step function whose START was just accepted. A
-      // batch with the execution's own terminal update is the exception, as in processBatch:
-      // the execution is finished, and that caller needs the answer.
+      // Terminated while this batch was in flight: leave its callers unresolved, as for new
+      // checkpoints. A batch carrying the execution's own terminal update is the exception.
       if (
         this.isTerminating &&
         !batch.some((item) => item.data.Type === OperationType.EXECUTION)
@@ -896,10 +893,8 @@ export class CheckpointManager implements Checkpoint {
       );
     }
 
-    // Resolve immediately if the step was completed already, or if the service already marked
-    // the retry READY. READY can arrive before this call, for example in a sibling's checkpoint
-    // response while a pause request was still in flight. A READY seen now is never a later
-    // "change", so waiting for one would never wake the step.
+    // Resolve at once if the step already completed, or is already READY: a READY seen now is
+    // not a later "change", so waiting for one would never wake the step.
     const stepData = this.stepData[hashId(stepId)];
     if (
       stepData?.Status &&
@@ -952,7 +947,8 @@ export class CheckpointManager implements Checkpoint {
       return;
     }
 
-    // Transition IDLE_NOT_AWAITED → IDLE_AWAITED
+    // Transition IDLE_NOT_AWAITED → IDLE_AWAITED. Both are waiting states, so the counter
+    // set already contains the operation.
     if (op.state === OperationLifecycleState.IDLE_NOT_AWAITED) {
       op.state = OperationLifecycleState.IDLE_AWAITED;
       log("📍", `Operation marked as awaited: ${stepId}`);
