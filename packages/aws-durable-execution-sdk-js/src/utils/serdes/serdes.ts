@@ -260,16 +260,20 @@ export function createClassSerdesWithDates<T extends object>(
         // split() always returns at least one item.
         const lastKey = parents.pop() as string;
         let obj: Record<string, unknown> = instance as Record<string, unknown>;
+        let reachedPathEnd = true;
 
         // Navigate to parent of target property
         for (const key of parents) {
           const next = obj[key];
-          if (!next || typeof next !== "object") break;
+          if (!next || typeof next !== "object") {
+            reachedPathEnd = false;
+            break;
+          }
           obj = next as Record<string, unknown>;
         }
 
-        // Convert to Date if path exists
-        if (obj[lastKey]) {
+        // Convert to Date only when the full path exists
+        if (reachedPathEnd && obj[lastKey]) {
           obj[lastKey] = new Date(obj[lastKey] as string);
         }
       }

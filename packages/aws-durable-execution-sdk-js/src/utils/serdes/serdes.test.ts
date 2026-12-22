@@ -269,6 +269,43 @@ describe("Serdes", () => {
       expect(deserialized).toBeNull();
     });
 
+    it("does not convert a same-named field on an ancestor when the path stops early", async () => {
+      class Article {
+        publishedAt = "draft";
+        metadata: { publishedAt?: Date } | null = null;
+      }
+      const dateSerdes = createClassSerdesWithDates(Article, [
+        "metadata.publishedAt",
+      ]);
+      const deserialized = await dateSerdes.deserialize(
+        JSON.stringify({ publishedAt: "draft", metadata: null }),
+        mockContext,
+      );
+      expect(deserialized?.publishedAt).toBe("draft");
+      expect(deserialized?.metadata).toBeNull();
+    });
+
+    it("converts a nested date when the full path exists", async () => {
+      class Article {
+        publishedAt = "draft";
+        metadata: { publishedAt?: Date } | null = null;
+      }
+      const dateSerdes = createClassSerdesWithDates(Article, [
+        "metadata.publishedAt",
+      ]);
+      const iso = "2026-01-02T03:04:05.000Z";
+      const deserialized = await dateSerdes.deserialize(
+        JSON.stringify({
+          publishedAt: "draft",
+          metadata: { publishedAt: iso },
+        }),
+        mockContext,
+      );
+      expect(deserialized?.publishedAt).toBe("draft");
+      expect(deserialized?.metadata?.publishedAt).toBeInstanceOf(Date);
+      expect(deserialized?.metadata?.publishedAt?.toISOString()).toBe(iso);
+    });
+
     it("should handle undefined date", async () => {
       const dateSerdes = createClassSerdesWithDates(ClassWithDate, [
         "createdAt",
