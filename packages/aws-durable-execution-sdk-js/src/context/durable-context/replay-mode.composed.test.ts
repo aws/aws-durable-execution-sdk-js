@@ -428,3 +428,47 @@ describe("virtual child context logs on replay", () => {
     expect(lines).toEqual([]);
   });
 });
+
+describe("root logs after a final status other than success or failure", () => {
+  it.each([
+    [OperationType.CALLBACK, OperationStatus.STOPPED],
+    [OperationType.CALLBACK, OperationStatus.CANCELLED],
+    [OperationType.WAIT, OperationStatus.CANCELLED],
+    [OperationType.CHAINED_INVOKE, OperationStatus.CANCELLED],
+  ])("ends replay at the await of a %s that is %s", async (type, status) => {
+    const lines = await replayRoot(
+      [
+        op("1", type, status, {
+          SubType:
+            type === OperationType.CALLBACK
+              ? "Callback"
+              : type === OperationType.WAIT
+                ? "Wait"
+                : "ChainedInvoke",
+          Name: "op",
+          CallbackDetails: { CallbackId: "cb-1" },
+        }),
+      ],
+      async (context) => {
+        const pending =
+          type === OperationType.CALLBACK
+            ? context.createCallback<string>("op").then(([promise]) => promise)
+            : type === OperationType.WAIT
+              ? context.wait("op", { seconds: 1 })
+              : context.invoke("op", "target-fn", {});
+        context.logger.info("x");
+        try {
+          await pending;
+        } catch {
+          context.logger.info("caught");
+        }
+        context.logger.info("after");
+      },
+      ["1"],
+    );
+
+    expect(lines).toEqual(
+      type === OperationType.WAIT ? ["after"] : ["caught", "after"],
+    );
+  });
+});

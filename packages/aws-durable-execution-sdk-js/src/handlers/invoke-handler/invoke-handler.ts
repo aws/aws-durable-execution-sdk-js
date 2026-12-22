@@ -168,7 +168,8 @@ export const createInvokeHandler = (
       if (
         stepData?.Status === OperationStatus.FAILED ||
         stepData?.Status === OperationStatus.TIMED_OUT ||
-        stepData?.Status === OperationStatus.STOPPED
+        stepData?.Status === OperationStatus.STOPPED ||
+        stepData?.Status === OperationStatus.CANCELLED
       ) {
         log("❌", "Invoke already failed:", { stepId });
 

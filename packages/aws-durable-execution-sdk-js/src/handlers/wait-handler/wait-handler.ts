@@ -78,7 +78,10 @@ export const createWaitHandler = (
       );
 
       // Check if already completed
-      if (stepData?.Status === OperationStatus.SUCCEEDED) {
+      if (
+        stepData?.Status === OperationStatus.SUCCEEDED ||
+        stepData?.Status === OperationStatus.CANCELLED
+      ) {
         log("⏭️", "Wait already completed:", { stepId });
 
         // Mark as completed

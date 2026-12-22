@@ -140,7 +140,9 @@ export const createCallback = (
       // Check if already failed
       if (
         stepData?.Status === OperationStatus.FAILED ||
-        stepData?.Status === OperationStatus.TIMED_OUT
+        stepData?.Status === OperationStatus.TIMED_OUT ||
+        stepData?.Status === OperationStatus.STOPPED ||
+        stepData?.Status === OperationStatus.CANCELLED
       ) {
         log("❌", "Callback already failed:", { stepId });
 
