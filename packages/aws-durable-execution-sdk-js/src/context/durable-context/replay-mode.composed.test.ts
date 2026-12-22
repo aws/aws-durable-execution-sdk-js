@@ -332,4 +332,58 @@ describe("root logs on replay", () => {
 
     expect(lines).toEqual(["z"]);
   });
+
+  it("writes the line after a callback awaited after a replayed step", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
+          SubType: "Callback",
+          Name: "manager-approval",
+          CallbackDetails: { CallbackId: "cb-1", Result: "yes" },
+        }),
+        op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "send-approval-email",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const [approval] =
+          await context.createCallback<string>("manager-approval");
+        await context.step("send-approval-email", async () => 1);
+        context.logger.info("approval requested");
+        await approval;
+        context.logger.info("final: decision received");
+      },
+      ["1"],
+    );
+
+    expect(lines).toEqual(["final: decision received"]);
+  });
+
+  it("writes the line after a wait awaited after a replayed step", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "timer",
+        }),
+        op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "work",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const timer = context.wait("timer", { seconds: 5 });
+        await context.step("work", async () => 1);
+        context.logger.info("work done");
+        await timer;
+        context.logger.info("final");
+      },
+      ["1"],
+    );
+
+    expect(lines).toEqual(["final"]);
+  });
 });
