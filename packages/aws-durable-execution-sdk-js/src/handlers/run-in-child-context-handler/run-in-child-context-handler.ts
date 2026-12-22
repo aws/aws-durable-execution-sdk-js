@@ -92,6 +92,7 @@ export const createRunInChildContextHandler = <Logger extends DurableLogger>(
   getDefaultSerdes?: () => AnySerdes,
   plugin: DurableInstrumentationPlugin = {},
   childPreserveDepth: number = 0,
+  skipChildOperationsDepth: boolean = false,
 ) => {
   return <T>(
     nameOrFn: string | undefined | ChildFunc<T, Logger>,
@@ -173,6 +174,7 @@ export const createRunInChildContextHandler = <Logger extends DurableLogger>(
         getDefaultSerdes,
         plugin,
         childPreserveDepth,
+        skipChildOperationsDepth,
       );
     })()
       .then((result) => {
@@ -348,11 +350,17 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
   getDefaultSerdes?: () => AnySerdes,
   plugin: DurableInstrumentationPlugin = {},
   preserveChildDepth: number = 0,
+  skipChildOperationsDepth: boolean = false,
 ): Promise<T> => {
   const serdes =
     options?.serdes || (getDefaultSerdes ? getDefaultSerdes() : defaultSerdes);
   const errorMapper = options?.errorMapper;
   const isVirtual = options?.virtualContext === true;
+  // Promise combinators pass skipChildOperationsDepth: their members belong
+  // to the enclosing context, so the combinator has no children of its own
+  // to preserve. Forcing ReplayChildren on it would re-run its orchestration
+  // on replay instead of returning the stored result.
+  const preserveChildren = !skipChildOperationsDepth && preserveChildDepth >= 1;
   const opInfo = {
     id: hashId(entityId),
     name: name,
@@ -529,7 +537,7 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
     // children themselves are NOT re-executed (their step bodies/side effects
     // don't run again). See the cost note on
     // DurableExecutionConfig.pluginsConfig.childOperationsDepth.
-    if (preserveChildDepth >= 1) {
+    if (preserveChildren) {
       replayChildren = true;
     }
 
@@ -631,8 +639,7 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
         // checkpointed error on replay (ReplayMode) and is never re-executed,
         // so this only asks the backend to retain the children; it adds no
         // replay cost. See pluginsConfig.childOperationsDepth.
-        ContextOptions:
-          preserveChildDepth >= 1 ? { ReplayChildren: true } : undefined,
+        ContextOptions: preserveChildren ? { ReplayChildren: true } : undefined,
         Name: name,
       });
       const currentStepData = context.getStepData(entityId);

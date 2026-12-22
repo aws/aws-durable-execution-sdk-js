@@ -395,7 +395,10 @@ describe("Run In Child Context Handler", () => {
   describe("child operations preservation (ReplayChildren via depth budget)", () => {
     // Build a handler whose child entity receives the given preserve-child
     // depth budget (the value executeChildContext uses to force ReplayChildren).
-    const makeHandler = (childPreserveDepth: number) =>
+    const makeHandler = (
+      childPreserveDepth: number,
+      skipChildOperationsDepth: boolean = false,
+    ) =>
       createRunInChildContextHandler(
         mockExecutionContext,
         mockCheckpoint,
@@ -409,6 +412,7 @@ describe("Run In Child Context Handler", () => {
         undefined, // getDefaultSerdes
         undefined, // plugin
         childPreserveDepth,
+        skipChildOperationsDepth,
       );
 
     const succeedCheckpoint = () =>
@@ -459,6 +463,16 @@ describe("Run In Child Context Handler", () => {
         TEST_CONSTANTS.CHILD_CONTEXT_NAME,
         childFn,
       );
+
+      expect(succeedCheckpoint()?.ContextOptions).toBeUndefined();
+    });
+
+    test("does not set ReplayChildren when the skip-depth option is set", async () => {
+      const childFn = vi
+        .fn()
+        .mockResolvedValue(TEST_CONSTANTS.CHILD_CONTEXT_RESULT);
+
+      await makeHandler(1, true)(TEST_CONSTANTS.CHILD_CONTEXT_NAME, childFn);
 
       expect(succeedCheckpoint()?.ContextOptions).toBeUndefined();
     });

@@ -672,11 +672,33 @@ export class DurableContextImpl<Logger extends DurableLogger>
     );
   }
 
+  /**
+   * `runInChildContext` variant for internal wrapper contexts (promise
+   * combinators) that have no children of their own. It keeps
+   * `childOperationsDepth` from preserving the wrapper, which would re-run
+   * its orchestration on replay instead of returning its stored result.
+   * @internal
+   */
+  private runInChildContextSkippingChildOperationsDepth<T>(
+    nameOrFn: string | undefined | ChildFunc<T, Logger>,
+    fnOrOptions?: ChildFunc<T, Logger> | ChildConfig<T>,
+    maybeOptions?: ChildConfig<T>,
+  ): DurablePromise<T> {
+    return this.runInChildContextInternal(
+      undefined,
+      nameOrFn,
+      fnOrOptions,
+      maybeOptions,
+      true,
+    );
+  }
+
   private runInChildContextInternal<T>(
     explicitId: string | undefined,
     nameOrFn: string | undefined | ChildFunc<T, Logger>,
     fnOrOptions?: ChildFunc<T, Logger> | ChildConfig<T>,
     maybeOptions?: ChildConfig<T>,
+    skipChildOperationsDepth: boolean = false,
   ): DurablePromise<T> {
     validateContextUsage(
       this._stepPrefix,
@@ -704,11 +726,17 @@ export class DurableContextImpl<Logger extends DurableLogger>
         // up short (off-by-one) for contexts nested inside a FLAT item. So pass
         // the budget through unchanged for a virtual child, keeping the depth
         // aligned with the visible operation tree.
-        const childPreserveDepth = isVirtualChild
-          ? this._preserveChildDepth
-          : this._preserveChildDepth === Infinity
-            ? Infinity
-            : Math.max(0, this._preserveChildDepth - 1);
+        // A promise combinator passes skipChildOperationsDepth: its members
+        // belong to the enclosing context, so the combinator has no children
+        // of its own. Give it a zero budget so it neither sets ReplayChildren
+        // nor passes a budget on.
+        const childPreserveDepth = skipChildOperationsDepth
+          ? 0
+          : isVirtualChild
+            ? this._preserveChildDepth
+            : this._preserveChildDepth === Infinity
+              ? Infinity
+              : Math.max(0, this._preserveChildDepth - 1);
         const blockHandler = createRunInChildContextHandler(
           this._executionContext,
           this.checkpoint,
@@ -752,6 +780,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
           () => this._defaultSerdes,
           this.durableExecution.plugin,
           childPreserveDepth,
+          skipChildOperationsDepth,
         );
         return blockHandler(nameOrFn, fnOrOptions, maybeOptions);
       },
@@ -1286,7 +1315,9 @@ export class DurableContextImpl<Logger extends DurableLogger>
   }
 
   get promise(): DurableContext<Logger>["promise"] {
-    return createPromiseHandler(this.runInChildContext.bind(this));
+    return createPromiseHandler(
+      this.runInChildContextSkippingChildOperationsDepth.bind(this),
+    );
   }
 }
 

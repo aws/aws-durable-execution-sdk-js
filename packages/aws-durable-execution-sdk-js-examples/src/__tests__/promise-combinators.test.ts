@@ -1,0 +1,53 @@
+import {
+  DurableContext,
+  createClassSerdes,
+  withDurableExecution,
+} from "@aws/durable-execution-sdk-js";
+import {
+  ExecutionStatus,
+  LocalDurableTestRunner,
+} from "@aws/durable-execution-sdk-js-testing";
+
+// End-to-end checks for ctx.promise.* through the local runner.
+
+class Money {
+  cents = 0;
+  format(): string {
+    return `$${(this.cents / 100).toFixed(2)}`;
+  }
+}
+const moneySerdes = createClassSerdes(Money);
+const money = (cents: number): Money => Object.assign(new Money(), { cents });
+
+describe("ctx.promise.*", () => {
+  beforeAll(() =>
+    LocalDurableTestRunner.setupTestEnvironment({ skipTime: true }),
+  );
+  afterAll(() => LocalDurableTestRunner.teardownTestEnvironment());
+
+  it("replays a finished race with its recorded winner under childOperationsDepth", async () => {
+    let slowRuns = 0;
+    const handler = withDurableExecution(
+      async (_event: unknown, ctx: DurableContext) => {
+        const winner = await ctx.promise.race("race", [
+          ctx.step("slow", async () => {
+            slowRuns++;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            return "slow";
+          }),
+          ctx.step("fast", async () => "fast"),
+        ]);
+        await ctx.step(`handle-${winner}`, async () => winner);
+        await ctx.wait("pause", { seconds: 1 });
+        return winner;
+      },
+      { pluginsConfig: { childOperationsDepth: 1 } },
+    );
+    const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+    const execution = await runner.run();
+
+    expect(execution.getStatus()).toBe(ExecutionStatus.SUCCEEDED);
+    expect(execution.getResult()).toBe("fast");
+    expect(slowRuns).toBeLessThanOrEqual(1);
+  });
+});
