@@ -10,13 +10,18 @@ import {
 } from "vitest";
 import { createInvokeHandler } from "./invoke-handler";
 import { ExecutionContext } from "../../types";
-import { OperationStatus, type ErrorObject } from "../../types/wire";
+import {
+  OperationStatus,
+  OperationType,
+  type ErrorObject,
+} from "../../types/wire";
 import {
   InvokeError,
   DurableOperationError,
 } from "../../errors/durable-error/durable-error";
 import { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
 import { DurableInstrumentationPlugin } from "../../types/plugin";
+import { hashId } from "../../utils/step-id-utils/step-id-utils";
 
 describe("InvokeHandler - plugin hooks", () => {
   let mockContext: ExecutionContext;
@@ -96,6 +101,42 @@ describe("InvokeHandler - plugin hooks", () => {
     expect(mockPlugin.onOperationEnd).toHaveBeenCalledTimes(1);
     expect(mockPlugin.onOperationEnd).toHaveBeenCalledWith(
       expect.objectContaining({ isReplay: true }),
+    );
+  });
+
+  it("calls onOperationStart before awaiting the START checkpoint", async () => {
+    (mockContext.getStepData as Mock)
+      .mockReturnValueOnce(undefined)
+      .mockReturnValueOnce(undefined)
+      .mockReturnValueOnce({
+        Status: OperationStatus.SUCCEEDED,
+        ChainedInvokeDetails: { Result: '{"result":"success"}' },
+      });
+
+    const handler = createInvokeHandler(
+      mockContext,
+      mockCheckpoint,
+      mockCreateStepId,
+      undefined,
+      vi.fn(),
+      mockPlugin,
+    );
+
+    await handler("test-function", { test: "data" });
+
+    expect(mockPlugin.onOperationStart).toHaveBeenCalledTimes(1);
+    expect(mockPlugin.onOperationStart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: hashId("test-step-1"),
+        type: OperationType.CHAINED_INVOKE,
+        status: "STARTED",
+        isReplay: false,
+      }),
+    );
+    expect(
+      (mockPlugin.onOperationStart as Mock).mock.invocationCallOrder[0],
+    ).toBeLessThan(
+      (mockCheckpoint.checkpoint as Mock).mock.invocationCallOrder[0],
     );
   });
 
