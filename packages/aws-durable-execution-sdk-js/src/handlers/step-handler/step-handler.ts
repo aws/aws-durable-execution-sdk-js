@@ -305,8 +305,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
           checkpoint.hasFinishedAncestor?.(stepId) ? {} : plugin;
         if (stepData?.Status !== OperationStatus.STARTED) {
           if (semantics === StepSemantics.AtMostOnce) {
-            const isRetryAttempt = (stepData?.StepDetails?.Attempt || 0) >= 1;
-            const startCheckpoint = checkpoint.checkpoint(stepId, {
+            await checkpoint.checkpoint(stepId, {
               Id: stepId,
               ParentId: parentId,
               Action: OperationAction.START,
@@ -314,14 +313,6 @@ export const createStepHandler = <Logger extends DurableLogger>(
               Type: OperationType.STEP,
               Name: name,
             });
-            // Called before the START reply, like the other step semantics, so
-            // the start time a plugin records does not include the round trip.
-            await hooks.onOperationStart?.({
-              ...opInfo,
-              status: PluginOperationStatus.STARTED,
-              isReplay: isRetryAttempt,
-            });
-            await startCheckpoint;
             // The START reply can arrive after the invocation was terminated, for
             // example at its deadline on Lambda Managed Instances. A terminated
             // invocation starts no customer function, so stop here.
@@ -329,6 +320,13 @@ export const createStepHandler = <Logger extends DurableLogger>(
               return new Promise<T>(() => {});
             }
             stepData = context.getStepData(stepId);
+            const operationInfo = toOperationInfo(stepData);
+            backfillOperationInfo(operationInfo, opInfo);
+            const isRetryAttempt = (stepData?.StepDetails?.Attempt || 0) >= 1;
+            await hooks.onOperationStart?.({
+              ...operationInfo,
+              isReplay: isRetryAttempt,
+            });
           } else {
             const isRetryAttempt = (stepData?.StepDetails?.Attempt || 0) >= 1;
             // Not awaited on purpose. checkpoint() does not reject: a failed batch terminates the invocation.
