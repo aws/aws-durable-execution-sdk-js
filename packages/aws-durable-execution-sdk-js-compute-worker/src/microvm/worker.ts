@@ -296,7 +296,7 @@ export interface MicrovmWorkerOptions<TInput = unknown, TOutput = unknown> {
    *
    * An explicit value must be a positive integer of at most 15 minutes.
    * Either way, a job's interval is at most a third of its heartbeat
-   * timeout. Each heartbeat call gets half the interval, so an explicit
+   * timeout. Each heartbeat call gets a third of the interval, so an explicit
    * value under a few seconds suits tests only: a real call can take longer
    * than that, and every heartbeat would then time out.
    */
