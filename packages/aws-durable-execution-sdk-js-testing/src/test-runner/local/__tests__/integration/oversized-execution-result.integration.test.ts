@@ -26,9 +26,10 @@ afterAll(() => LocalDurableTestRunner.teardownTestEnvironment());
  *     ExecutionSucceeded    Id: <executionId>
  *
  * The service limits the payload of that update to 6291456 bytes, the
- * synchronous invocation limit. So only a result between the SDK's guard
- * (6291456 - 50 bytes) and that limit takes this path successfully. A larger
- * result fails the checkpoint.
+ * synchronous invocation limit. The SDK's guard compares the serialized
+ * `{Status, Result}` response envelope with the same 6291456 bytes. So only a
+ * result whose envelope is over that limit, while the result itself is within
+ * it, takes this path successfully. A larger result fails the checkpoint.
  *
  * Ordering is the one known remaining difference: the service emits
  * `InvocationCompleted` before the terminal event, the local runner after. That
@@ -36,8 +37,9 @@ afterAll(() => LocalDurableTestRunner.teardownTestEnvironment());
  * these assertions are on counts and ids rather than positions.
  */
 describe("oversized execution result", () => {
-  // Past the SDK's response-size guard of 6291456 - 50 bytes, and within the
-  // service's limit of 6291456 bytes once JSON adds its 2 quotes.
+  // The response envelope (payload plus about 36 bytes) is past the SDK's
+  // 6291456-byte guard, and the payload stays within the service's limit of
+  // 6291456 bytes once JSON adds its 2 quotes.
   const RESULT_LENGTH = 6 * 1024 * 1024 - 10;
 
   const oversizedHandler = withDurableExecution(async (_, context) => {
@@ -74,7 +76,8 @@ describe("oversized execution result", () => {
     expect(succeeded[0].Id).toBe(executionId);
 
     // The terminal event carries the oversized payload, which is why it could
-    // not be returned inline.
+    // not be returned inline. Its response envelope would be about 36 bytes
+    // larger, so a payload this close to 6291456 bytes is past the guard.
     const payload = succeeded[0].ExecutionSucceededDetails?.Result?.Payload;
     expect(typeof payload).toBe("string");
     expect(Buffer.byteLength(payload!, "utf8")).toBeGreaterThan(
