@@ -309,6 +309,41 @@ describe("WaitForCondition Handler", () => {
       expect(waitStrategy).toHaveBeenCalledTimes(3);
     });
 
+    it("should checkpoint FAIL once when a later attempt fails", async () => {
+      const handler = createWaitForConditionHandler(
+        mockContext,
+        mockCheckpoint,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        getFakeSerdes,
+      );
+
+      const checkFunc: WaitForConditionCheckFunc<number, DurableLogger> = vi
+        .fn()
+        .mockResolvedValue(1);
+      // Continue after attempt 1, throw on attempt 2 (like maxAttempts: 2).
+      const waitStrategy = vi
+        .fn()
+        .mockReturnValueOnce({
+          shouldContinue: true,
+          delay: { seconds: 1 },
+        })
+        .mockImplementationOnce(() => {
+          throw new Error("exceeded maximum attempts");
+        });
+
+      await expect(
+        handler(checkFunc, { waitStrategy, initialState: 0 }),
+      ).rejects.toThrow("exceeded maximum attempts");
+
+      const failCalls = (mockCheckpoint.checkpoint as Mock).mock.calls.filter(
+        ([, update]) => update.Action === "FAIL",
+      );
+      expect(failCalls).toHaveLength(1);
+      expect(checkFunc).toHaveBeenCalledTimes(2);
+    });
+
     it("should track running operations", async () => {
       const handler = createWaitForConditionHandler(
         mockContext,

@@ -407,9 +407,6 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
                 context.getStepData(stepId)?.StepDetails?.NextAttemptTimestamp,
             },
           );
-
-          await checkpoint.waitForRetryTimer(stepId);
-          return await executeCheckLogic();
         } catch (error) {
           await checkpoint.checkpoint(stepId, {
             Id: stepId,
@@ -447,6 +444,13 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
             createErrorObjectFromError(error),
           );
         }
+
+        // Only the continue-polling path reaches here: the other try paths
+        // return and the catch throws. The next attempt runs outside the try,
+        // so a failure in it is not caught by this attempt's catch, which
+        // would send a second FAIL for the same operation.
+        await checkpoint.waitForRetryTimer(stepId);
+        return await executeCheckLogic();
       }
     })();
 
