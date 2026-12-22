@@ -25,6 +25,37 @@ describe("ctx.promise.*", () => {
   );
   afterAll(() => LocalDurableTestRunner.teardownTestEnvironment());
 
+  it("allows a combinator inside another combinator", async () => {
+    const handler = withDurableExecution(
+      async (_event: unknown, ctx: DurableContext) => {
+        const a = ctx.step("a", async () => 1);
+        const b = ctx.step("b", async () => 2);
+        const c = ctx.step("c", async () => 3);
+        return await ctx.promise.all([ctx.promise.race([a, b]), c]);
+      },
+    );
+    const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+    const execution = await runner.run();
+
+    expect(execution.getStatus()).toBe(ExecutionStatus.SUCCEEDED);
+    expect(execution.getResult()).toEqual([1, 3]);
+  });
+
+  it("allows awaiting a combinator inside a child context", async () => {
+    const handler = withDurableExecution(
+      async (_event: unknown, ctx: DurableContext) => {
+        const a = ctx.step("a", async () => 1);
+        const p = ctx.promise.all([a]);
+        return await ctx.runInChildContext("x", async () => await p);
+      },
+    );
+    const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+    const execution = await runner.run();
+
+    expect(execution.getStatus()).toBe(ExecutionStatus.SUCCEEDED);
+    expect(execution.getResult()).toEqual([1]);
+  });
+
   it("replays a finished race with its recorded winner under childOperationsDepth", async () => {
     let slowRuns = 0;
     const handler = withDurableExecution(

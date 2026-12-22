@@ -31,6 +31,52 @@ describe("Promise Handler", () => {
     });
   });
 
+  describe("operation ID claiming", () => {
+    it("all claims its child context at call time", async () => {
+      mockRunInChildContext.mockResolvedValue(true);
+      const pending = promiseHandler.all([
+        new DurablePromise(() => Promise.resolve(1)),
+      ]);
+
+      expect(mockRunInChildContext).toHaveBeenCalledTimes(1);
+      await pending;
+      expect(mockRunInChildContext).toHaveBeenCalledTimes(1);
+    });
+
+    it("allSettled claims its child context at call time", async () => {
+      mockRunInChildContext.mockResolvedValue(true);
+      const pending = promiseHandler.allSettled([
+        new DurablePromise(() => Promise.resolve(1)),
+      ]);
+
+      expect(mockRunInChildContext).toHaveBeenCalledTimes(1);
+      await pending;
+      expect(mockRunInChildContext).toHaveBeenCalledTimes(1);
+    });
+
+    it("any claims its child context at call time", async () => {
+      mockRunInChildContext.mockResolvedValue(0);
+      const pending = promiseHandler.any([
+        new DurablePromise(() => Promise.resolve(1)),
+      ]);
+
+      expect(mockRunInChildContext).toHaveBeenCalledTimes(1);
+      await pending;
+      expect(mockRunInChildContext).toHaveBeenCalledTimes(1);
+    });
+
+    it("race claims its child context at call time", async () => {
+      mockRunInChildContext.mockResolvedValue(0);
+      const pending = promiseHandler.race([
+        new DurablePromise(() => Promise.resolve(1)),
+      ]);
+
+      expect(mockRunInChildContext).toHaveBeenCalledTimes(1);
+      await pending;
+      expect(mockRunInChildContext).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("error deserialization", () => {
     it("should use custom serdes for allSettled to preserve Error objects", async () => {
       const promises = [
