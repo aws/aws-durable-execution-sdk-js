@@ -438,6 +438,71 @@ describe("CheckpointManager - Centralized Termination", () => {
     });
   });
 
+  describe("retry poll backoff across waits", () => {
+    it("starts every retry wait with a fresh poll count", async () => {
+      const stepId = "step-1";
+      const hashed = hashId(stepId);
+      const stepData = (checkpointManager as any).stepData;
+      stepData[hashed] = { Id: hashed, Status: "PENDING" };
+      // The refresh answers PENDING three times, then READY.
+      let refreshes = 0;
+      vi.spyOn(checkpointManager, "forceCheckpoint").mockImplementation(
+        async () => {
+          refreshes++;
+          if (refreshes === 4) {
+            stepData[hashed] = { Id: hashed, Status: "READY" };
+          }
+        },
+      );
+
+      // A running sibling keeps the invocation from suspending, as in a parallel branch.
+      checkpointManager.markOperationState(
+        "sibling",
+        OperationLifecycleState.EXECUTING,
+        {
+          metadata: {
+            stepId: "sibling",
+            type: OperationType.STEP,
+            subType: OperationSubType.STEP,
+          },
+        },
+      );
+
+      const startWait = (): Promise<void> => {
+        checkpointManager.markOperationState(
+          stepId,
+          OperationLifecycleState.RETRY_WAITING,
+          {
+            metadata: {
+              stepId,
+              type: OperationType.STEP,
+              subType: OperationSubType.STEP,
+            },
+            endTimestamp: new Date(Date.now()),
+          },
+        );
+        return checkpointManager.waitForRetryTimer(stepId);
+      };
+      const op = (): any => checkpointManager.getAllOperations().get(stepId);
+
+      // First wait: polls at 0 s, 1 s, 2 s and 3 s after the due time; the last one sees READY.
+      const first = startWait();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(op().pollCount).toBe(3);
+      await vi.advanceTimersByTimeAsync(3000);
+      await first;
+
+      // The second wait on the same step starts again from zero.
+      stepData[hashed] = { Id: hashed, Status: "PENDING" };
+      const second = startWait();
+      expect(op().pollCount).toBe(0);
+      op().resolver();
+      await second;
+    });
+  });
+
   describe("waitForStatusChange", () => {
     it("should throw if operation not found", () => {
       expect(() => {

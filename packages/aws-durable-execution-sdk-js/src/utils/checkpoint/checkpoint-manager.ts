@@ -1220,8 +1220,9 @@ export class CheckpointManager implements Checkpoint {
       return;
     }
 
-    // Initialize poll count for this operation (drives the backoff below)
-    op.pollCount ??= 0;
+    // Each wait starts its own poll loop. The same operation record is reused by every retry
+    // of a step, so a count left over from an earlier wait would delay this one.
+    op.pollCount = 0;
 
     op.timer = setTimeout(() => {
       // forceCheckpoint does not reject, so this timer callback does not reject.
