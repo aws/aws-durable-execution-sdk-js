@@ -1,9 +1,4 @@
-import type {
-  CompletionDecision,
-  DurableLogger,
-  NestingType,
-  StepConfig,
-} from "../types";
+import type { DurableLogger, NestingType, StepConfig } from "../types";
 import type { StepContext } from "../types/logger";
 import type { DurableOperationError } from "../errors/durable-error/durable-error";
 
@@ -156,27 +151,24 @@ export type DagRegister<
  *
  * @experimental
  */
-export type TaskStatus = "SUCCEEDED" | "FAILED" | "SKIPPED" | "STARTED";
+export type TaskStatus = "SUCCEEDED" | "FAILED" | "SKIPPED";
 
 /**
  * Why a task was skipped.
  *
  * @experimental
  */
-export type SkipReason = "TRIGGER_RULE" | "RUN_IF_PREDICATE";
+export type SkipReason =
+  | "TRIGGER_RULE"
+  | "UPSTREAM_FAILED"
+  | "RUN_IF_PREDICATE";
 
 /**
  * Why a DAG completed.
  *
  * @experimental
  */
-export type DagCompletionReason =
-  | "ALL_COMPLETED"
-  | "COMPLETED_WITH_FAILURES"
-  | "MIN_SUCCESSFUL_REACHED"
-  | "FAILURE_TOLERANCE_EXCEEDED"
-  | "CUSTOM_COMPLETION_SUCCEEDED"
-  | "CUSTOM_COMPLETION_FAILED";
+export type DagCompletionReason = "ALL_COMPLETED" | "COMPLETED_WITH_FAILURES";
 
 /**
  * The outcome of one task.
@@ -252,39 +244,6 @@ export interface DagResult<
 }
 
 /**
- * The snapshot passed to a DAG custom completion predicate.
- *
- * @experimental
- */
-export interface DagCompletionSnapshot {
-  readonly successCount: number;
-  readonly failureCount: number;
-  readonly skippedCount: number;
-  readonly startedCount: number;
-  readonly totalCount: number;
-  readonly taskStatuses: Readonly<Record<string, TaskStatus>>;
-}
-
-/**
- * Early-completion rules for a DAG.
- *
- * @experimental
- */
-export type DagCompletionConfig =
-  | {
-      minSuccessful?: number;
-      toleratedFailureCount?: number;
-      toleratedFailurePercentage?: number;
-      shouldComplete?: never;
-    }
-  | {
-      shouldComplete: (snapshot: DagCompletionSnapshot) => CompletionDecision;
-      minSuccessful?: never;
-      toleratedFailureCount?: never;
-      toleratedFailurePercentage?: never;
-    };
-
-/**
  * Configuration for a DAG.
  *
  * @experimental
@@ -295,9 +254,6 @@ export interface DagConfig {
    * A value below 1 is invalid.
    */
   maxConcurrency?: number;
-
-  /** Early-completion rules. */
-  completionConfig?: DagCompletionConfig;
 
   /** Default nesting for map and parallel tasks. */
   nesting?: NestingType;

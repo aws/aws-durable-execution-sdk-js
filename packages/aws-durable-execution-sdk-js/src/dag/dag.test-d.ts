@@ -14,7 +14,9 @@ import type {
   DagResult,
   DepsMap,
   ResultOf,
+  SkipReason,
   TaskHandle,
+  TaskStatus,
 } from "./index";
 import type { DurableContext, DurablePromise } from "../index";
 import { dag } from "./index";
@@ -123,13 +125,17 @@ expectTypeOf(explicitDag).toEqualTypeOf<
 >();
 
 expectTypeOf<DagCompletionReason>().toEqualTypeOf<
-  | "ALL_COMPLETED"
-  | "COMPLETED_WITH_FAILURES"
-  | "MIN_SUCCESSFUL_REACHED"
-  | "FAILURE_TOLERANCE_EXCEEDED"
-  | "CUSTOM_COMPLETION_SUCCEEDED"
-  | "CUSTOM_COMPLETION_FAILED"
+  "ALL_COMPLETED" | "COMPLETED_WITH_FAILURES"
 >();
+expectTypeOf<TaskStatus>().toEqualTypeOf<"SUCCEEDED" | "FAILED" | "SKIPPED">();
+expectTypeOf<SkipReason>().toEqualTypeOf<
+  "TRIGGER_RULE" | "UPSTREAM_FAILED" | "RUN_IF_PREDICATE"
+>();
+
+// A DAG has no completion config. It runs every task its rules allow.
+expectTypeOf<
+  "completionConfig" extends keyof DagConfig ? true : false
+>().toEqualTypeOf<false>();
 
 declare const result: DagResult<{
   typedFetch: TaskHandle<"fetch", number>;
