@@ -680,6 +680,38 @@ describe("dag registration", () => {
     );
   });
 
+  it("closes registration when a sync register throws", async () => {
+    const { context } = make();
+    let saved: DagContext | undefined;
+
+    await expect(
+      dag(context, "sync-throw", (d) => {
+        saved = d;
+        throw new Error("register failed");
+      }),
+    ).rejects.toBeInstanceOf(ChildContextError);
+
+    expect(() => saved?.step("late", [], stepFn)).toThrow(
+      DagRegistrationClosedError,
+    );
+  });
+
+  it("closes registration when an async register rejects", async () => {
+    const { context } = make();
+    let saved: DagContext | undefined;
+
+    await expect(
+      dag(context, "async-reject", async (d) => {
+        saved = d;
+        throw new Error("register failed");
+      }),
+    ).rejects.toBeInstanceOf(ChildContextError);
+
+    expect(() => saved?.step("late", [], stepFn)).toThrow(
+      DagRegistrationClosedError,
+    );
+  });
+
   it("fails a late handle mutation with DagRegistrationClosedError", async () => {
     const { context } = make();
     let saved: TaskHandle<string, number> | undefined;

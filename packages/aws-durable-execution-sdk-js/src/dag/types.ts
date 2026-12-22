@@ -118,7 +118,7 @@ export interface DagContext<TLogger extends DurableLogger = DurableLogger> {
 }
 
 /**
- * The callback that registers a DAG's tasks.
+ * The return type of a DAG registration callback: a handle record, `void`, or a promise of either.
  *
  * @experimental
  */

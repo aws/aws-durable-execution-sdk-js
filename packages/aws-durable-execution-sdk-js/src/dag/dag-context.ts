@@ -84,7 +84,6 @@ function assertRegistrationOpen(registration: DagRegistration): void {
 function assertValidTaskName(name: string): void {
   if (
     typeof name !== "string" ||
-    name.length < 1 ||
     name.length > MAX_TASK_NAME_LENGTH ||
     !TASK_NAME_PATTERN.test(name) ||
     name.includes(TASK_ID_MARKER)
@@ -173,9 +172,6 @@ function validateAcyclic(registration: DagRegistration): void {
     );
 
   for (const root of registration.tasks) {
-    if (state.has(root)) {
-      continue;
-    }
     state.set(root, "visiting");
     const stack = [{ task: root, deps: depsOf(root), next: 0 }];
 
