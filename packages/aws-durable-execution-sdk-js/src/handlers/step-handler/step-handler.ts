@@ -315,6 +315,12 @@ export const createStepHandler = <Logger extends DurableLogger>(
               isReplay: isRetryAttempt,
             });
             await startCheckpoint;
+            // The START reply can arrive after the invocation was terminated, for
+            // example at its deadline on Lambda Managed Instances. A terminated
+            // invocation starts no customer function, so stop here.
+            if (context.terminationManager.isTerminationRequested()) {
+              return new Promise<T>(() => {});
+            }
             stepData = context.getStepData(stepId);
           } else {
             const isRetryAttempt = (stepData?.StepDetails?.Attempt || 0) >= 1;
