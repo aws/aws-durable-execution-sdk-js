@@ -265,7 +265,7 @@ describe("dag registration", () => {
     const { context, checkpoint } = make();
     const internal = context as unknown as InternalDurableContext;
     const step = vi.spyOn(internal, "_stepWithExplicitId");
-    const dagContext = new DagContextImpl(internal, "1", undefined);
+    const dagContext = new DagContextImpl(internal, "1");
     const runIf = (deps: { upstream: number | undefined }): boolean =>
       deps.upstream === 7;
     let receivedDeps: { upstream: number | undefined } | undefined;
@@ -328,7 +328,7 @@ describe("dag registration", () => {
   it("rejects non-string task names before duplicate detection", () => {
     const { context } = make();
     const internal = context as unknown as InternalDurableContext;
-    const dagContext = new DagContextImpl(internal, "1", undefined);
+    const dagContext = new DagContextImpl(internal, "1");
     dagContext.step("a", [], stepFn);
 
     expect(() =>
@@ -507,7 +507,7 @@ describe("dag registration", () => {
   it("does not record a caught late-registration error on a closed DAG context", () => {
     const { context } = make();
     const internal = context as unknown as InternalDurableContext;
-    const dagContext = new DagContextImpl(internal, "1", undefined);
+    const dagContext = new DagContextImpl(internal, "1");
     dagContext.close();
 
     expect(() => dagContext.step("late", [], stepFn)).toThrow(

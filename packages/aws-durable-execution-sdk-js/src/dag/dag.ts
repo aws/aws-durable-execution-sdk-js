@@ -74,7 +74,7 @@ export function dag<
   // returned object literal, so an invalid return fails at the call site.
   register: ((dagCtx: DagContext<TLogger>) => TReturn) &
     ((dagCtx: DagContext<TLogger>) => unknown),
-  config?: DagConfig,
+  _config?: DagConfig,
 ): DurablePromise<DagResult<DagRegisterHandles<TReturn>>> {
   const childPromise = context.runInChildContext(
     name,
@@ -83,7 +83,7 @@ export function dag<
         childContext as unknown as InternalDurableContext<TLogger>;
       // biome-ignore lint/style/noNonNullAssertion: runInChildContext sets the child step prefix to its entity ID.
       const dagId = internalChild._getStepPrefix()!;
-      const dagContext = new DagContextImpl(internalChild, dagId, config);
+      const dagContext = new DagContextImpl(internalChild, dagId);
       try {
         const result = register(dagContext);
         if (isThenable(result)) {

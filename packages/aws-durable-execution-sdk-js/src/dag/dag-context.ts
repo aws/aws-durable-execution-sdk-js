@@ -6,11 +6,9 @@ import {
   DagForeignDependencyError,
   DagInvalidTaskNameError,
   DagRegistrationClosedError,
-  DurableOperationError,
 } from "../errors/durable-error/durable-error";
 import {
   type AnyTaskHandle,
-  type DagConfig,
   type DagContext,
   type RegisteredTask,
   type ResolvedDeps,
@@ -29,7 +27,6 @@ const TASK_ID_MARKER = "DAG_NODE_T_";
  */
 interface DagRegistration {
   readonly dagId: string;
-  readonly config: DagConfig | undefined;
   closed: boolean;
   readonly tasks: RegisteredTask[];
   readonly byName: Map<string, RegisteredTask>;
@@ -76,16 +73,10 @@ function describeValue(value: unknown): string {
   return typeof value === "string" ? `"${value}"` : `of type ${typeof value}`;
 }
 
-function throwRegistrationError(error: DurableOperationError): never {
-  throw error;
-}
-
 function assertRegistrationOpen(registration: DagRegistration): void {
   if (registration.closed) {
-    throwRegistrationError(
-      new DagRegistrationClosedError(
-        "DAG registration is closed. Register all tasks before register returns.",
-      ),
+    throw new DagRegistrationClosedError(
+      "DAG registration is closed. Register all tasks before register returns.",
     );
   }
 }
@@ -98,10 +89,8 @@ function assertValidTaskName(name: string): void {
     !TASK_NAME_PATTERN.test(name) ||
     name.includes(TASK_ID_MARKER)
   ) {
-    throwRegistrationError(
-      new DagInvalidTaskNameError(
-        `Invalid DAG task name ${describeValue(name)}. A task name must match ^[a-zA-Z0-9_]+$, contain 1 to 100 characters, and not contain "${TASK_ID_MARKER}".`,
-      ),
+    throw new DagInvalidTaskNameError(
+      `Invalid DAG task name ${describeValue(name)}. A task name must match ^[a-zA-Z0-9_]+$, contain 1 to 100 characters, and not contain "${TASK_ID_MARKER}".`,
     );
   }
 }
@@ -114,10 +103,8 @@ function assertOwnedHandle(
     !(handle instanceof TaskHandleImpl) ||
     handle.registration !== registration
   ) {
-    throwRegistrationError(
-      new DagForeignDependencyError(
-        "A DAG dependency must be a task handle created by this DAG's registration.",
-      ),
+    throw new DagForeignDependencyError(
+      "A DAG dependency must be a task handle created by this DAG's registration.",
     );
   }
 }
@@ -143,10 +130,8 @@ function task<
   assertValidTaskName(name);
 
   if (registration.byName.has(name)) {
-    throwRegistrationError(
-      new DagDuplicateTaskError(
-        `Duplicate DAG task name "${name}". Task names must be unique within one DAG.`,
-      ),
+    throw new DagDuplicateTaskError(
+      `Duplicate DAG task name "${name}". Task names must be unique within one DAG.`,
     );
   }
 
@@ -237,11 +222,9 @@ export class DagContextImpl<TLogger extends DurableLogger = DurableLogger>
   constructor(
     private readonly childContext: InternalDurableContext<TLogger>,
     dagId: string,
-    config: DagConfig | undefined,
   ) {
     this.registration = {
       dagId,
-      config,
       closed: false,
       tasks: [],
       byName: new Map(),
