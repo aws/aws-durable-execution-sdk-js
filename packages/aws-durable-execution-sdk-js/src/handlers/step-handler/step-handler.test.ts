@@ -673,15 +673,6 @@ describe("Step Handler", () => {
     expect(stepFn).toHaveBeenCalled();
   });
 
-  // Regression for https://github.com/aws/aws-durable-execution-sdk-js/pull/569 (issue #529).
-  // When a step with AT_MOST_ONCE_PER_RETRY semantics is interrupted (e.g. Lambda timeout
-  // before the step completes) and the user's retryStrategy returns shouldRetry: false,
-  // the next replay enters the "interrupted-step" branch. This branch must:
-  //   1. Pass `metadata` to markOperationState so the checkpoint manager doesn't crash
-  //      with "metadata required on first call for <stepId>".
-  //   2. Throw a StepError to the user (DurableOperationError contract), not
-  //      StepInterruptedError. StepInterruptedError is an internal sentinel used as the
-  //      input to retryStrategy; the cause chain preserves it for inspection.
   it("does not run an AtMostOnce step function when termination happens during START", async () => {
     let releaseStart: () => void = () => {};
     (mockCheckpoint.checkpoint as Mock).mockImplementationOnce(
@@ -723,6 +714,15 @@ describe("Step Handler", () => {
     expect(mockCheckpoint.checkpoint).toHaveBeenCalledTimes(1);
   });
 
+  // Regression for https://github.com/aws/aws-durable-execution-sdk-js/pull/569 (issue #529).
+  // When a step with AT_MOST_ONCE_PER_RETRY semantics is interrupted (e.g. Lambda timeout
+  // before the step completes) and the user's retryStrategy returns shouldRetry: false,
+  // the next replay enters the "interrupted-step" branch. This branch must:
+  //   1. Pass `metadata` to markOperationState so the checkpoint manager doesn't crash
+  //      with "metadata required on first call for <stepId>".
+  //   2. Throw a StepError to the user (DurableOperationError contract), not
+  //      StepInterruptedError. StepInterruptedError is an internal sentinel used as the
+  //      input to retryStrategy; the cause chain preserves it for inspection.
   describe("interrupted step with AT_MOST_ONCE_PER_RETRY", () => {
     const setupInterruptedStep = (stepId: string): void => {
       const hashedStepId = hashId(stepId);

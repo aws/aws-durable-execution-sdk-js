@@ -390,10 +390,81 @@ describe("Step Handler - plugin hooks", () => {
     });
   });
 
-  it("should not call plugin hooks when an ancestor context has finished", async () => {
+  it.each([
+    ["the default semantics", undefined],
+    ["AtMostOnce", { semantics: StepSemantics.AtMostOnce }],
+  ])(
+    "should not call plugin hooks when an ancestor context has finished with %s",
+    async (_label, options) => {
+      (mockCheckpoint as any).hasFinishedAncestor = vi
+        .fn()
+        .mockReturnValue(true);
+      mockPlugin.onOperationStart = vi.fn();
+      mockPlugin.onOperationEnd = vi.fn();
+      const stepHandler = createStepHandler(
+        mockContext,
+        mockCheckpoint,
+        mockParentContext,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        undefined,
+        mockPlugin,
+      );
+
+      const stepFn = vi.fn().mockResolvedValue("result");
+      await stepHandler("late-step", stepFn, options);
+
+      expect(stepFn).toHaveBeenCalledTimes(1);
+      expect(mockCheckpoint.hasFinishedAncestor).toHaveBeenCalledWith("step-1");
+      expect(mockPlugin.onOperationStart).not.toHaveBeenCalled();
+      expect(mockPlugin.onOperationAttemptStart).not.toHaveBeenCalled();
+      expect(mockPlugin.wrapOperationAttemptFn).not.toHaveBeenCalled();
+      expect(mockPlugin.onOperationAttemptEnd).not.toHaveBeenCalled();
+      expect(mockPlugin.onOperationEnd).not.toHaveBeenCalled();
+    },
+  );
+
+  it("should skip the hooks of a later attempt when an ancestor finishes during the retry wait", async () => {
+    mockPlugin.onOperationStart = vi.fn();
+    (mockCheckpoint as any).hasFinishedAncestor = vi
+      .fn()
+      .mockReturnValueOnce(false)
+      .mockReturnValue(true);
+    const stepHandler = createStepHandler(
+      mockContext,
+      mockCheckpoint,
+      mockParentContext,
+      createStepId,
+      createDefaultLogger(),
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+    const stepFn = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("first attempt fails"))
+      .mockResolvedValue("ok");
+
+    await stepHandler("retried", stepFn, {
+      retryStrategy: () => ({ shouldRetry: true, delay: { seconds: 1 } }),
+    });
+
+    expect(stepFn).toHaveBeenCalledTimes(2);
+    expect(mockPlugin.onOperationStart).toHaveBeenCalledTimes(1);
+    expect(mockPlugin.onOperationAttemptStart).toHaveBeenCalledTimes(1);
+    expect(mockPlugin.onOperationAttemptEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("should not call plugin hooks for an interrupted AtMostOnce step when an ancestor context has finished", async () => {
     (mockCheckpoint as any).hasFinishedAncestor = vi.fn().mockReturnValue(true);
     mockPlugin.onOperationStart = vi.fn();
     mockPlugin.onOperationEnd = vi.fn();
+    (mockContext.getStepData as Mock).mockReturnValue({
+      Id: hashId("step-1"),
+      Status: OperationStatus.STARTED,
+      StepDetails: { Attempt: 0 },
+    });
     const stepHandler = createStepHandler(
       mockContext,
       mockCheckpoint,
@@ -405,14 +476,14 @@ describe("Step Handler - plugin hooks", () => {
       mockPlugin,
     );
 
-    const stepFn = vi.fn().mockResolvedValue("result");
-    await stepHandler("late-step", stepFn);
+    await expect(
+      stepHandler("charge", vi.fn(), {
+        semantics: StepSemantics.AtMostOnce,
+        retryStrategy: () => ({ shouldRetry: false }),
+      }),
+    ).rejects.toThrow();
 
-    expect(stepFn).toHaveBeenCalledTimes(1);
-    expect(mockCheckpoint.hasFinishedAncestor).toHaveBeenCalledWith("step-1");
     expect(mockPlugin.onOperationStart).not.toHaveBeenCalled();
-    expect(mockPlugin.onOperationAttemptStart).not.toHaveBeenCalled();
-    expect(mockPlugin.wrapOperationAttemptFn).not.toHaveBeenCalled();
     expect(mockPlugin.onOperationAttemptEnd).not.toHaveBeenCalled();
     expect(mockPlugin.onOperationEnd).not.toHaveBeenCalled();
   });
