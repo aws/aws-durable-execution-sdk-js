@@ -48,6 +48,20 @@ const VALID_COMPLETION_REASONS: Record<CompletionReason, true> = {
 };
 
 /**
+ * Whether `failureCount` of `totalCount` items is more than
+ * `toleratedPercentage` percent. Multiplies instead of dividing, so a failure
+ * count exactly at the limit is not pushed over it by floating-point error:
+ * `(7 / 100) * 100` is `7.000000000000001`, but `7 * 100 > 7 * 100` is false.
+ */
+function exceedsFailurePercentage(
+  failureCount: number,
+  totalCount: number,
+  toleratedPercentage: number,
+): boolean {
+  return failureCount * 100 > toleratedPercentage * totalCount;
+}
+
+/**
  * Validates that a custom `shouldComplete` predicate is not combined with the
  * threshold fields (the two completion mechanisms are mutually exclusive). The
  * public {@link CompletionConfig} type expresses this at compile time; this
@@ -181,11 +195,15 @@ export class ConcurrencyController<Logger extends DurableLogger> {
         ) {
           return "FAILURE_TOLERANCE_EXCEEDED";
         }
-        if (completion.toleratedFailurePercentage !== undefined) {
-          const failurePercentage = (failureCount / items.length) * 100;
-          if (failurePercentage > completion.toleratedFailurePercentage) {
-            return "FAILURE_TOLERANCE_EXCEEDED";
-          }
+        if (
+          completion.toleratedFailurePercentage !== undefined &&
+          exceedsFailurePercentage(
+            failureCount,
+            items.length,
+            completion.toleratedFailurePercentage,
+          )
+        ) {
+          return "FAILURE_TOLERANCE_EXCEEDED";
         }
       }
     }
@@ -818,11 +836,15 @@ export class ConcurrencyController<Logger extends DurableLogger> {
         )
           return false;
 
-        if (completion.toleratedFailurePercentage !== undefined) {
-          const failurePercentage = (failureCount / items.length) * 100;
-          if (failurePercentage > completion.toleratedFailurePercentage)
-            return false;
-        }
+        if (
+          completion.toleratedFailurePercentage !== undefined &&
+          exceedsFailurePercentage(
+            failureCount,
+            items.length,
+            completion.toleratedFailurePercentage,
+          )
+        )
+          return false;
 
         return true;
       };

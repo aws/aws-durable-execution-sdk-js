@@ -975,6 +975,77 @@ describe("ConcurrencyController", () => {
       expect(result.completionReason).toBe("FAILURE_TOLERANCE_EXCEEDED");
     });
 
+    it.each([
+      { failures: 7, total: 100, tolerance: 7 },
+      { failures: 7, total: 25, tolerance: 28 },
+      { failures: 11, total: 20, tolerance: 55 },
+    ])(
+      "tolerates $failures of $total failures at exactly $tolerance%",
+      async ({ failures, total, tolerance }) => {
+        // (failures / total) * 100 is slightly above the tolerance in
+        // floating point for these pairs, so a division-based check stopped
+        // the batch at exactly the limit.
+        const items = Array.from({ length: total }, (_, index) => ({
+          id: `item-${index}`,
+          data: index,
+          index,
+        }));
+        let calls = 0;
+        mockParentContext.runInChildContext.mockImplementation(() => {
+          const call = calls++;
+          return new DurablePromise(async () => {
+            if (call < failures) throw new Error(`error-${call}`);
+            return `result-${call}`;
+          });
+        });
+
+        const result = await controller.executeItems(
+          items,
+          vi.fn(),
+          mockParentContext,
+          {
+            maxConcurrency: 1,
+            completionConfig: { toleratedFailurePercentage: tolerance },
+          },
+        );
+
+        expect(calls).toBe(total);
+        expect(result.failureCount).toBe(failures);
+        expect(result.successCount).toBe(total - failures);
+        expect(result.completionReason).toBe("ALL_COMPLETED");
+      },
+    );
+
+    it("stops once failures go over toleratedFailurePercentage", async () => {
+      // 8 of 100 is over 7%, so the batch stops after the 8th failure.
+      const items = Array.from({ length: 100 }, (_, index) => ({
+        id: `item-${index}`,
+        data: index,
+        index,
+      }));
+      let calls = 0;
+      mockParentContext.runInChildContext.mockImplementation(() => {
+        const call = calls++;
+        return new DurablePromise(async () => {
+          if (call < 8) throw new Error(`error-${call}`);
+          return `result-${call}`;
+        });
+      });
+
+      const result = await controller.executeItems(
+        items,
+        vi.fn(),
+        mockParentContext,
+        {
+          maxConcurrency: 1,
+          completionConfig: { toleratedFailurePercentage: 7 },
+        },
+      );
+
+      expect(calls).toBe(8);
+      expect(result.completionReason).toBe("FAILURE_TOLERANCE_EXCEEDED");
+    });
+
     it("should handle non-Error rejections", async () => {
       const items = [{ id: "item-0", data: "data1", index: 0 }];
       const executor = vi.fn();
