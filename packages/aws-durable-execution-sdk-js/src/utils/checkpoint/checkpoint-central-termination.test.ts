@@ -12,7 +12,7 @@ import { CheckpointManager } from "./checkpoint-manager";
 import { TerminationManager } from "../../termination-manager/termination-manager";
 import { TerminationReason } from "../../termination-manager/types";
 import { OperationLifecycleState, OperationSubType } from "../../types";
-import { OperationType } from "../../types/wire";
+import { OperationType, OperationAction } from "../../types/wire";
 import { EventEmitter } from "events";
 import { hashId } from "../step-id-utils/step-id-utils";
 
@@ -761,6 +761,104 @@ describe("CheckpointManager - Centralized Termination", () => {
 
       // Should not have terminated
       expect(mockTerminationManager.terminate).not.toHaveBeenCalled();
+    });
+
+    it("should release an invoke START dropped after its ancestor finished", async () => {
+      checkpointManager.markAncestorFinished("1-2");
+      checkpointManager.markOperationState(
+        "1-2-3",
+        OperationLifecycleState.EXECUTING,
+        {
+          metadata: {
+            stepId: "1-2-3",
+            type: OperationType.CHAINED_INVOKE,
+            subType: OperationSubType.CHAINED_INVOKE,
+          },
+        },
+      );
+
+      // The ancestor is already finished, so the START is dropped.
+      void checkpointManager.checkpoint("1-2-3", {
+        Id: "1-2-3",
+        Action: OperationAction.START,
+        Type: OperationType.CHAINED_INVOKE,
+        SubType: OperationSubType.CHAINED_INVOKE,
+      });
+
+      expect(checkpointManager.getOperationState("1-2-3")).toBe(
+        OperationLifecycleState.COMPLETED,
+      );
+
+      checkpointManager.markOperationState(
+        "wait-1",
+        OperationLifecycleState.IDLE_AWAITED,
+        {
+          metadata: {
+            stepId: "wait-1",
+            type: OperationType.WAIT,
+            subType: OperationSubType.WAIT,
+          },
+        },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(mockTerminationManager.terminate).toHaveBeenCalledWith({
+        reason: TerminationReason.WAIT_SCHEDULED,
+      });
+    });
+  });
+
+  describe("leaving EXECUTING for IDLE_NOT_AWAITED", () => {
+    const awaitedWait = (): void => {
+      checkpointManager.markOperationState(
+        "wait-1",
+        OperationLifecycleState.IDLE_AWAITED,
+        {
+          metadata: {
+            stepId: "wait-1",
+            type: OperationType.WAIT,
+            subType: OperationSubType.WAIT,
+          },
+        },
+      );
+    };
+    const invokeMetadata = {
+      metadata: {
+        stepId: "invoke-1",
+        type: OperationType.CHAINED_INVOKE,
+        subType: OperationSubType.CHAINED_INVOKE,
+      },
+    };
+
+    it("re-runs the termination check that EXECUTING held back", async () => {
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.EXECUTING,
+        invokeMetadata,
+      );
+      awaitedWait();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mockTerminationManager.terminate).not.toHaveBeenCalled();
+
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.IDLE_NOT_AWAITED,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(mockTerminationManager.terminate).toHaveBeenCalledWith({
+        reason: TerminationReason.WAIT_SCHEDULED,
+      });
+    });
+
+    it("does not run the check for a new IDLE_NOT_AWAITED operation", async () => {
+      const checkSpy = vi.spyOn(checkpointManager as any, "checkAndTerminate");
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.IDLE_NOT_AWAITED,
+        invokeMetadata,
+      );
+      expect(checkSpy).not.toHaveBeenCalled();
     });
   });
 

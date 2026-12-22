@@ -820,6 +820,7 @@ export class CheckpointManager implements Checkpoint {
     },
   ): void {
     let op = this.operations.get(stepId);
+    const wasExecuting = op?.state === OperationLifecycleState.EXECUTING;
 
     if (!op) {
       // First call - create operation
@@ -848,8 +849,10 @@ export class CheckpointManager implements Checkpoint {
     }
 
     // Check if we should terminate
-    // Don't check for IDLE_NOT_AWAITED - operation might be awaited later or intentionally not awaited
-    if (state !== OperationLifecycleState.IDLE_NOT_AWAITED) {
+    // Don't check for IDLE_NOT_AWAITED - operation might be awaited later or intentionally not awaited.
+    // Leaving EXECUTING is the exception: rule 4 may have held back a termination
+    // that is now allowed (an invoke goes EXECUTING -> IDLE_NOT_AWAITED after START).
+    if (state !== OperationLifecycleState.IDLE_NOT_AWAITED || wasExecuting) {
       this.checkAndTerminate();
     }
   }
@@ -961,7 +964,10 @@ export class CheckpointManager implements Checkpoint {
    * - A START checkpoint is queued without waiting by a step or
    *   waitForCondition that then runs its function.
    *
-   * So only the awaited actions of non-context operations are released.
+   * An invoke awaits its START checkpoint. So an invoke START that is dropped
+   * because an ancestor finished is released too.
+   *
+   * Only the awaited actions of non-context operations are released.
    */
   private releaseAbandonedOperation(
     stepId: string,
@@ -974,7 +980,11 @@ export class CheckpointManager implements Checkpoint {
     if (op.metadata.type === OperationType.CONTEXT) {
       return;
     }
+    const isAwaitedInvokeStart =
+      data.Action === OperationAction.START &&
+      op.metadata.type === OperationType.CHAINED_INVOKE;
     if (
+      !isAwaitedInvokeStart &&
       data.Action !== OperationAction.SUCCEED &&
       data.Action !== OperationAction.FAIL &&
       data.Action !== OperationAction.RETRY

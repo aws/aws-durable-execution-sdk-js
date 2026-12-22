@@ -204,6 +204,22 @@ export const createInvokeHandler = (
 
       // Start invoke if not already started
       if (!stepData) {
+        // The invoke counts as EXECUTING while its payload is serialized and
+        // START is sent, as a step does. Otherwise an async payload serdes
+        // lets the invocation suspend before START is queued.
+        checkpoint.markOperationState(
+          stepId,
+          OperationLifecycleState.EXECUTING,
+          {
+            metadata: {
+              stepId,
+              name,
+              type: OperationType.CHAINED_INVOKE,
+              subType: OperationSubType.CHAINED_INVOKE,
+              parentId,
+            },
+          },
+        );
         const serializedPayload = await safeSerialize(
           config?.payloadSerdes || defaultSerdes,
           input,

@@ -370,6 +370,58 @@ describe("InvokeHandler", () => {
       ]);
     });
 
+    it("marks a new invoke EXECUTING before its payload is serialized", async () => {
+      (mockContext.getStepData as Mock)
+        .mockReturnValueOnce(undefined)
+        .mockReturnValue({
+          Status: OperationStatus.SUCCEEDED,
+          ChainedInvokeDetails: { Result: '{"result":"success"}' },
+        });
+
+      const markCalls = mockCheckpoint.markOperationState as Mock;
+      let stateDuringSerialize: unknown;
+      const payloadSerdes = {
+        serialize: vi.fn().mockImplementation(async () => {
+          stateDuringSerialize = markCalls.mock.calls.at(-1)?.[1];
+          return '{"test":"data"}';
+        }),
+        deserialize: vi.fn(),
+      };
+
+      const invokeHandler = createInvokeHandler(
+        mockContext,
+        mockCheckpoint,
+        mockCreateStepId,
+        undefined,
+        undefined,
+      );
+
+      await invokeHandler("test-function", { test: "data" }, { payloadSerdes });
+
+      expect(stateDuringSerialize).toBe(OperationLifecycleState.EXECUTING);
+      expect(markCalls.mock.calls[0]).toEqual([
+        "test-step-1",
+        OperationLifecycleState.EXECUTING,
+        {
+          metadata: {
+            stepId: "test-step-1",
+            name: undefined,
+            type: OperationType.CHAINED_INVOKE,
+            subType: OperationSubType.CHAINED_INVOKE,
+            parentId: undefined,
+          },
+        },
+      ]);
+      // START is sent before the invoke leaves EXECUTING.
+      const idleIndex = markCalls.mock.calls.findIndex(
+        (call) => call[1] === OperationLifecycleState.IDLE_NOT_AWAITED,
+      );
+      expect(idleIndex).toBeGreaterThan(0);
+      expect(
+        (mockCheckpoint.checkpoint as Mock).mock.invocationCallOrder[0],
+      ).toBeLessThan(markCalls.mock.invocationCallOrder[idleIndex]);
+    });
+
     it("should create checkpoint for new invoke without name and without input", async () => {
       (mockContext.getStepData as Mock)
         .mockReturnValueOnce(undefined)
