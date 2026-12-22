@@ -24,10 +24,7 @@ import {
   safeDeserialize,
 } from "../../errors/serdes-errors/serdes-errors";
 import { validateReplayConsistency } from "../../utils/replay-validation/replay-validation";
-import {
-  type DurableInstrumentationPlugin,
-  PluginOperationStatus,
-} from "../../types/plugin";
+import type { DurableInstrumentationPlugin } from "../../types/plugin";
 import {
   backfillOperationInfo,
   toOperationInfo,
@@ -241,11 +238,6 @@ export const createInvokeHandler = (
           targetFunctionName: funcId,
         });
 
-        await plugin.onOperationStart?.({
-          ...opInfo,
-          status: PluginOperationStatus.STARTED,
-          isReplay: false,
-        });
         await checkpoint.checkpoint(stepId, {
           Id: stepId,
           ParentId: parentId,
@@ -263,6 +255,9 @@ export const createInvokeHandler = (
           },
         });
         stepData = context.getStepData(stepId);
+        const operationInfo = toOperationInfo(stepData);
+        backfillOperationInfo(operationInfo, opInfo);
+        await plugin.onOperationStart?.({ ...operationInfo, isReplay: false });
       } else {
         const operationInfo = toOperationInfo(stepData);
         backfillOperationInfo(operationInfo, opInfo);
