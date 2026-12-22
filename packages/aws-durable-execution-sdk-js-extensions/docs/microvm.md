@@ -149,6 +149,7 @@ A terminate failure does not fail the operation. The job result is already recor
 The terminate step runs only when the operation sees the job's outcome. In these cases it never does, and the MicroVM also runs until its maximum duration:
 
 - A `map` or `parallel` completes early, for example with `minSuccessful`, while an item still waits for its MicroVM. The SDK never runs that item again.
+  An item that still sends its job over HTTP stops: the request step ends its in-flight request and its retries, so the invocation can suspend.
 - The execution fails, times out, or is stopped while the operation waits.
 - A launch attempt that timed out or lost its connection can still have created a MicroVM. When the launch step still fails, the operation never learns that MicroVM's ID. So it cannot terminate that MicroVM.
 

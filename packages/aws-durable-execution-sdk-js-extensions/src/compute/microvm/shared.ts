@@ -703,6 +703,7 @@ export async function deliverJob(
             client,
             microvmId: launched.microvmId,
             remainingTimeMs: remainingTime(child),
+            signal: stepContext.signal,
           });
         } catch (error) {
           if (!(error instanceof MicrovmStateCheckError)) {
@@ -739,6 +740,9 @@ export async function deliverJob(
         remainingTimeMs: remainingTime(child),
         log,
         stateCheck,
+        // An older core SDK has no StepContext.signal. The call then runs
+        // without a signal.
+        signal: stepContext.signal,
       });
     },
     {

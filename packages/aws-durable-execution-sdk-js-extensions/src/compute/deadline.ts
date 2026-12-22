@@ -104,9 +104,12 @@ export function tooLittleTimeMessage(
  * 1. Without a deadline, the call runs with the client's own settings.
  * 2. With a deadline, the call gets an abort signal that fires at the
  *    deadline. The signal also stops the AWS SDK's own retries of the call.
- * 3. An aborted call throws the result of `onExpired`. That error is
- *    retryable, so the step retries in a later invocation. The AWS SDK's
- *    `AbortError` is not retryable, so it is not rethrown.
+ * 3. With `signal`, the call gets that signal too. It stops when the caller
+ *    no longer needs the result, for example when a `map` completes early.
+ * 4. A call that the deadline aborted throws the result of `onExpired`. That
+ *    error is retryable, so the step retries in a later invocation. The AWS
+ *    SDK's `AbortError` is not retryable, so it is not rethrown. A call that
+ *    `signal` aborted throws the reason of `signal`.
  *
  * @internal
  */
@@ -114,17 +117,30 @@ export async function callBeforeDeadline<T>(
   call: (options: { abortSignal?: AbortSignal }) => Promise<T>,
   hardDeadline: number | undefined,
   onExpired: () => Error,
+  signal?: AbortSignal,
 ): Promise<T> {
-  if (hardDeadline === undefined) {
+  const timeout =
+    hardDeadline === undefined
+      ? undefined
+      : AbortSignal.timeout(
+          callBudgetMs(hardDeadline, Number.MAX_SAFE_INTEGER, onExpired),
+        );
+  const combined =
+    timeout === undefined
+      ? signal
+      : signal === undefined
+        ? timeout
+        : AbortSignal.any([timeout, signal]);
+  if (combined === undefined) {
     return call({});
   }
-  const signal = AbortSignal.timeout(
-    callBudgetMs(hardDeadline, Number.MAX_SAFE_INTEGER, onExpired),
-  );
   try {
-    return await call({ abortSignal: signal });
+    return await call({ abortSignal: combined });
   } catch (error) {
-    if (signal.aborted) {
+    if (signal?.aborted) {
+      signal.throwIfAborted();
+    }
+    if (timeout?.aborted) {
       throw onExpired();
     }
     throw error;

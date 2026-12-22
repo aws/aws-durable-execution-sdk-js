@@ -26,6 +26,8 @@ interface StateCheckOptions {
    * number means the same.
    */
   remainingTimeMs?: () => number | undefined;
+  /** The signal of the step that runs the check. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -110,8 +112,12 @@ export async function checkNotEnded(
         new MicrovmEndpointUnavailableError(
           `GetMicrovm for MicroVM ${microvmId} did not end before the invocation reserve, after ${Date.now() - started} ms.`,
         ),
+      options.signal,
     );
   } catch (error) {
+    // The caller's signal aborts because the step's result is no longer
+    // used. That is not a failed state check, so it is not logged as one.
+    options.signal?.throwIfAborted();
     if (error instanceof MicrovmEndpointUnavailableError) {
       throw error;
     }
