@@ -262,10 +262,9 @@ async function runHandler<
       };
 
       try {
-        log(
-          "🎯",
-          `Starting handler execution, handler event: ${customerHandlerEvent}`,
-        );
+        log("🎯", "Starting handler execution", () => ({
+          handlerEvent: customerHandlerEvent,
+        }));
         let handlerPromiseResolved = false;
         let terminationPromiseResolved = false;
         /**
