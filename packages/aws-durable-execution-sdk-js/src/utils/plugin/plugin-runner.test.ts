@@ -149,6 +149,28 @@ describe("createPluginRunner", () => {
       expect(plugin.onOperationAttemptEnd).toHaveBeenCalledWith(attemptEndInfo);
     });
 
+    it("leaves onOperationChange undefined when no plugin has it", () => {
+      const runner = createPluginRunner([
+        { onOperationEnd: vi.fn() },
+        { onOperationStart: vi.fn() },
+      ]);
+
+      expect(runner.onOperationChange).toBeUndefined();
+    });
+
+    it("defines onOperationChange when one of several plugins has it", () => {
+      const withHook: Mocked<DurableInstrumentationPlugin> = {
+        onOperationChange: vi.fn(),
+      };
+      const runner = createPluginRunner([{}, withHook]);
+
+      runner.onOperationChange!(operationChangeInfo);
+
+      expect(withHook.onOperationChange).toHaveBeenCalledWith(
+        operationChangeInfo,
+      );
+    });
+
     it("calls onOperationChange on all plugins", () => {
       const plugin: Mocked<DurableInstrumentationPlugin> = {
         onOperationChange: vi.fn(),

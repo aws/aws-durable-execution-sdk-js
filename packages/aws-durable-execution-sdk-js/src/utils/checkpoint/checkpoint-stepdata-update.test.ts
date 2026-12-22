@@ -154,6 +154,45 @@ describe("CheckpointManager - StepData Update", () => {
     );
   });
 
+  it("does not count stepData keys for the debug log while logging is off", async () => {
+    let keyReads = 0;
+    const watched = new Proxy(mockContext._stepData, {
+      ownKeys: (target) => {
+        keyReads++;
+        return Reflect.ownKeys(target);
+      },
+    });
+    const manager = createTestCheckpointManager(
+      { ...mockContext, _stepData: watched },
+      TEST_CONSTANTS.CHECKPOINT_TOKEN,
+      mockEmitter,
+      mockLogger,
+    );
+    mockState.checkpoint.mockResolvedValue({
+      CheckpointToken: "new-token",
+      NewExecutionState: {
+        Operations: [
+          {
+            Id: "step-1",
+            Status: OperationStatus.SUCCEEDED,
+            SubType: OperationSubType.STEP,
+            Type: OperationType.STEP,
+            StartTimestamp: new Date(),
+          },
+        ],
+      },
+    });
+
+    await manager.checkpoint("step-1", {
+      Action: "SUCCEED",
+      SubType: OperationSubType.STEP,
+      Type: OperationType.STEP,
+    });
+
+    expect(watched["step-1"]).toBeDefined();
+    expect(keyReads).toBe(0);
+  });
+
   it("should handle checkpoint response without newExecutionState", async () => {
     // Arrange
     const checkpointResponse: CheckpointDurableExecutionResponse = {

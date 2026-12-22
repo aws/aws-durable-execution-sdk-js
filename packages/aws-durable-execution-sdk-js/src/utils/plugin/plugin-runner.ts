@@ -372,8 +372,13 @@ export function createPluginRunner(
     ): CustomerFnResult => runAsCallback("wrapOperationAttemptFn", info, fn),
     onOperationAttemptEnd: (info: AttemptEndInfo): Promise<void> =>
       fireAndForget("onOperationAttemptEnd", info),
-    onOperationChange: (info: OperationChangeInfo): Promise<void> =>
-      fireAndForget("onOperationChange", info),
+    // Defined only when a plugin has the hook: the checkpoint manager builds a map of every
+    // operation for each call, so a runner that always defines it charges that cost to plugins
+    // that never use it.
+    ...(plugins.some((p) => p.onOperationChange) && {
+      onOperationChange: (info: OperationChangeInfo): Promise<void> =>
+        fireAndForget("onOperationChange", info),
+    }),
     enrichLogContext: (): Record<string, string | number | boolean> => {
       const fields: Record<string, string | number | boolean> = {};
       for (const p of plugins) {

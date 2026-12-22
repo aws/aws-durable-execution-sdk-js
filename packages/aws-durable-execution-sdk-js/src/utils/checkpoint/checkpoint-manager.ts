@@ -777,9 +777,9 @@ export class CheckpointManager implements Checkpoint {
       });
     }
 
-    log("✅", "StepData update completed:", {
+    log("✅", "StepData update completed:", () => ({
       totalStepDataEntries: Object.keys(this.stepData).length,
-    });
+    }));
   }
   private resolveWaitingOperation(hashedStepId: string): void {
     // O(1) lookup via reverse index instead of hashing every tracked operation
