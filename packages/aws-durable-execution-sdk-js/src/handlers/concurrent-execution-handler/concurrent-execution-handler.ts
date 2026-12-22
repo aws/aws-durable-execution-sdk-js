@@ -24,28 +24,12 @@ import {
   restoreBatchResult,
   createBatchResultSerdes,
 } from "./batch-result";
-import { ChildContextError } from "../../errors/durable-error/durable-error";
+import {
+  ChildContextError,
+  VALID_COMPLETION_REASONS,
+} from "../../errors/durable-error/durable-error";
 import { TerminationManager } from "../../termination-manager/termination-manager";
 import { TerminationReason } from "../../termination-manager/types";
-
-/**
- * Valid {@link CompletionReason} values, used to validate a reason read back
- * from a checkpointed summary. Typed as `Record<CompletionReason, true>` so it
- * is exhaustive by construction: adding a value to the {@link CompletionReason}
- * union turns this into a compile error until the new value is listed here — the
- * validator can never silently omit a reason (and no extra public API is
- * exported to keep it in sync). A reason not present here (a malformed or
- * hand-authored summary) is ignored so an arbitrary string can never leak into
- * {@link BatchResult.completionReason}; replay re-infers the reason from the
- * reconstructed items instead.
- */
-const VALID_COMPLETION_REASONS: Record<CompletionReason, true> = {
-  ALL_COMPLETED: true,
-  MIN_SUCCESSFUL_REACHED: true,
-  FAILURE_TOLERANCE_EXCEEDED: true,
-  CUSTOM_COMPLETION_SUCCEEDED: true,
-  CUSTOM_COMPLETION_FAILED: true,
-};
 
 /**
  * Whether `failureCount` of `totalCount` items is more than

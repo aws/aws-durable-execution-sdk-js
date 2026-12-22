@@ -8,6 +8,7 @@ import { BatchItem, BatchItemStatus } from "../../types";
 import {
   ChildContextError,
   CallbackError,
+  BatchCompletionError,
 } from "../../errors/durable-error/durable-error";
 import { MockBatchResult } from "../../testing/mock-batch-result";
 
@@ -206,6 +207,32 @@ describe("BatchResult", () => {
       expect(restored?.successCount).toBe(2);
       expect(restored?.succeeded().map((item) => item.index)).toEqual([0, 1]);
       expect(restored?.getResults()).toStrictEqual([undefined, 10]);
+    });
+
+    it("keeps a BatchCompletionError cause through batch serialization", async () => {
+      const serdes = createBatchResultSerdes<string>();
+      const original = new BatchResultImpl<string>(
+        [
+          {
+            index: 0,
+            status: BatchItemStatus.FAILED,
+            error: new ChildContextError(
+              "inner batch failed",
+              new BatchCompletionError("CUSTOM_COMPLETION_FAILED"),
+            ),
+          },
+        ],
+        "ALL_COMPLETED",
+      );
+      const context = { entityId: "test", durableExecutionArn: "arn:test" };
+      const serialized = await serdes.serialize(original, context);
+      const restored = await serdes.deserialize(serialized, context);
+
+      const cause = restored?.failed()[0].error.cause;
+      expect(cause).toBeInstanceOf(BatchCompletionError);
+      expect((cause as BatchCompletionError).completionReason).toBe(
+        "CUSTOM_COMPLETION_FAILED",
+      );
     });
 
     it("should restore BatchResult with DurableOperationError objects", () => {

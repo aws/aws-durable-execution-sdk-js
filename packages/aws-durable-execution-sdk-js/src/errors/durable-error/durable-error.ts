@@ -4,7 +4,46 @@ import { STORE_STACK_TRACES } from "../../utils/constants/constants";
 import type { CompletionReason } from "../../types/batch";
 
 /**
+ * Valid {@link CompletionReason} values, used to validate a reason read back
+ * from a checkpoint. Typed as `Record<CompletionReason, true>` so it is
+ * exhaustive by construction: a new value in the {@link CompletionReason}
+ * union is a compile error until it is listed here.
+ *
+ * @internal
+ */
+export const VALID_COMPLETION_REASONS: Record<CompletionReason, true> = {
+  ALL_COMPLETED: true,
+  MIN_SUCCESSFUL_REACHED: true,
+  FAILURE_TOLERANCE_EXCEEDED: true,
+  CUSTOM_COMPLETION_SUCCEEDED: true,
+  CUSTOM_COMPLETION_FAILED: true,
+};
+
+/**
+ * Reads the completion reason of a checkpointed BatchCompletionError from its
+ * message. The wire error object has no field of its own for it, and
+ * `errorData` belongs to the caller. The default message ends with
+ * `(<reason>)`. A custom message carries no reason, so the result falls back
+ * to `CUSTOM_COMPLETION_FAILED`, the only reason `throwIfError` throws for.
+ */
+function completionReasonFromMessage(
+  message: string | undefined,
+): CompletionReason {
+  const reason = message?.match(/\(([A-Z_]+)\)$/)?.[1];
+  return reason !== undefined && Object.hasOwn(VALID_COMPLETION_REASONS, reason)
+    ? (reason as CompletionReason)
+    : "CUSTOM_COMPLETION_FAILED";
+}
+
+/**
  * Base class for all durable operation errors
+ *
+ * @remarks
+ * A checkpointed error is rebuilt from its saved name. Do not give an
+ * application error the name of an SDK error class (for example
+ * `CallbackError` or `StepError`): after a checkpoint it is rebuilt as that
+ * SDK class.
+ *
  * @public
  */
 export abstract class DurableOperationError extends Error {
@@ -88,6 +127,13 @@ export abstract class DurableOperationError extends Error {
       case "PromiseCombinatorError":
         return new PromiseCombinatorError(
           errorObject.ErrorMessage || "Promise combinator failed",
+          cause,
+          errorObject.ErrorData,
+        );
+      case "BatchCompletionError":
+        return new BatchCompletionError(
+          completionReasonFromMessage(errorObject.ErrorMessage),
+          errorObject.ErrorMessage,
           cause,
           errorObject.ErrorData,
         );
@@ -260,6 +306,12 @@ export class WaitForConditionError extends DurableOperationError {
  * completed as failed because a custom `shouldComplete` decision returned a
  * `FAILED` outcome (`CUSTOM_COMPLETION_FAILED`) — even when no individual item
  * failed (e.g. a required quorum could not be met).
+ *
+ * When this error is checkpointed (for example when it leaves a
+ * `runInChildContext`), `completionReason` is rebuilt from the default
+ * message, which ends with `(<reason>)`. With a custom message, the rebuilt
+ * error reads the reason at the end of that message, or
+ * `CUSTOM_COMPLETION_FAILED` when there is none.
  * @public
  */
 export class BatchCompletionError extends DurableOperationError {
