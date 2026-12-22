@@ -376,6 +376,12 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
     parentId: parentId ? hashId(parentId) : undefined,
   };
 
+  // A virtual context is not checkpointed, so plugins learn from its first
+  // operation whether it started in an earlier invocation. Its function
+  // finishes in this invocation, so its end is reported as new, like the end
+  // of a non-virtual context.
+  const isVirtualReplay = isVirtual && hasVirtualContextRun(context, entityId);
+
   // Checkpoint at start if not already started and not virtual (fire-and-forget for performance)
   if (!isVirtual && context.getStepData(entityId) === undefined) {
     const subType = options?.subType || OperationSubType.RUN_IN_CHILD_CONTEXT;
@@ -394,7 +400,10 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
       isReplay: false,
     });
   } else {
-    await plugin.onOperationStart?.({ ...opInfo, isReplay: true });
+    await plugin.onOperationStart?.({
+      ...opInfo,
+      isReplay: !isVirtual || isVirtualReplay,
+    });
   }
 
   const childReplayMode = determineChildReplayMode(context, entityId);
@@ -587,7 +596,7 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
       await plugin.onOperationEnd?.({
         ...opInfo,
         status: PluginOperationStatus.SUCCEEDED,
-        isReplay: true,
+        isReplay: false,
       });
     }
 
@@ -663,7 +672,7 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
       await plugin.onOperationEnd?.({
         ...opInfo,
         status: PluginOperationStatus.FAILED,
-        isReplay: true,
+        isReplay: false,
         error: reconstructedError,
       });
     }
