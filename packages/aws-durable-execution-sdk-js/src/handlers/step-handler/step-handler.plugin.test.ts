@@ -8,7 +8,7 @@ import {
   type Mock,
 } from "vitest";
 import { createStepHandler } from "./step-handler";
-import { ExecutionContext } from "../../types";
+import { ExecutionContext, StepSemantics } from "../../types";
 import { Context } from "aws-lambda";
 import { createDefaultLogger } from "../../utils/logger/default-logger";
 import { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
@@ -269,6 +269,93 @@ describe("Step Handler - plugin hooks", () => {
 
     const result = await stepHandler("my-step", stepFn);
     expect(result).toBe("result");
+  });
+
+  describe("interrupted AtMostOnce step on replay", () => {
+    const interruptedStep = (): void => {
+      (mockContext.getStepData as Mock).mockReturnValue({
+        Id: hashId("step-1"),
+        Status: OperationStatus.STARTED,
+        StepDetails: { Attempt: 0 },
+      });
+      mockPlugin.onOperationStart = vi.fn();
+      mockPlugin.onOperationEnd = vi.fn();
+    };
+
+    it("calls start, attempt end and end hooks when the step fails", async () => {
+      interruptedStep();
+      const stepHandler = createStepHandler(
+        mockContext,
+        mockCheckpoint,
+        mockParentContext,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        undefined,
+        mockPlugin,
+      );
+
+      await expect(
+        stepHandler("charge", vi.fn(), {
+          semantics: StepSemantics.AtMostOnce,
+          retryStrategy: () => ({ shouldRetry: false }),
+        }),
+      ).rejects.toThrow();
+
+      expect(mockPlugin.onOperationStart).toHaveBeenCalledTimes(1);
+      expect(mockPlugin.onOperationStart).toHaveBeenCalledWith(
+        expect.objectContaining({ isReplay: true, name: "charge" }),
+      );
+      expect(mockPlugin.onOperationAttemptEnd).toHaveBeenCalledTimes(1);
+      expect(mockPlugin.onOperationAttemptEnd).toHaveBeenCalledWith(
+        expect.objectContaining({
+          attempt: 1,
+          outcome: AttemptEndInfoOutcome.FAILED,
+          error: expect.objectContaining({ name: "StepInterruptedError" }),
+        }),
+      );
+      expect(mockPlugin.onOperationEnd).toHaveBeenCalledTimes(1);
+      expect(mockPlugin.onOperationEnd).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isReplay: false,
+          error: expect.objectContaining({ name: "StepInterruptedError" }),
+        }),
+      );
+      expect(mockPlugin.onOperationAttemptStart).not.toHaveBeenCalled();
+    });
+
+    it("calls start and attempt end hooks, and no end hook, when the step retries", async () => {
+      interruptedStep();
+      // Stop after the RETRY: the retry timer never fires in this test.
+      (mockCheckpoint.waitForRetryTimer as Mock).mockReturnValue(
+        new Promise(() => {}),
+      );
+      const stepHandler = createStepHandler(
+        mockContext,
+        mockCheckpoint,
+        mockParentContext,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        undefined,
+        mockPlugin,
+      );
+
+      void stepHandler("charge", vi.fn(), {
+        semantics: StepSemantics.AtMostOnce,
+        retryStrategy: () => ({ shouldRetry: true, delay: { seconds: 1 } }),
+      });
+      await vi.waitFor(() =>
+        expect(mockCheckpoint.waitForRetryTimer).toHaveBeenCalled(),
+      );
+
+      expect(mockPlugin.onOperationStart).toHaveBeenCalledTimes(1);
+      expect(mockPlugin.onOperationAttemptEnd).toHaveBeenCalledTimes(1);
+      expect(mockPlugin.onOperationAttemptEnd).toHaveBeenCalledWith(
+        expect.objectContaining({ outcome: AttemptEndInfoOutcome.FAILED }),
+      );
+      expect(mockPlugin.onOperationEnd).not.toHaveBeenCalled();
+    });
   });
 
   it("should not call plugin hooks when an ancestor context has finished", async () => {

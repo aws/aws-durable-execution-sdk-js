@@ -39,6 +39,7 @@ import { createErrorObjectFromError } from "../../utils/error-object/error-objec
 import { validateReplayConsistency } from "../../utils/replay-validation/replay-validation";
 import type { DurableLogger } from "../../types/durable-logger";
 import {
+  type AttemptEndInfo,
   type DurableInstrumentationPlugin,
   AttemptEndInfoOutcome,
   type CustomerFnResult,
@@ -197,6 +198,22 @@ export const createStepHandler = <Logger extends DurableLogger>(
         const currentAttempt = (stepData.StepDetails?.Attempt || 0) + 1;
         const retryDecision = decideRetry(error, currentAttempt);
 
+        // The step started in an earlier invocation and has not finished, so
+        // plugins get the replayed start and the outcome of the interrupted
+        // attempt, as for any other attempt.
+        const operationInfo = toOperationInfo(stepData);
+        backfillOperationInfo(operationInfo, opInfo);
+        await plugin.onOperationStart?.({ ...operationInfo, isReplay: true });
+        const interruptedAttemptEndInfo = (): AttemptEndInfo => {
+          const info = toAttemptEndInfo(
+            context.getStepData(stepId),
+            AttemptEndInfoOutcome.FAILED,
+            { attempt: currentAttempt, error },
+          );
+          backfillOperationInfo(info, opInfo);
+          return info;
+        };
+
         if (!retryDecision.shouldRetry) {
           await checkpoint.checkpoint(stepId, {
             Id: stepId,
@@ -220,6 +237,13 @@ export const createStepHandler = <Logger extends DurableLogger>(
               },
             },
           );
+          const attemptEndInfo = interruptedAttemptEndInfo();
+          await plugin.onOperationAttemptEnd?.(attemptEndInfo);
+          await plugin.onOperationEnd?.({
+            ...attemptEndInfo,
+            isReplay: false,
+            error,
+          });
           throw DurableOperationError.fromErrorObject(
             createErrorObjectFromError(error),
           );
@@ -239,6 +263,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
               : 1,
           },
         });
+        await plugin.onOperationAttemptEnd?.(interruptedAttemptEndInfo());
 
         checkpoint.markOperationState(
           stepId,
