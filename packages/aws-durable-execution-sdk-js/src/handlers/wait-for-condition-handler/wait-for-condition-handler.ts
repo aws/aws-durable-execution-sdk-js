@@ -282,6 +282,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
           await hooks.onOperationStart?.({ ...operationInfo, isReplay: true });
         }
 
+        const attemptStartTimestamp = new Date();
         try {
           const waitForConditionContext: WaitForConditionContext<Logger> = {
             logger,
@@ -290,7 +291,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
 
           const attemptInfo = toAttemptInfo(stepData, currentAttempt);
           backfillOperationInfo(attemptInfo, opInfo);
-          attemptInfo.startTimestamp = new Date();
+          attemptInfo.startTimestamp = attemptStartTimestamp;
           const checkFunc = (): Promise<T> =>
             check(currentState, waitForConditionContext);
 
@@ -350,10 +351,9 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
               },
             );
             backfillOperationInfo(attemptEndInfo, opInfo);
-            await hooks.onOperationAttemptEnd?.({
-              ...attemptEndInfo,
-              startTimestamp: attemptEndInfo.endTimestamp,
-            });
+            attemptEndInfo.startTimestamp = attemptStartTimestamp;
+            attemptEndInfo.endTimestamp = new Date();
+            await hooks.onOperationAttemptEnd?.(attemptEndInfo);
             await hooks.onOperationEnd?.({
               ...attemptEndInfo,
               isReplay: false,
@@ -395,10 +395,9 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
             },
           );
           backfillOperationInfo(attemptEndInfo, opInfo);
-          await hooks.onOperationAttemptEnd?.({
-            ...attemptEndInfo,
-            startTimestamp: attemptEndInfo.endTimestamp,
-          });
+          attemptEndInfo.startTimestamp = attemptStartTimestamp;
+          attemptEndInfo.endTimestamp = new Date();
+          await hooks.onOperationAttemptEnd?.(attemptEndInfo);
 
           checkpoint.markOperationState(
             stepId,
@@ -439,10 +438,9 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
             },
           );
           backfillOperationInfo(attemptEndInfo, opInfo);
-          await hooks.onOperationAttemptEnd?.({
-            ...attemptEndInfo,
-            startTimestamp: attemptEndInfo.endTimestamp,
-          });
+          attemptEndInfo.startTimestamp = attemptStartTimestamp;
+          attemptEndInfo.endTimestamp = new Date();
+          await hooks.onOperationAttemptEnd?.(attemptEndInfo);
           await hooks.onOperationEnd?.({
             ...attemptEndInfo,
             isReplay: false,

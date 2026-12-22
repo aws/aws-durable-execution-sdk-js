@@ -250,6 +250,84 @@ describe("WaitForCondition Handler - plugin hooks", () => {
     expect(checkFunc).toHaveBeenCalled();
   });
 
+  it("should report the attempt start and end time on succeeded, retry and failed attempts", async () => {
+    (mockPlugin.wrapOperationAttemptFn as Mock).mockImplementation(
+      (_info: unknown, fn: () => unknown) => fn(),
+    );
+    // The operation's backend start time, earlier than any attempt start.
+    const operationStart = new Date(Date.now() - 60_000);
+    (mockContext.getStepData as Mock).mockImplementation(() =>
+      (mockCheckpoint.checkpoint as Mock).mock.calls.length > 0
+        ? { StartTimestamp: operationStart, StepDetails: {} }
+        : null,
+    );
+    const sleep = (ms: number): Promise<void> =>
+      new Promise((resolve) => setTimeout(resolve, ms));
+    let call = 0;
+    const checkFunc: WaitForConditionCheckFunc<number, DurableLogger> = vi.fn(
+      async () => {
+        await sleep(20);
+        if (++call === 3) {
+          throw new Error("check failed");
+        }
+        return call;
+      },
+    );
+    const handler = createWaitForConditionHandler(
+      mockContext,
+      mockCheckpoint,
+      createStepId,
+      createDefaultLogger(),
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+
+    await expect(
+      handler("my-condition", checkFunc, {
+        // Continue after attempt 1 (RETRY). Attempt 2 stops (SUCCEED).
+        waitStrategy: (state: number) =>
+          state === 1
+            ? { shouldContinue: true, delay: { seconds: 1 } }
+            : { shouldContinue: false },
+        initialState: 0,
+      }),
+    ).resolves.toBe(2);
+
+    // A new operation whose check throws (FAIL).
+    call = 2;
+    await expect(
+      handler("my-condition", checkFunc, {
+        waitStrategy: () => ({ shouldContinue: false }),
+        initialState: 0,
+      }),
+    ).rejects.toThrow();
+
+    const starts = (mockPlugin.onOperationAttemptStart as Mock).mock.calls.map(
+      ([info]) => info,
+    );
+    const ends = (mockPlugin.onOperationAttemptEnd as Mock).mock.calls.map(
+      ([info]) => info,
+    );
+    // Each attempt end reports the start time its attempt start reported,
+    // not the operation's start time.
+    expect(ends.map((info) => info.startTimestamp)).toEqual(
+      starts.map((info) => info.startTimestamp),
+    );
+    expect(ends.map((info) => info.outcome)).toEqual([
+      AttemptEndInfoOutcome.SUCCEEDED,
+      AttemptEndInfoOutcome.SUCCEEDED,
+      AttemptEndInfoOutcome.FAILED,
+    ]);
+    for (const info of ends) {
+      expect(info.startTimestamp).toBeInstanceOf(Date);
+      expect(info.endTimestamp).toBeInstanceOf(Date);
+      expect(
+        info.endTimestamp.getTime() - info.startTimestamp.getTime(),
+      ).toBeGreaterThanOrEqual(15);
+    }
+  });
+
   it("should skip the hooks of a later attempt when an ancestor finishes during the retry wait", async () => {
     (mockPlugin.wrapOperationAttemptFn as Mock).mockImplementation(
       (_info: unknown, fn: () => unknown) => fn(),
