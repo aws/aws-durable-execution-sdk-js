@@ -588,6 +588,55 @@ describe("WaitForCondition Handler", () => {
         activeContextFor(3, undefined),
       ]);
     });
+
+    it("should stay pending when an abandoned retry is cleaned up", async () => {
+      let abandoned = false;
+      (mockCheckpoint as any).hasFinishedAncestor = vi.fn(() => abandoned);
+      (mockCheckpoint.markOperationState as Mock).mockImplementation(
+        (_stepId: string, state: OperationLifecycleState) => {
+          if (state === OperationLifecycleState.RETRY_WAITING) {
+            abandoned = true;
+          }
+        },
+      );
+      (mockCheckpoint.waitForRetryTimer as Mock).mockImplementation(() => {
+        if (abandoned) {
+          throw new Error("Operation step-1 not found");
+        }
+        return Promise.resolve();
+      });
+
+      const handler = createWaitForConditionHandler(
+        mockContext,
+        mockCheckpoint,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        getFakeSerdes,
+      );
+
+      const checkFunc: WaitForConditionCheckFunc<number, DurableLogger> = vi
+        .fn()
+        .mockResolvedValue(1);
+
+      const outcome = handler(checkFunc, {
+        waitStrategy: () => ({ shouldContinue: true, delay: { seconds: 1 } }),
+        initialState: 0,
+      }).then(
+        () => "resolved",
+        (error: unknown) =>
+          `rejected: ${error instanceof Error ? error.message : String(error)}`,
+      );
+
+      const result = await Promise.race([
+        outcome,
+        new Promise<string>((resolve) =>
+          setTimeout(() => resolve("pending"), 50),
+        ),
+      ]);
+
+      expect(result).toBe("pending");
+    });
   });
 
   describe("Serdes error handling", () => {

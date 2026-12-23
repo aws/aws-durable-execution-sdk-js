@@ -86,6 +86,24 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
     const serdes =
       config.serdes || (getDefaultSerdes ? getDefaultSerdes() : defaultSerdes);
 
+    // The checkpoint manager deletes a RETRY_WAITING operation whose ancestor
+    // finished. Its retry timer then throws "not found". An abandoned
+    // operation must stay parked, as a dropped checkpoint does, so the
+    // caller's catch does not run.
+    const waitForRetryOrPark = async (): Promise<void> => {
+      if (checkpoint.hasFinishedAncestor?.(stepId)) {
+        return new Promise<void>(() => {});
+      }
+      try {
+        await checkpoint.waitForRetryTimer(stepId);
+      } catch (error) {
+        if (!checkpoint.hasFinishedAncestor?.(stepId)) {
+          throw error;
+        }
+        return new Promise<void>(() => {});
+      }
+    };
+
     const phase1Promise = (async (): Promise<T> => {
       let stepData = context.getStepData(stepId);
 
@@ -181,7 +199,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
           },
         );
         return (async (): Promise<T> => {
-          await checkpoint.waitForRetryTimer(stepId);
+          await waitForRetryOrPark();
           stepData = context.getStepData(stepId);
           return await executeCheckLogic();
         })();
@@ -465,7 +483,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
         // return and the catch throws. The next attempt runs outside the try,
         // so a failure in it is not caught by this attempt's catch, which
         // would send a second FAIL for the same operation.
-        await checkpoint.waitForRetryTimer(stepId);
+        await waitForRetryOrPark();
         return await executeCheckLogic();
       }
     })();

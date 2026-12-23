@@ -351,10 +351,11 @@ describe("WaitForCondition Handler - plugin hooks", () => {
     );
     mockPlugin.onOperationStart = vi.fn();
     // Attempt 1 runs before the ancestor finishes, attempt 2 after it.
-    (mockCheckpoint as any).hasFinishedAncestor = vi
-      .fn()
-      .mockReturnValueOnce(false)
-      .mockReturnValue(true);
+    let ancestorFinished = false;
+    (mockCheckpoint as any).hasFinishedAncestor = vi.fn(() => ancestorFinished);
+    (mockCheckpoint.waitForRetryTimer as Mock).mockImplementation(async () => {
+      ancestorFinished = true;
+    });
     const handler = createWaitForConditionHandler(
       mockContext,
       mockCheckpoint,
