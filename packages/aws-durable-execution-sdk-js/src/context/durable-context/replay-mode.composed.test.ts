@@ -29,7 +29,7 @@ const op = (
 const replayRoot = async (
   records: Op[],
   fn: (context: DurableContext<DurableLogger>) => Promise<unknown>,
-  updatedIds: string[] = [],
+  updatedIds?: string[],
 ): Promise<string[]> => {
   const lines: string[] = [];
   const record = (message: unknown): void => {
@@ -38,7 +38,9 @@ const replayRoot = async (
   const { context } = createTestDurableContext({
     durableExecutionMode: DurableExecutionMode.ReplayMode,
     existingOperations: records as never,
-    updatedOperationIds: updatedIds.map((id) => hashId(id)),
+    ...(updatedIds !== undefined && {
+      updatedOperationIds: updatedIds.map((id) => hashId(id)),
+    }),
   });
   context.configureLogger({
     customLogger: { info: record, warn: record, error: record, debug: record },
@@ -422,10 +424,10 @@ describe("virtual child context logs on replay", () => {
     expect(lines).toEqual(["end"]);
   });
 
-  it("writes no line again for a virtual context that finished earlier", async () => {
+  it("uses the old next-operation check when UpdatedOperationIds is absent", async () => {
     const lines = await replayRoot(itemRecords, item);
 
-    expect(lines).toEqual([]);
+    expect(lines).toEqual(["end"]);
   });
 });
 
@@ -658,4 +660,151 @@ describe("root logs after an operation that finished inside the earlier invocati
       expect(lines).toEqual(["z"]);
     },
   );
+});
+
+describe("root logs when the await-time check does not apply", () => {
+  it.each([undefined, ["not-the-wait"]])(
+    "writes after a finished wait when UpdatedOperationIds is %s",
+    async (updatedIds) => {
+      const lines = await replayRoot(
+        [
+          op("1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+            SubType: "Wait",
+            Name: "w",
+          }),
+        ],
+        async (context) => {
+          await context.wait("w", { seconds: 1 });
+          context.logger.info("after wait");
+        },
+        updatedIds,
+      );
+
+      expect(lines).toEqual(["after wait"]);
+    },
+  );
+
+  it.each([undefined, ["not-the-callback"]])(
+    "writes after a finished callback when UpdatedOperationIds is %s",
+    async (updatedIds) => {
+      const lines = await replayRoot(
+        [
+          op("1", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
+            SubType: "Callback",
+            CallbackDetails: { CallbackId: "cb-1", Result: "ok" },
+          }),
+        ],
+        async (context) => {
+          const [callback] = await context.createCallback<string>();
+          await callback;
+          context.logger.info("after callback");
+        },
+        updatedIds,
+      );
+
+      expect(lines).toEqual(["after callback"]);
+    },
+  );
+
+  it.each([undefined, ["not-the-invoke"]])(
+    "writes after a finished invoke when UpdatedOperationIds is %s",
+    async (updatedIds) => {
+      const lines = await replayRoot(
+        [
+          op("1", OperationType.CHAINED_INVOKE, OperationStatus.SUCCEEDED, {
+            SubType: "ChainedInvoke",
+            ChainedInvokeDetails: { Result: "1" },
+          }),
+        ],
+        async (context) => {
+          await context.invoke("target-fn", {});
+          context.logger.info("after invoke");
+        },
+        updatedIds,
+      );
+
+      expect(lines).toEqual(["after invoke"]);
+    },
+  );
+
+  it("writes the catch line when a replayed callback fails live", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CALLBACK, OperationStatus.STARTED, {
+          SubType: "Callback",
+          Name: "cb",
+          CallbackDetails: { CallbackId: "cb-1" },
+        }),
+        op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "notify",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const [callback] = await context.createCallback<string>("cb");
+        await context.step("notify", async () => 1);
+        try {
+          await callback;
+        } catch {
+          context.logger.info("caught");
+        }
+        context.logger.info("after");
+      },
+    );
+
+    expect(lines).toEqual(["caught", "after"]);
+  });
+
+  it("writes the catch line when a replayed invoke fails live", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CHAINED_INVOKE, OperationStatus.STARTED, {
+          SubType: "ChainedInvoke",
+          Name: "call",
+        }),
+        op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "notify",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const invoked = context.invoke("call", "target-fn", {});
+        await context.step("notify", async () => 1);
+        try {
+          await invoked;
+        } catch {
+          context.logger.info("caught");
+        }
+        context.logger.info("after");
+      },
+    );
+
+    expect(lines).toEqual(["caught", "after"]);
+  });
+
+  it("writes the line after a wait that reaches an unexpected status live", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.WAIT, OperationStatus.STARTED, {
+          SubType: "Wait",
+          Name: "w",
+        }),
+        op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "notify",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const waiting = context.wait("w", { seconds: 1 });
+        await context.step("notify", async () => 1);
+        await waiting;
+        context.logger.info("after wait");
+      },
+    );
+
+    expect(lines).toEqual(["after wait"]);
+  });
 });

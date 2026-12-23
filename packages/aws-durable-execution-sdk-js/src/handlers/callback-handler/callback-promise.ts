@@ -74,6 +74,7 @@ export const createCallbackPromise = <T>(
 
     // Handle failure
     log("❌", "Callback failed:", { stepId, status: stepData?.Status });
+    checkAndUpdateReplayMode();
 
     checkpoint.markOperationState(stepId, OperationLifecycleState.COMPLETED);
 

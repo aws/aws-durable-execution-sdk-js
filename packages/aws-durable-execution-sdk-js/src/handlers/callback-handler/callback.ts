@@ -82,9 +82,16 @@ export const createCallback = (
 
     // Replay can end at the await of a callback that ended between
     // invocations: the previous invocation stopped there. It cannot end at
-    // creation, because the code before the await already ran.
+    // creation, because the code before the await already ran. Use that
+    // await-time check only when UpdatedOperationIds is present and lists the
+    // callback; otherwise keep the old next-operation check at creation.
     const checkReplayAtAwait = (): void => {
       if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
+        checkAndUpdateReplayMode();
+      }
+    };
+    const checkReplayAtCreation = (): void => {
+      if (!context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
         checkAndUpdateReplayMode();
       }
     };
@@ -109,6 +116,7 @@ export const createCallback = (
       // Check if already completed
       if (stepData?.Status === OperationStatus.SUCCEEDED) {
         log("⏭️", "Callback already completed:", { stepId });
+        checkReplayAtCreation();
 
         checkpoint.markOperationState(
           stepId,
@@ -145,6 +153,7 @@ export const createCallback = (
         stepData?.Status === OperationStatus.CANCELLED
       ) {
         log("❌", "Callback already failed:", { stepId });
+        checkReplayAtCreation();
 
         checkpoint.markOperationState(
           stepId,

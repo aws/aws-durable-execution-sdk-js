@@ -113,6 +113,20 @@ export const createInvokeHandler = (
       parentId: parentId ? hashId(parentId) : undefined,
     };
 
+    // Replay can end at the await of an invoke that ended between invocations.
+    // Without a trustworthy UpdatedOperationIds signal, use the old
+    // next-operation check at creation instead.
+    const checkReplayAtAwait = (): void => {
+      if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
+        checkAndUpdateReplayMode?.();
+      }
+    };
+    const checkReplayAtCreation = (): void => {
+      if (!context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
+        checkAndUpdateReplayMode?.();
+      }
+    };
+
     // Phase 1: Start invoke operation
     let isCompleted = false;
 
@@ -136,6 +150,7 @@ export const createInvokeHandler = (
       // Check if already completed
       if (stepData?.Status === OperationStatus.SUCCEEDED) {
         log("⏭️", "Invoke already completed:", { stepId });
+        checkReplayAtCreation();
 
         checkpoint.markOperationState(
           stepId,
@@ -172,6 +187,7 @@ export const createInvokeHandler = (
         stepData?.Status === OperationStatus.CANCELLED
       ) {
         log("❌", "Invoke already failed:", { stepId });
+        checkReplayAtCreation();
 
         checkpoint.markOperationState(
           stepId,
@@ -274,10 +290,10 @@ export const createInvokeHandler = (
       if (isCompleted) {
         // Replay can end at the await of an invoke that ended between
         // invocations: the previous invocation stopped there. It cannot end at
-        // creation, because the code before the await already ran.
-        if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
-          checkAndUpdateReplayMode?.();
-        }
+        // creation, because the code before the await already ran. This
+        // await-time check is used only when UpdatedOperationIds is present and
+        // lists this invoke.
+        checkReplayAtAwait();
         const stepData = context.getStepData(stepId);
 
         if (stepData?.Status === OperationStatus.SUCCEEDED) {
@@ -345,6 +361,7 @@ export const createInvokeHandler = (
         isReplay: false,
       });
 
+      checkAndUpdateReplayMode?.();
       throw toInvokeError(invokeError);
     });
   }
