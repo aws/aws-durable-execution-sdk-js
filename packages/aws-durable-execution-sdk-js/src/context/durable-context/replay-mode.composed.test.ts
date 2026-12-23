@@ -562,3 +562,100 @@ describe("root logs after an operation that resumes in this invocation", () => {
     expect(lines).toEqual(["z"]);
   });
 });
+
+describe("root logs after an operation that finished inside the earlier invocation", () => {
+  type Start = (context: DurableContext<DurableLogger>) => Promise<unknown>;
+  const cases: [string, Op, Start][] = [
+    [
+      "failed step",
+      op("1", OperationType.STEP, OperationStatus.FAILED, {
+        SubType: "Step",
+        Name: "first",
+        StepDetails: { Error: { ErrorType: "Error", ErrorMessage: "no" } },
+      }),
+      (context) => context.step("first", async () => 1),
+    ],
+    [
+      "succeeded waitForCondition",
+      op("1", OperationType.STEP, OperationStatus.SUCCEEDED, {
+        SubType: "WaitForCondition",
+        Name: "first",
+        StepDetails: { Result: "1" },
+      }),
+      (context) =>
+        context.waitForCondition("first", async (state: number) => state, {
+          initialState: 0,
+          waitStrategy: () => ({ shouldContinue: false }),
+        }),
+    ],
+    [
+      "failed waitForCondition",
+      op("1", OperationType.STEP, OperationStatus.FAILED, {
+        SubType: "WaitForCondition",
+        Name: "first",
+        StepDetails: { Error: { ErrorType: "Error", ErrorMessage: "no" } },
+      }),
+      (context) =>
+        context.waitForCondition("first", async (state: number) => state, {
+          initialState: 0,
+          waitStrategy: () => ({ shouldContinue: false }),
+        }),
+    ],
+    [
+      "succeeded invoke",
+      op("1", OperationType.CHAINED_INVOKE, OperationStatus.SUCCEEDED, {
+        SubType: "ChainedInvoke",
+        Name: "first",
+        ChainedInvokeDetails: { Result: "1" },
+      }),
+      (context) => context.invoke("first", "target-fn", {}),
+    ],
+    [
+      "succeeded callback",
+      op("1", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
+        SubType: "Callback",
+        Name: "first",
+        CallbackDetails: { CallbackId: "cb-0", Result: "ok" },
+      }),
+      async (context) => {
+        const [promise] = await context.createCallback<string>("first");
+        return promise;
+      },
+    ],
+  ];
+
+  it.each(cases)(
+    "does not repeat the line after a %s",
+    async (_, record, start) => {
+      // Invocation 1 finished the first operation, logged "x" and "y", and
+      // stopped at `await approval`. Only "z" is new.
+      const lines = await replayRoot(
+        [
+          record,
+          op("2", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
+            SubType: "Callback",
+            Name: "approval",
+            CallbackDetails: { CallbackId: "cb-1", Result: "ok" },
+          }),
+        ],
+        async (context) => {
+          const first = start(context);
+          first.catch(() => {});
+          const [approval] = await context.createCallback<string>("approval");
+          context.logger.info("x");
+          try {
+            await first;
+          } catch {
+            // The recorded failure is part of the replayed flow.
+          }
+          context.logger.info("y");
+          await approval;
+          context.logger.info("z");
+        },
+        ["2"],
+      );
+
+      expect(lines).toEqual(["z"]);
+    },
+  );
+});
