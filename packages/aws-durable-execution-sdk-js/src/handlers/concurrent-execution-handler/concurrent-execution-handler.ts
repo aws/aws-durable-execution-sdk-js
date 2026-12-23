@@ -800,11 +800,16 @@ export class ConcurrencyController<Logger extends DurableLogger> {
       batchEntityId !== undefined &&
       executionContext !== undefined
     ) {
-      const batchRecorded =
-        executionContext.getStepData(batchEntityId) !== undefined;
       const ran = items.map((_, index) =>
         hasVirtualContextRun(executionContext, `${batchEntityId}-${index + 1}`),
       );
+      // The batch counts as started in an earlier invocation only when an
+      // item has a record. The batch's own record is not enough: it can hold
+      // this invocation's START, which a slow plugin hook lets arrive before
+      // the items start, or an earlier invocation can have stopped after the
+      // START and before any item started. Then no item counts as replayed, so
+      // a line can repeat but is never dropped.
+      const batchRecorded = ran.some(Boolean);
       let laterRan = false;
       for (let index = items.length - 1; index >= 0; index--) {
         laterRan = laterRan || ran[index] === true;

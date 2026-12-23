@@ -1366,3 +1366,74 @@ describe("replay after an unfinished operation without UpdatedOperationIds", () 
     ]);
   });
 });
+
+describe("FLAT items on their first invocation", () => {
+  it("writes item lines when the batch START arrives before the items", async () => {
+    const { context, executionContext } = createTestDurableContext();
+    const checkpoint = (
+      context as unknown as { checkpoint: { checkpoint: Mock } }
+    ).checkpoint;
+    // Simulate a slow plugin: the batch START response is applied before the
+    // batch function starts its items.
+    checkpoint.checkpoint.mockImplementation(
+      async (stepId: string, operation: { Type?: OperationType }) => {
+        if (operation.Type === OperationType.CONTEXT) {
+          executionContext._stepData[hashId(stepId)] = {
+            Id: hashId(stepId),
+            Type: OperationType.CONTEXT,
+            StartTimestamp: new Date(),
+            Status: OperationStatus.STARTED,
+          };
+        }
+        return { NewExecutionState: undefined };
+      },
+    );
+    const lines: string[] = [];
+    context.configureLogger({
+      customLogger: {
+        info: (message: unknown) => lines.push(String(message)),
+        warn: (message: unknown) => lines.push(String(message)),
+        error: (message: unknown) => lines.push(String(message)),
+        debug: (message: unknown) => lines.push(String(message)),
+      },
+    });
+
+    await context.map(
+      "items",
+      [0, 1],
+      async (child, item) => {
+        child.logger.info(`item${item} line`);
+        await child.step(`step-${item}`, async () => item);
+        return item;
+      },
+      { nesting: NestingType.FLAT, maxConcurrency: 2 },
+    );
+
+    expect(lines).toEqual(["item0 line", "item1 line"]);
+  });
+
+  it("writes item lines when an earlier invocation stopped after the batch START", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CONTEXT, OperationStatus.STARTED, {
+          SubType: "Map",
+          Name: "items",
+        }),
+      ],
+      async (context) => {
+        await context.map(
+          "items",
+          [0, 1],
+          async (child, item) => {
+            child.logger.info(`item${item} line`);
+            await child.step(`step-${item}`, async () => item);
+            return item;
+          },
+          { nesting: NestingType.FLAT, maxConcurrency: 2 },
+        );
+      },
+    );
+
+    expect([...lines].sort()).toEqual(["item0 line", "item1 line"]);
+  });
+});
