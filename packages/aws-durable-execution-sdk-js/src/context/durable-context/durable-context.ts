@@ -1324,6 +1324,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
           error,
           "promise combinator",
         ),
+      () => this._defaultSerdes,
     );
   }
 }

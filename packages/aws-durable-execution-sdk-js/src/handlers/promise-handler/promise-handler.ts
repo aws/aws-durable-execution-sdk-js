@@ -7,7 +7,11 @@ import {
   type DurableOperationError,
   PromiseCombinatorError,
 } from "../../errors/durable-error/durable-error";
-import { defaultSerdes } from "../../utils/serdes/serdes";
+import {
+  defaultSerdes,
+  type AnySerdes,
+  type SerdesContext,
+} from "../../utils/serdes/serdes";
 import { NonDeterministicExecutionError } from "../../errors/non-deterministic-error/non-deterministic-error";
 
 export const createPromiseHandler = <Logger extends DurableLogger>(
@@ -15,6 +19,7 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
   terminateForNonDeterminism: (
     error: NonDeterministicExecutionError,
   ) => Promise<never>,
+  getDefaultSerdes: () => AnySerdes,
 ): {
   all: <T>(
     nameOrPromises: string | undefined | DurablePromise<T>[],
@@ -54,12 +59,45 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
   // own serdes restored (class instances, BatchResult). A combinator also has
   // no children of its own, so it runs through the internal path that keeps
   // childOperationsDepth from preserving it.
-  const combinatorOptions = { errorMapper, serdes: defaultSerdes };
 
   // A race/any checkpoint written by this version holds the winner index under
   // this key. The key also tells it apart from a checkpoint written by an
   // older SDK, which holds the winner's value itself.
   const winnerIndexMarker = "__durablePromiseCombinatorWinnerIndex";
+
+  // all/allSettled never use the stored value: replay re-awaits the members.
+  // A checkpoint from an older SDK may hold any payload the context's default
+  // serdes produced (ciphertext, for example), so the payload is not parsed.
+  const completionSerdes: AnySerdes = {
+    serialize: defaultSerdes.serialize,
+    deserialize: async () => true,
+  };
+  const completionOptions = { errorMapper, serdes: completionSerdes };
+
+  // race/any read the new winner-index object with JSON. Any other payload was
+  // written by an older SDK through the context's default serdes, so it is
+  // read back through that serdes.
+  const winnerSerdes: AnySerdes = {
+    serialize: defaultSerdes.serialize,
+    deserialize: async (data: string | undefined, context: SerdesContext) => {
+      if (data !== undefined) {
+        try {
+          const parsed: unknown = JSON.parse(data);
+          if (
+            typeof parsed === "object" &&
+            parsed !== null &&
+            winnerIndexMarker in parsed
+          ) {
+            return parsed;
+          }
+        } catch {
+          // Not JSON: an older checkpoint from a custom default serdes.
+        }
+      }
+      return await getDefaultSerdes().deserialize(data, context);
+    },
+  };
+  const winnerOptions = { errorMapper, serdes: winnerSerdes };
 
   const resolveWinner = async <T>(
     stored: unknown,
@@ -87,8 +125,8 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
       // biome-ignore lint/style/noNonNullAssertion: bounds checked above.
       return await promises[index]!;
     }
-    // A checkpoint written by an older SDK with the default JSON serdes
-    // holds the winner's value.
+    // A checkpoint written by an older SDK holds the winner's value, already
+    // read through the context's default serdes.
     return stored as T;
   };
 
@@ -106,7 +144,7 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
         await Promise.all(promises);
         return true;
       },
-      combinatorOptions,
+      completionOptions,
     );
 
     return new DurablePromise(async () => {
@@ -127,7 +165,7 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
         await Promise.allSettled(promises);
         return true;
       },
-      combinatorOptions,
+      completionOptions,
     );
 
     return new DurablePromise(async () => {
@@ -154,7 +192,7 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
           ),
         ),
       }),
-      combinatorOptions,
+      winnerOptions,
     );
 
     return new DurablePromise(
@@ -180,7 +218,7 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
           ),
         ),
       }),
-      combinatorOptions,
+      winnerOptions,
     );
 
     return new DurablePromise(

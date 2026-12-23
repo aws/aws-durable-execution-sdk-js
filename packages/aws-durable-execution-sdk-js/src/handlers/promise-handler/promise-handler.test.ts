@@ -1,6 +1,7 @@
 import { vi, describe, it, expect, beforeEach, type Mock } from "vitest";
 import { createPromiseHandler } from "./promise-handler";
 import { DurablePromise } from "../../types/durable-promise";
+import { defaultSerdes, type AnySerdes } from "../../utils/serdes/serdes";
 import { NonDeterministicExecutionError } from "../../errors/non-deterministic-error/non-deterministic-error";
 
 class Money {
@@ -15,11 +16,17 @@ describe("Promise Handler", () => {
   let mockRunInChildContext: Mock;
   let mockTerminate: Mock;
   let promiseHandler: ReturnType<typeof createPromiseHandler>;
+  let defaultSerdesForContext: AnySerdes;
 
   beforeEach(() => {
     mockRunInChildContext = vi.fn();
     mockTerminate = vi.fn(() => new Promise<never>(() => {}));
-    promiseHandler = createPromiseHandler(mockRunInChildContext, mockTerminate);
+    defaultSerdesForContext = defaultSerdes;
+    promiseHandler = createPromiseHandler(
+      mockRunInChildContext,
+      mockTerminate,
+      () => defaultSerdesForContext,
+    );
   });
 
   describe("type constraints", () => {
@@ -409,6 +416,92 @@ describe("Promise Handler", () => {
       ]);
 
       expect(result).toBe("fast");
+    });
+  });
+
+  describe("checkpoints written under a custom default serdes", () => {
+    const serdesContext = { entityId: "id", durableExecutionArn: "arn" };
+    // Stands in for an encrypting serdes: the stored payload is not JSON.
+    const encrypting: AnySerdes = {
+      serialize: async (value) => `enc:${JSON.stringify(value)}`,
+      deserialize: async (data) =>
+        data === undefined ? undefined : JSON.parse(data.slice(4)),
+    };
+    // Same envelope shape as createFileSystemSerdes.
+    const envelope: AnySerdes = {
+      serialize: async (value) =>
+        JSON.stringify({ data: JSON.stringify(value) }),
+      deserialize: async (data) =>
+        data === undefined ? undefined : JSON.parse(JSON.parse(data).data),
+    };
+
+    const capturedSerdes = async (
+      run: () => Promise<unknown>,
+    ): Promise<AnySerdes> => {
+      mockRunInChildContext.mockImplementation(async () => 0);
+      await run();
+      return mockRunInChildContext.mock.calls[0][2].serdes;
+    };
+
+    it("all and allSettled ignore a payload that is not JSON", async () => {
+      for (const combinator of ["all", "allSettled"] as const) {
+        mockRunInChildContext.mockReset();
+        const serdes = await capturedSerdes(
+          async () =>
+            await promiseHandler[combinator]([
+              new DurablePromise(() => Promise.resolve(1)),
+            ]),
+        );
+        await expect(
+          serdes.deserialize("enc:[1]", serdesContext),
+        ).resolves.toBe(true);
+      }
+    });
+
+    it("race and any read an old payload through the context's default serdes", async () => {
+      defaultSerdesForContext = encrypting;
+      for (const combinator of ["race", "any"] as const) {
+        mockRunInChildContext.mockReset();
+        const serdes = await capturedSerdes(
+          async () =>
+            await promiseHandler[combinator]([
+              new DurablePromise(() => Promise.resolve(1)),
+            ]),
+        );
+        await expect(
+          serdes.deserialize('enc:"fast result"', serdesContext),
+        ).resolves.toBe("fast result");
+      }
+    });
+
+    it("race returns the winner value from a file-system style envelope", async () => {
+      defaultSerdesForContext = envelope;
+      const serdes = await capturedSerdes(
+        async () =>
+          await promiseHandler.race([
+            new DurablePromise(() => Promise.resolve(1)),
+          ]),
+      );
+      const stored = await envelope.serialize("fast result", serdesContext);
+      await expect(serdes.deserialize(stored, serdesContext)).resolves.toBe(
+        "fast result",
+      );
+    });
+
+    it("race still reads the new winner-index object with JSON", async () => {
+      defaultSerdesForContext = encrypting;
+      const serdes = await capturedSerdes(
+        async () =>
+          await promiseHandler.race([
+            new DurablePromise(() => Promise.resolve(1)),
+          ]),
+      );
+      await expect(
+        serdes.deserialize(
+          '{"__durablePromiseCombinatorWinnerIndex":1}',
+          serdesContext,
+        ),
+      ).resolves.toEqual({ __durablePromiseCombinatorWinnerIndex: 1 });
     });
   });
 
