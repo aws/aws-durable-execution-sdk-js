@@ -33,15 +33,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Code that reads `getContextDetails().result` for a combinator sees an
     object with the winner index for `race` and `any`, or `true` for `all` and
     `allSettled`.
-  - Combinator checkpoints always use the SDK's default JSON serdes, even when
-    the context sets a custom default serdes. A `race` or `any` checkpoint
-    written by an older SDK with the default JSON serdes holds the winner's
-    value, and the new code returns that value as is. This does not apply to a
-    checkpoint marked `ReplayChildren` (for example by `childOperationsDepth`
-    or a large result): replay re-runs the combinator and ignores the stored
-    value. Drain executions that have such a checkpoint before upgrading. A
-    checkpoint written with a custom default serdes is not read back through
-    that serdes, so its value can differ.
+  - New combinator checkpoints are written and read as JSON, even when the
+    context sets a custom default serdes. A `race` or `any` checkpoint written
+    by an older SDK holds the winner's value, and the new code reads it back
+    through the context's default serdes. This does not apply to a checkpoint
+    marked `ReplayChildren` (for example by `childOperationsDepth` or a large
+    result): replay re-runs the combinator and ignores the stored value. Drain
+    executions that have such a checkpoint before upgrading.
+  - Downgrading to the previous SDK while executions that ran a combinator are
+    in flight is unsafe. The previous SDK cannot read the new checkpoint
+    shapes. On replay it returns the wrong value (`true` or the
+    winner-index object) or fails with a serdes error. Drain those executions
+    before you roll back.
   - A `race` or `any` checkpoint that names a winner outside the member list
     fails the execution with `NonDeterministicExecutionError`.
 
