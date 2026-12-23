@@ -393,6 +393,55 @@ describe("Step Handler - plugin hooks", () => {
     },
   );
 
+  it("should skip hooks when an ancestor finishes during an AtMostOnce START", async () => {
+    let releaseStart: () => void = () => {};
+    (mockCheckpoint.checkpoint as Mock)
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseStart = resolve;
+          }),
+      )
+      .mockImplementationOnce(() => new Promise<void>(() => {}));
+    let ancestorFinished = false;
+    (mockCheckpoint as any).hasFinishedAncestor = vi.fn(() => ancestorFinished);
+    mockPlugin.onOperationStart = vi.fn();
+    mockPlugin.onOperationEnd = vi.fn();
+    const stepHandler = createStepHandler(
+      mockContext,
+      mockCheckpoint,
+      mockParentContext,
+      createStepId,
+      createDefaultLogger(),
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+    const stepFn = vi.fn().mockResolvedValue("result");
+
+    void stepHandler("late-step", stepFn, {
+      semantics: StepSemantics.AtMostOnce,
+    });
+    await vi.waitFor(() =>
+      expect(mockCheckpoint.checkpoint).toHaveBeenCalledTimes(1),
+    );
+
+    // The map finishes while the START checkpoint is in flight. Its SUCCEED
+    // checkpoint is then dropped, so the abandoned step stays parked.
+    ancestorFinished = true;
+    releaseStart();
+
+    await vi.waitFor(() => expect(stepFn).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(mockCheckpoint.checkpoint).toHaveBeenCalledTimes(2),
+    );
+    expect(mockPlugin.onOperationStart).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationAttemptStart).not.toHaveBeenCalled();
+    expect(mockPlugin.wrapOperationAttemptFn).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationAttemptEnd).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationEnd).not.toHaveBeenCalled();
+  });
+
   it("should skip the hooks of a later attempt when an ancestor finishes during the retry wait", async () => {
     mockPlugin.onOperationStart = vi.fn();
     (mockCheckpoint as any).hasFinishedAncestor = vi

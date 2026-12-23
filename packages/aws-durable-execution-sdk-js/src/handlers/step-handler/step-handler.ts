@@ -301,7 +301,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
         // Check per attempt: an ancestor can finish during a retry wait, and
         // then the next attempt must not send a start hook that cannot get an
         // end hook.
-        const hooks: DurableInstrumentationPlugin =
+        let hooks: DurableInstrumentationPlugin =
           checkpoint.hasFinishedAncestor?.(stepId) ? {} : plugin;
         if (stepData?.Status !== OperationStatus.STARTED) {
           if (semantics === StepSemantics.AtMostOnce) {
@@ -318,6 +318,11 @@ export const createStepHandler = <Logger extends DurableLogger>(
             // invocation starts no customer function, so stop here.
             if (context.terminationManager.isTerminationRequested()) {
               return new Promise<T>(() => {});
+            }
+            // An ancestor can finish while START is in flight. Its later
+            // checkpoints are dropped, so no end hook could follow a start hook.
+            if (checkpoint.hasFinishedAncestor?.(stepId)) {
+              hooks = {};
             }
             stepData = context.getStepData(stepId);
             const operationInfo = toOperationInfo(stepData);
