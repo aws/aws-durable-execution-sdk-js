@@ -16,10 +16,13 @@ import {
   DurablePromise,
   type DurableLogger,
   NestingType,
+  OperationSubType,
 } from "../../types";
-import { OperationStatus } from "../../types/wire";
+import { OperationStatus, OperationType } from "../../types/wire";
 import { log } from "../../utils/logger/logger";
 import type { Serdes } from "../../utils/serdes/serdes";
+import type { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
+import { completeAfter } from "../../utils/checkpoint/complete-after";
 import {
   BatchResultImpl,
   restoreBatchResult,
@@ -217,6 +220,7 @@ export class ConcurrencyController<Logger extends DurableLogger> {
     durableExecutionMode: DurableExecutionMode = DurableExecutionMode.ExecutionMode,
     entityId?: string,
     executionContext?: ExecutionContext,
+    checkpoint?: Checkpoint,
   ): Promise<BatchResult<R>> {
     // In replay mode, we're reconstructing the result from child contexts
     if (durableExecutionMode === DurableExecutionMode.ReplaySucceededContext) {
@@ -254,12 +258,26 @@ export class ConcurrencyController<Logger extends DurableLogger> {
             config.serdes &&
             !this.isJsonBatchRecord(summaryPayload)
           ) {
-            const recorded = await this.deserializeRecordedResult(
-              config.serdes,
-              summaryPayload,
-              entityId,
-              executionContext.durableExecutionArn,
-            );
+            const readRecorded = () =>
+              this.deserializeRecordedResult(
+                config.serdes as Serdes<BatchResult<R>>,
+                summaryPayload,
+                entityId,
+                executionContext.durableExecutionArn,
+              );
+            // The batch context is not EXECUTING while its replay function
+            // runs. Keep it EXECUTING across the async serdes read so the
+            // checkpoint manager cannot suspend the invocation in the middle.
+            const recorded = checkpoint
+              ? await completeAfter(checkpoint, entityId, readRecorded, {
+                  stepId: entityId,
+                  name: this.operationName,
+                  type: OperationType.CONTEXT,
+                  subType:
+                    (config.topLevelSubType as OperationSubType | undefined) ??
+                    OperationSubType.RUN_IN_CHILD_CONTEXT,
+                })
+              : await readRecorded();
             if (recorded) {
               recordedCompletionReason = recorded.completionReason;
               recordedItemStatuses = recorded.itemStatuses;
@@ -1143,6 +1161,7 @@ export class ConcurrencyController<Logger extends DurableLogger> {
 export const createConcurrentExecutionHandler = <Logger extends DurableLogger>(
   context: ExecutionContext,
   runInChildContext: DurableContext<Logger>["runInChildContext"],
+  checkpoint?: Checkpoint,
 ) => {
   return <TItem, TResult>(
     nameOrItems: string | undefined | ConcurrentExecutionItem<TItem>[],
@@ -1257,6 +1276,7 @@ export const createConcurrentExecutionHandler = <Logger extends DurableLogger>(
           durableExecutionMode,
           entityId,
           context,
+          checkpoint,
         );
       };
 
