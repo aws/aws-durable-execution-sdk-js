@@ -45,7 +45,9 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
 /**
  * Registers a DAG and runs it as a child context with subtype `Dag`.
  *
- * Registration errors fail the DAG before any task runs. Execution is not
+ * Registration errors fail the DAG before any task runs. They keep their own
+ * types. Any other error thrown from `register` reaches the caller as a
+ * `ChildContextError`, as with `runInChildContext`. Execution is not
  * implemented yet, so a valid registration fails with an internal
  * not-implemented error.
  *
@@ -53,8 +55,9 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
  * task receives. An operation on an outer context fails with the SDK's context
  * usage error.
  *
- * Do not keep the DAG context after `register` returns. A task method called
- * after that throws `DagRegistrationClosedError`.
+ * Do not keep the DAG context or a task handle for registration after
+ * `register` returns. A task method or chainable handle method called after
+ * that throws `DagRegistrationClosedError`.
  *
  * Do not catch errors from DAG task methods inside `register`. A caught
  * registration error leaves the DAG in a state the SDK does not check.

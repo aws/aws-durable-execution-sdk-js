@@ -86,8 +86,9 @@ export type StepTaskFn<
  * task receives. An operation on an outer context fails with the SDK's context
  * usage error.
  *
- * Do not keep the DAG context after `register` returns. A task method called
- * after that throws `DagRegistrationClosedError`.
+ * Do not keep the DAG context or a task handle for registration after
+ * `register` returns. A task method or chainable handle method called after
+ * that throws `DagRegistrationClosedError`.
  *
  * @experimental
  */
@@ -96,7 +97,10 @@ export interface DagContext<TLogger extends DurableLogger = DurableLogger> {
    * Registers one step task.
    *
    * @param name - The task name. It must match `^[a-zA-Z0-9_]+$` and contain
-   * 1 to 100 characters. It must not contain `DAG_NODE_T_`.
+   * 1 to 100 characters. It must not contain `DAG_NODE_T_`. A name built from
+   * an ID such as a UUID or an ARN must be mapped to these characters. The
+   * mapping must not map two IDs to the same name. A duplicate name fails with
+   * `DagDuplicateTaskError`.
    * @param deps - Data dependencies. Their results are the callback's first
    * argument.
    * @param fn - The step function.
@@ -236,7 +240,7 @@ export interface DagResult<
   readonly completionReason: DagCompletionReason;
 
   /**
-   * Throws the first task error if any task failed.
+   * Throws the native error of the first failed task, in registration order.
    *
    * @experimental
    */
@@ -251,11 +255,11 @@ export interface DagResult<
 export interface DagConfig {
   /**
    * Maximum number of task operations running at once. Defaults to 40.
-   * A value below 1 is invalid.
+   * It must be a whole number of at least 1.
    */
   maxConcurrency?: number;
 
-  /** Default nesting for map and parallel tasks. */
+  /** Default nesting for map tasks. */
   nesting?: NestingType;
 }
 
