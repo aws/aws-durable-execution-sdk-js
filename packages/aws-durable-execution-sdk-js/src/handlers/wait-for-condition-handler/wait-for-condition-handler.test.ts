@@ -713,20 +713,55 @@ describe("WaitForCondition Handler", () => {
   });
 
   describe("Resuming from saved state", () => {
-    it.each([
-      ["no payload", undefined],
-      ["an empty payload", ""],
-    ])(
-      "should pass the saved state to the check when the previous attempt saved %s",
-      async (_label, savedResult) => {
+    it("should pass the saved state to the check when the previous attempt saved an empty payload", async () => {
+      const hashedStepId = hashId("step-1");
+      const stepData = {
+        Id: hashedStepId,
+        Status: OperationStatus.READY,
+        StepDetails: { Attempt: 1, Result: "" },
+      };
+      (mockContext.getStepData as Mock).mockReturnValue(stepData);
+      // A serdes that maps a falsy payload to a state that is not initialState.
+      fakeSerdes.deserialize.mockImplementation(async (value) =>
+        value ? JSON.parse(value) : "saved-empty-state",
+      );
+
+      const handler = createWaitForConditionHandler(
+        mockContext,
+        mockCheckpoint,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        getFakeSerdes,
+      );
+
+      const checkFunc: WaitForConditionCheckFunc<string, DurableLogger> = vi
+        .fn()
+        .mockResolvedValue("done");
+
+      await handler(checkFunc, {
+        waitStrategy: () => ({ shouldContinue: false }),
+        initialState: "initial",
+      });
+
+      expect(checkFunc).toHaveBeenCalledWith(
+        "saved-empty-state",
+        expect.anything(),
+      );
+    });
+
+    it.each([OperationStatus.STARTED, OperationStatus.READY])(
+      "should restart from initialState when an interrupted %s attempt has no saved result",
+      async (status) => {
         const hashedStepId = hashId("step-1");
         const stepData = {
           Id: hashedStepId,
-          Status: OperationStatus.READY,
-          StepDetails: { Attempt: 1, Result: savedResult },
+          Status: status,
+          StepDetails: { Attempt: 1, Result: undefined },
         };
         (mockContext.getStepData as Mock).mockReturnValue(stepData);
-        // A serdes that maps a falsy payload to a state that is not initialState.
+        // A serdes that would map a falsy payload to a saved state, to prove
+        // that a missing Result is not treated as one.
         fakeSerdes.deserialize.mockImplementation(async (value) =>
           value ? JSON.parse(value) : "saved-empty-state",
         );
@@ -749,10 +784,7 @@ describe("WaitForCondition Handler", () => {
           initialState: "initial",
         });
 
-        expect(checkFunc).toHaveBeenCalledWith(
-          "saved-empty-state",
-          expect.anything(),
-        );
+        expect(checkFunc).toHaveBeenCalledWith("initial", expect.anything());
       },
     );
   });

@@ -217,12 +217,15 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
         );
 
         // Get current state. A previous attempt saved its state when the
-        // attempt count is 1 or more, even if the serialized state is empty
-        // or missing (for example "" or an undefined state).
+        // attempt count is 1 or more and Result is present. START may clear
+        // Result, so a missing Result cannot be told apart from an undefined
+        // saved state. Fall back to initialState in that case; an empty
+        // string is still a saved state.
         const hasSavedState =
           (stepData?.Status === OperationStatus.STARTED ||
             stepData?.Status === OperationStatus.READY) &&
-          (stepData.StepDetails?.Attempt ?? 0) >= 1;
+          (stepData.StepDetails?.Attempt ?? 0) >= 1 &&
+          stepData.StepDetails?.Result !== undefined;
 
         let currentState: T;
         if (hasSavedState) {
