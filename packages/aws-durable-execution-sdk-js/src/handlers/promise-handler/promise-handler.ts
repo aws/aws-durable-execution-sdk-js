@@ -141,19 +141,24 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
     maybePromises?: DurablePromise<T>[],
   ): DurablePromise<T> => {
     const { name, promises } = parseParams(nameOrPromises, maybePromises);
+    // Array.from fills holes and keeps one entry per member, so the winner
+    // index always points at the same member.
+    const members = Array.from(promises);
 
     const storedWinner = runInChildContextSkippingDepth(
       name,
       async () => ({
         [winnerIndexMarker]: await Promise.any(
-          promises.map((promise, index) => promise.then(() => index)),
+          members.map((promise, index) =>
+            Promise.resolve(promise).then(() => index),
+          ),
         ),
       }),
       combinatorOptions,
     );
 
     return new DurablePromise(
-      async () => await resolveWinner(await storedWinner, promises),
+      async () => await resolveWinner(await storedWinner, members),
     );
   };
 
@@ -162,19 +167,24 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
     maybePromises?: DurablePromise<T>[],
   ): DurablePromise<T> => {
     const { name, promises } = parseParams(nameOrPromises, maybePromises);
+    // Array.from fills holes and keeps one entry per member, so the winner
+    // index always points at the same member.
+    const members = Array.from(promises);
 
     const storedWinner = runInChildContextSkippingDepth(
       name,
       async () => ({
         [winnerIndexMarker]: await Promise.race(
-          promises.map((promise, index) => promise.then(() => index)),
+          members.map((promise, index) =>
+            Promise.resolve(promise).then(() => index),
+          ),
         ),
       }),
       combinatorOptions,
     );
 
     return new DurablePromise(
-      async () => await resolveWinner(await storedWinner, promises),
+      async () => await resolveWinner(await storedWinner, members),
     );
   };
 

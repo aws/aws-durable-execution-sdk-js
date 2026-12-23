@@ -19,9 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking.** `ctx.promise.all`, `allSettled`, `any` and `race` now claim
   their operation ID when they are called, and they checkpoint only their own
   outcome. `all` and `allSettled` checkpoint a completion marker. `race` and
-  `any` checkpoint an object that names the winner index. The checkpoint no longer holds member
-  values; each member replays through its own checkpoint, so class instances
-  and `BatchResult` methods survive.
+  `any` checkpoint an object that names the winner index. The checkpoint no
+  longer holds member values; each member replays through its own checkpoint,
+  so class instances and `BatchResult` methods survive.
   - Await a combinator where you create it. A combinator created before other
     operations but awaited later now takes the earlier ID, so an execution in
     flight during the upgrade can replay with different IDs for the operations
@@ -36,9 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Combinator checkpoints always use the SDK's default JSON serdes, even when
     the context sets a custom default serdes. A `race` or `any` checkpoint
     written by an older SDK with the default JSON serdes holds the winner's
-    value, and the new code returns that value as is. A checkpoint written
-    with a custom default serdes is not read back through that serdes, so its
-    value can differ.
+    value, and the new code returns that value as is. This does not apply to a
+    checkpoint marked `ReplayChildren` (for example by `childOperationsDepth`
+    or a large result): replay re-runs the combinator and ignores the stored
+    value. Drain executions that have such a checkpoint before upgrading. A
+    checkpoint written with a custom default serdes is not read back through
+    that serdes, so its value can differ.
   - A `race` or `any` checkpoint that names a winner outside the member list
     fails the execution with `NonDeterministicExecutionError`.
 

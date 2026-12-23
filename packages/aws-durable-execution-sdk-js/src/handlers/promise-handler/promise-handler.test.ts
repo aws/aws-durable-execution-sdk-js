@@ -171,6 +171,41 @@ describe("Promise Handler", () => {
     });
   });
 
+  describe("member list shapes", () => {
+    it.each(["race", "any"] as const)(
+      "%s treats a hole as an undefined member",
+      async (combinator) => {
+        mockRunInChildContext.mockImplementation(async (name, fn) =>
+          JSON.parse(JSON.stringify(await fn())),
+        );
+        const members: DurablePromise<string>[] = [];
+        members[1] = new DurablePromise(
+          () => new Promise((resolve) => setTimeout(() => resolve("late"), 20)),
+        );
+
+        const result = await promiseHandler[combinator](members);
+
+        expect(result).toBeUndefined();
+      },
+    );
+
+    it("treats an explicit undefined member as a settled value", async () => {
+      mockRunInChildContext.mockImplementation(async (name, fn) =>
+        JSON.parse(JSON.stringify(await fn())),
+      );
+      const members = [
+        undefined as unknown as DurablePromise<string>,
+        new DurablePromise(
+          () => new Promise((resolve) => setTimeout(() => resolve("late"), 20)),
+        ),
+      ];
+
+      const result = await promiseHandler.race(members);
+
+      expect(result).toBeUndefined();
+    });
+  });
+
   describe("all", () => {
     it("should call runInChildContext with Promise.all when no name provided", async () => {
       const promises = [
