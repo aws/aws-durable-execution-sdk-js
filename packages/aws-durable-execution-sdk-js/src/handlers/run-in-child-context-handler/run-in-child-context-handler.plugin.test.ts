@@ -351,6 +351,68 @@ describe("RunInChildContext Handler - plugin hooks", () => {
       );
     });
 
+    it("should use replay for a virtual context whose first operation is a nested virtual context", async () => {
+      mockExecutionContext._stepData[
+        hashId(`${TEST_CONSTANTS.CHILD_CONTEXT_ID}-1-1`)
+      ] = {
+        Status: "SUCCEEDED",
+      } as any;
+
+      const handler = createRunInChildContextHandler(
+        mockExecutionContext,
+        mockCheckpoint,
+        mockParentContext,
+        createStepId,
+        mockGetLogger,
+        mockCreateChildContext,
+        "parent-123",
+        undefined,
+        mockPlugin,
+      );
+
+      const childFn = vi.fn().mockResolvedValue("result");
+      await handler(TEST_CONSTANTS.CHILD_CONTEXT_NAME, childFn, {
+        virtualContext: true,
+      });
+      await flushMicrotasks();
+
+      expect(mockPlugin.onOperationStart).toHaveBeenCalledWith(
+        expect.objectContaining({ isReplay: true }),
+      );
+      expect(mockPlugin.onOperationEnd).toHaveBeenCalledWith(
+        expect.objectContaining({ isReplay: true }),
+      );
+    });
+
+    it("should use the replay hint for a virtual context with no operation", async () => {
+      const handler = createRunInChildContextHandler(
+        mockExecutionContext,
+        mockCheckpoint,
+        mockParentContext,
+        createStepId,
+        mockGetLogger,
+        mockCreateChildContext,
+        "parent-123",
+        undefined,
+        mockPlugin,
+        0,
+        true,
+      );
+
+      const childFn = vi.fn().mockResolvedValue("result");
+      await handler(TEST_CONSTANTS.CHILD_CONTEXT_NAME, childFn, {
+        virtualContext: true,
+      });
+      await flushMicrotasks();
+
+      expect(mockPlugin.onOperationStart).toHaveBeenCalledWith(
+        expect.objectContaining({ isReplay: true }),
+      );
+      expect(mockPlugin.onOperationEnd).toHaveBeenCalledWith(
+        expect.objectContaining({ isReplay: true }),
+      );
+    });
+
     it("should NOT call onOperationStart with isReplay true for non-virtual context on first execution", async () => {
       const handler = createRunInChildContextHandler(
         mockExecutionContext,

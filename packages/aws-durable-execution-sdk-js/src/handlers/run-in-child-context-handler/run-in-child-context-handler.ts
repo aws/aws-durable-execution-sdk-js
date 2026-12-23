@@ -46,16 +46,26 @@ import { CHECKPOINT_SIZE_LIMIT_BYTES } from "../../utils/constants/constants";
 
 /**
  * Whether a virtual child context ran in an earlier invocation. A virtual
- * context has no record of its own, so this reads the record of its first
- * operation.
+ * context has no record of its own, so this probes the first-operation chain.
+ * A first operation can itself be a virtual context, whose own first operation
+ * is the first checkpointed record.
  *
- * shortcut: a virtual context that ran no operation reads as new, so its
- * lines repeat on replay; record the context itself if that case matters.
+ * shortcut: the chain probe is capped at 32 virtual levels. Record a marker for
+ * virtual contexts if deeper nesting matters.
  */
 export const hasVirtualContextRun = (
   context: ExecutionContext,
   entityId: string,
-): boolean => context.getStepData(`${entityId}-1`) !== undefined;
+): boolean => {
+  let candidate = `${entityId}-1`;
+  for (let depth = 0; depth < 32; depth++) {
+    if (context.getStepData(candidate) !== undefined) {
+      return true;
+    }
+    candidate = `${candidate}-1`;
+  }
+  return false;
+};
 
 export const determineChildReplayMode = (
   context: ExecutionContext,
@@ -107,6 +117,7 @@ export const createRunInChildContextHandler = <Logger extends DurableLogger>(
   getDefaultSerdes?: () => AnySerdes,
   plugin: DurableInstrumentationPlugin = {},
   childPreserveDepth: number = 0,
+  virtualContextReplayHint?: boolean,
   getChildReplayMode?: (child: DurableContext<Logger>) => DurableExecutionMode,
 ) => {
   return <T>(
@@ -189,6 +200,7 @@ export const createRunInChildContextHandler = <Logger extends DurableLogger>(
         getDefaultSerdes,
         plugin,
         childPreserveDepth,
+        virtualContextReplayHint,
         getChildReplayMode,
       );
     })()
@@ -365,6 +377,7 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
   getDefaultSerdes?: () => AnySerdes,
   plugin: DurableInstrumentationPlugin = {},
   preserveChildDepth: number = 0,
+  virtualContextReplayHint?: boolean,
   getChildReplayMode?: (child: DurableContext<Logger>) => DurableExecutionMode,
 ): Promise<T> => {
   const serdes =
@@ -383,7 +396,9 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
   // operation whether it started in an earlier invocation. Its function
   // finishes in this invocation, so its end is reported as new, like the end
   // of a non-virtual context.
-  const isVirtualReplay = isVirtual && hasVirtualContextRun(context, entityId);
+  const isVirtualReplay =
+    isVirtual &&
+    (virtualContextReplayHint ?? hasVirtualContextRun(context, entityId));
 
   // Checkpoint at start if not already started and not virtual (fire-and-forget for performance)
   if (!isVirtual && context.getStepData(entityId) === undefined) {
@@ -409,7 +424,12 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
     });
   }
 
-  const childReplayMode = determineChildReplayMode(context, entityId);
+  const childReplayMode =
+    isVirtual && virtualContextReplayHint !== undefined
+      ? virtualContextReplayHint
+        ? DurableExecutionMode.ReplayMode
+        : DurableExecutionMode.ExecutionMode
+      : determineChildReplayMode(context, entityId);
 
   // Aborted when this context finishes, right after markAncestorFinished.
   // markAncestorFinished drops the checkpoints of the descendants. So the

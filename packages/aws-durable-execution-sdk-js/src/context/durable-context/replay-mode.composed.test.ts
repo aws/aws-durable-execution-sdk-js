@@ -432,6 +432,43 @@ describe("virtual child context logs on replay", () => {
 
     expect(lines).toEqual(["end"]);
   });
+
+  it("does not repeat the outer start when the first operation is a nested virtual context", async () => {
+    const lines = await replayRoot(
+      [
+        op("1-1-1", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "charge",
+          StepDetails: { Result: "1" },
+        }),
+        op("1-1-2", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "hold",
+        }),
+      ],
+      async (context) => {
+        await context.runInChildContext(
+          "outer",
+          async (outer) => {
+            context.logger.info("outer start");
+            await outer.runInChildContext(
+              "inner",
+              async (inner) => {
+                await inner.step("charge", async () => 1);
+                await inner.wait("hold", { seconds: 60 });
+                context.logger.info("inner end");
+              },
+              { virtualContext: true },
+            );
+          },
+          { virtualContext: true },
+        );
+      },
+      ["1-1-2"],
+    );
+
+    expect(lines).toEqual(["inner end"]);
+  });
 });
 
 describe("root logs after a final status other than success or failure", () => {

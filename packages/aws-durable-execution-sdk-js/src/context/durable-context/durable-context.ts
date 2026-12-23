@@ -680,11 +680,33 @@ export class DurableContextImpl<Logger extends DurableLogger>
     );
   }
 
+  /**
+   * Internal variant that supplies whether a virtual child context ran in an
+   * earlier invocation. The concurrent-execution handler uses it for FLAT
+   * items, where a no-operation item leaves no record of its own.
+   * @internal
+   */
+  _runInChildContextWithReplayHint<T>(
+    replayHint: boolean,
+    nameOrFn: string | undefined | ChildFunc<T, Logger>,
+    fnOrOptions?: ChildFunc<T, Logger> | ChildConfig<T>,
+    maybeOptions?: ChildConfig<T>,
+  ): DurablePromise<T> {
+    return this.runInChildContextInternal(
+      undefined,
+      nameOrFn,
+      fnOrOptions,
+      maybeOptions,
+      replayHint,
+    );
+  }
+
   private runInChildContextInternal<T>(
     explicitId: string | undefined,
     nameOrFn: string | undefined | ChildFunc<T, Logger>,
     fnOrOptions?: ChildFunc<T, Logger> | ChildConfig<T>,
     maybeOptions?: ChildConfig<T>,
+    virtualContextReplayHint?: boolean,
   ): DurablePromise<T> {
     validateContextUsage(
       this._stepPrefix,
@@ -760,6 +782,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
           () => this._defaultSerdes,
           this.durableExecution.plugin,
           childPreserveDepth,
+          virtualContextReplayHint,
           (childCtx) =>
             (childCtx as DurableContextImpl<Logger>).durableExecutionMode,
         );

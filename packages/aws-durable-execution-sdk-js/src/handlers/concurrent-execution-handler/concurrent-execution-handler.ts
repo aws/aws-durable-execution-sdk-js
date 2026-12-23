@@ -16,9 +16,13 @@ import {
   DurablePromise,
   type DurableLogger,
   NestingType,
+  type ChildConfig,
+  type ChildFunc,
 } from "../../types";
+import type { InternalDurableContext } from "../../types/internal-context";
 import { OperationStatus } from "../../types/wire";
 import { log } from "../../utils/logger/logger";
+import { hasVirtualContextRun } from "../run-in-child-context-handler/run-in-child-context-handler";
 import {
   BatchResultImpl,
   restoreBatchResult,
@@ -27,6 +31,31 @@ import {
 import { ChildContextError } from "../../errors/durable-error/durable-error";
 import { TerminationManager } from "../../termination-manager/termination-manager";
 import { TerminationReason } from "../../termination-manager/types";
+
+/**
+ * Runs a batch item. A FLAT item passes whether it ran in an earlier
+ * invocation, so an item with no operation of its own reports replay
+ * correctly. Without a hint, or on a context without the internal method (a
+ * test double), it uses the public API.
+ */
+const runItem = <T, Logger extends DurableLogger>(
+  parentContext: DurableContext<Logger>,
+  replayHint: boolean | undefined,
+  name: string | undefined,
+  fn: ChildFunc<T, Logger>,
+  options: ChildConfig<T>,
+): DurablePromise<T> => {
+  const internal = parentContext as DurableContext<Logger> &
+    Partial<InternalDurableContext<Logger>>;
+  return replayHint !== undefined && internal._runInChildContextWithReplayHint
+    ? internal._runInChildContextWithReplayHint<T>(
+        replayHint,
+        name,
+        fn,
+        options,
+      )
+    : parentContext.runInChildContext(name, fn, options);
+};
 
 /**
  * Valid {@link CompletionReason} values, used to validate a reason read back
@@ -562,7 +591,10 @@ export class ConcurrencyController<Logger extends DurableLogger> {
         // Terminal child: re-drive runInChildContext so it returns the cached
         // checkpointed result (it is not re-executed) and consumes its step id.
         try {
-          const result = await parentContext.runInChildContext(
+          const result = await runItem(
+            parentContext,
+            // Only a terminal item is re-driven here, so a FLAT item ran.
+            config.nesting === NestingType.FLAT ? true : undefined,
             item.name || item.id,
             (childContext) => executor(item, childContext),
             {
@@ -755,6 +787,27 @@ export class ConcurrencyController<Logger extends DurableLogger> {
         }
       }
     }
+
+    // A FLAT item has no context record. Its replay state comes from its own
+    // operations, or, when it ran no operation, from a later sibling's record
+    // (items start in index order). Pass that hint so its first operation does
+    // not look like a new run.
+    const flatReplayHints = new Map<number, boolean>();
+    if (
+      config.nesting === NestingType.FLAT &&
+      batchEntityId !== undefined &&
+      executionContext !== undefined
+    ) {
+      const ran = items.map((_, index) =>
+        hasVirtualContextRun(executionContext, `${batchEntityId}-${index + 1}`),
+      );
+      let laterRan = false;
+      for (let index = items.length - 1; index >= 0; index--) {
+        laterRan = laterRan || ran[index] === true;
+        flatReplayHints.set(index, laterRan);
+      }
+    }
+
     // The recorded items that have not settled yet.
     let unsettledRecorded = recordedTerminal.size;
     const reconciling = (): boolean => unsettledRecorded > 0;
@@ -902,54 +955,54 @@ export class ConcurrencyController<Logger extends DurableLogger> {
             itemName: item.name,
           });
 
-          parentContext
-            .runInChildContext(
-              item.name || item.id,
-              (childContext) => executor(item, childContext),
-              {
-                subType: config.iterationSubType,
-                serdes: config.itemSerdes,
-                virtualContext: config.nesting === NestingType.FLAT,
-              },
-            )
-            .then(
-              (result) => {
-                resultItems[index] = {
-                  result,
-                  index,
-                  status: BatchItemStatus.SUCCEEDED,
-                };
-                successCount++;
-                log("✅", `${this.operationName} item completed:`, {
-                  index,
-                  itemId: item.id,
-                  itemName: item.name,
-                });
-                onComplete(index);
-              },
-              (error) => {
-                const err =
-                  error instanceof ChildContextError
-                    ? error
-                    : new ChildContextError(
-                        error instanceof Error ? error.message : String(error),
-                        error instanceof Error ? error : undefined,
-                      );
-                resultItems[index] = {
-                  error: err,
-                  index,
-                  status: BatchItemStatus.FAILED,
-                };
-                failureCount++;
-                log("❌", `${this.operationName} item failed:`, {
-                  index,
-                  itemId: item.id,
-                  itemName: item.name,
-                  error: err.message,
-                });
-                onComplete(index);
-              },
-            );
+          runItem(
+            parentContext,
+            flatReplayHints.get(index),
+            item.name || item.id,
+            (childContext) => executor(item, childContext),
+            {
+              subType: config.iterationSubType,
+              serdes: config.itemSerdes,
+              virtualContext: config.nesting === NestingType.FLAT,
+            },
+          ).then(
+            (result) => {
+              resultItems[index] = {
+                result,
+                index,
+                status: BatchItemStatus.SUCCEEDED,
+              };
+              successCount++;
+              log("✅", `${this.operationName} item completed:`, {
+                index,
+                itemId: item.id,
+                itemName: item.name,
+              });
+              onComplete(index);
+            },
+            (error) => {
+              const err =
+                error instanceof ChildContextError
+                  ? error
+                  : new ChildContextError(
+                      error instanceof Error ? error.message : String(error),
+                      error instanceof Error ? error : undefined,
+                    );
+              resultItems[index] = {
+                error: err,
+                index,
+                status: BatchItemStatus.FAILED,
+              };
+              failureCount++;
+              log("❌", `${this.operationName} item failed:`, {
+                index,
+                itemId: item.id,
+                itemName: item.name,
+                error: err.message,
+              });
+              onComplete(index);
+            },
+          );
         }
       };
 
