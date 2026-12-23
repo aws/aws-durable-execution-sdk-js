@@ -469,6 +469,51 @@ describe("virtual child context logs on replay", () => {
 
     expect(lines).toEqual(["inner end"]);
   });
+
+  it.each([undefined, ["1-1-2"]])(
+    "writes the virtual parent's line after a nested virtual child resumes (updated IDs %s)",
+    async (updatedIds) => {
+      const lines = await replayRoot(
+        [
+          op("1-1-1", OperationType.STEP, OperationStatus.SUCCEEDED, {
+            SubType: "Step",
+            Name: "s",
+            StepDetails: { Result: "1" },
+          }),
+          op("1-1-2", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+            SubType: "Wait",
+            Name: "w",
+          }),
+        ],
+        async (context) => {
+          await context.runInChildContext(
+            "outer",
+            async (outer) => {
+              await outer.runInChildContext(
+                "inner",
+                async (inner) => {
+                  await inner.step("s", async () => 1);
+                  await inner.wait("w", { seconds: 1 });
+                  inner.logger.info("inner end");
+                },
+                { virtualContext: true },
+              );
+              outer.logger.info("outer after inner");
+            },
+            { virtualContext: true },
+          );
+          context.logger.info("root after outer");
+        },
+        updatedIds,
+      );
+
+      expect(lines).toEqual([
+        "inner end",
+        "outer after inner",
+        "root after outer",
+      ]);
+    },
+  );
 });
 
 describe("root logs after a final status other than success or failure", () => {
