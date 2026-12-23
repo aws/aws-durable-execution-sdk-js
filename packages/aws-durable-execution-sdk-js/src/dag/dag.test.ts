@@ -15,6 +15,7 @@ import {
   DagInvalidTaskNameError,
   DagNotImplementedError,
   DagRegistrationClosedError,
+  StepError,
 } from "../errors/durable-error/durable-error";
 import {
   type AnyTaskHandle,
@@ -798,6 +799,29 @@ describe("DAG error reconstruction", () => {
       await expect(dag(context, "dag", () => {})).rejects.toBeInstanceOf(type);
     },
   );
+
+  it("replays a failed step whose error is named DagCycleError as StepError", async () => {
+    const userError = new Error("user cycle");
+    userError.name = "DagCycleError";
+    const operation: Operation = {
+      Id: hashId("1"),
+      Type: OperationType.STEP,
+      Name: "work",
+      Status: OperationStatus.FAILED,
+      StartTimestamp: new Date(),
+      StepDetails: { Error: createErrorObjectFromError(userError) },
+    };
+    const { context } = make({ existingOperations: [operation] });
+    const fn = vi.fn(stepFn);
+
+    const error = await rejectionOf(context.step("work", fn));
+
+    expect(error).toBeInstanceOf(StepError);
+    expect(error).not.toBeInstanceOf(DagCycleError);
+    expect(error.message).toBe("user cycle");
+    expect((error.cause as Error).name).toBe("DagCycleError");
+    expect(fn).not.toHaveBeenCalled();
+  });
 
   it("wraps a plain registration error rebuilt from a failed DAG checkpoint", async () => {
     const original = new Error("registration failed");

@@ -91,42 +91,6 @@ export abstract class DurableOperationError extends Error {
           cause,
           errorObject.ErrorData,
         );
-      case "DagInvalidTaskNameError":
-        return new DagInvalidTaskNameError(
-          errorObject.ErrorMessage || "Invalid DAG task name",
-          cause,
-          errorObject.ErrorData,
-        );
-      case "DagDuplicateTaskError":
-        return new DagDuplicateTaskError(
-          errorObject.ErrorMessage || "Duplicate DAG task name",
-          cause,
-          errorObject.ErrorData,
-        );
-      case "DagForeignDependencyError":
-        return new DagForeignDependencyError(
-          errorObject.ErrorMessage || "Foreign DAG dependency",
-          cause,
-          errorObject.ErrorData,
-        );
-      case "DagCycleError":
-        return new DagCycleError(
-          errorObject.ErrorMessage || "DAG dependency cycle",
-          cause,
-          errorObject.ErrorData,
-        );
-      case "DagRegistrationClosedError":
-        return new DagRegistrationClosedError(
-          errorObject.ErrorMessage || "DAG registration is closed",
-          cause,
-          errorObject.ErrorData,
-        );
-      case "DagNotImplementedError":
-        return new DagNotImplementedError(
-          errorObject.ErrorMessage || "DAG execution is not implemented",
-          cause,
-          errorObject.ErrorData,
-        );
       default:
         return new StepError(
           errorObject.ErrorMessage || "Unknown error",

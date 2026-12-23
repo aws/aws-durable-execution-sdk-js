@@ -25,15 +25,28 @@ import type {
   DagResult,
 } from "./types";
 
-function isDagError(error: DurableOperationError): boolean {
-  return (
-    error instanceof DagInvalidTaskNameError ||
-    error instanceof DagDuplicateTaskError ||
-    error instanceof DagForeignDependencyError ||
-    error instanceof DagCycleError ||
-    error instanceof DagRegistrationClosedError ||
-    error instanceof DagNotImplementedError
-  );
+type DagErrorConstructor = new (
+  message?: string,
+  cause?: Error,
+  errorData?: string,
+) => DurableOperationError;
+
+// Only the DAG child context decodes these names. Other operations keep
+// their own error class for a user error with the same name.
+const DAG_ERRORS = new Map<string, DagErrorConstructor>([
+  ["DagInvalidTaskNameError", DagInvalidTaskNameError],
+  ["DagDuplicateTaskError", DagDuplicateTaskError],
+  ["DagForeignDependencyError", DagForeignDependencyError],
+  ["DagCycleError", DagCycleError],
+  ["DagRegistrationClosedError", DagRegistrationClosedError],
+  ["DagNotImplementedError", DagNotImplementedError],
+]);
+
+function mapDagError(error: DurableOperationError): DurableOperationError {
+  const DagError = error.cause && DAG_ERRORS.get(error.cause.name);
+  return DagError
+    ? new DagError(error.message, error.cause, error.errorData)
+    : new ChildContextError(error.message, error);
 }
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
@@ -101,8 +114,7 @@ export function dag<
     },
     {
       subType: OperationSubType.DAG,
-      errorMapper: (error) =>
-        isDagError(error) ? error : new ChildContextError(error.message, error),
+      errorMapper: mapDagError,
     },
   );
 
