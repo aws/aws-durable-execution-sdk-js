@@ -372,7 +372,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
             await hooks.onOperationAttemptEnd?.({
               ...attemptEndInfo,
               startTimestamp: attemptStartTimestamp,
-              endTimestamp: new Date(),
+              endTimestamp: attemptEndInfo.endTimestamp ?? new Date(),
             });
             await hooks.onOperationEnd?.({
               ...attemptEndInfo,
@@ -418,7 +418,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
           await hooks.onOperationAttemptEnd?.({
             ...attemptEndInfo,
             startTimestamp: attemptStartTimestamp,
-            endTimestamp: new Date(),
+            endTimestamp: attemptEndInfo.endTimestamp ?? new Date(),
           });
 
           checkpoint.markOperationState(
@@ -463,7 +463,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
           await hooks.onOperationAttemptEnd?.({
             ...attemptEndInfo,
             startTimestamp: attemptStartTimestamp,
-            endTimestamp: new Date(),
+            endTimestamp: attemptEndInfo.endTimestamp ?? new Date(),
           });
           await hooks.onOperationEnd?.({
             ...attemptEndInfo,

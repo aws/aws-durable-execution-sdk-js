@@ -254,9 +254,10 @@ describe("WaitForCondition Handler - plugin hooks", () => {
     (mockPlugin.wrapOperationAttemptFn as Mock).mockImplementation(
       (_info: unknown, fn: () => unknown) => fn(),
     );
-    // The operation's backend start and end times, earlier than any attempt.
+    // The operation's backend start and end times. The end is after the
+    // local attempt times in this test, as a service end time would be.
     const operationStart = new Date(Date.now() - 60_000);
-    const operationEnd = new Date(Date.now() - 30_000);
+    const operationEnd = new Date(Date.now() + 60_000);
     mockPlugin.onOperationEnd = vi.fn();
     (mockContext.getStepData as Mock).mockImplementation(() =>
       (mockCheckpoint.checkpoint as Mock).mock.calls.length > 0
@@ -327,7 +328,7 @@ describe("WaitForCondition Handler - plugin hooks", () => {
     ]);
     for (const info of ends) {
       expect(info.startTimestamp).toBeInstanceOf(Date);
-      expect(info.endTimestamp).toBeInstanceOf(Date);
+      expect(info.endTimestamp).toEqual(operationEnd);
       expect(
         info.endTimestamp.getTime() - info.startTimestamp.getTime(),
       ).toBeGreaterThanOrEqual(15);
