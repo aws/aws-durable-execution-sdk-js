@@ -1045,6 +1045,9 @@ describe("ConcurrencyController", () => {
       { failures: 7, total: 100, tolerance: 7 },
       { failures: 7, total: 25, tolerance: 28 },
       { failures: 11, total: 20, tolerance: 55 },
+      // 18.4% of 375 is 69 exactly. The unrounded product is
+      // 6899.999999999999, which would put 69 failures over the limit.
+      { failures: 69, total: 375, tolerance: 18.4 },
     ])(
       "tolerates $failures of $total failures at exactly $tolerance%",
       async ({ failures, total, tolerance }) => {

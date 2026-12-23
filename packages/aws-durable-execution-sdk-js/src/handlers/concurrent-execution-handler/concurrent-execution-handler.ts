@@ -37,13 +37,18 @@ import { TerminationReason } from "../../termination-manager/types";
  * `toleratedPercentage` percent. Multiplies instead of dividing, so a failure
  * count exactly at the limit is not pushed over it by floating-point error:
  * `(7 / 100) * 100` is `7.000000000000001`, but `7 * 100 > 7 * 100` is false.
+ * The product is rounded to 6 decimals so a fractional percentage such as
+ * `18.4 * 375` is not read as `6899.999999999999`.
  */
 function exceedsFailurePercentage(
   failureCount: number,
   totalCount: number,
   toleratedPercentage: number,
 ): boolean {
-  return failureCount * 100 > toleratedPercentage * totalCount;
+  return (
+    failureCount * 100 >
+    Math.round(toleratedPercentage * totalCount * 1e6) / 1e6
+  );
 }
 
 /**
