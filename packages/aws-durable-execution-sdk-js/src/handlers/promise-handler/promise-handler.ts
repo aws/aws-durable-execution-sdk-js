@@ -135,13 +135,16 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
     maybePromises?: DurablePromise<T>[],
   ): DurablePromise<T[]> => {
     const { name, promises } = parseParams(nameOrPromises, maybePromises);
+    // Read a one-shot iterable (generator, Map.values()) once, so the child
+    // function and the returned promise see the same members.
+    const members = Array.from(promises);
 
     // Claim the operation ID now, like step/wait/runInChildContext, so the
     // combinator can be nested or awaited from a child context later.
     const completed = runInChildContextSkippingDepth(
       name,
       async () => {
-        await Promise.all(promises);
+        await Promise.all(members);
         return true;
       },
       completionOptions,
@@ -149,7 +152,7 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
 
     return new DurablePromise(async () => {
       await completed;
-      return await Promise.all(promises);
+      return await Promise.all(members);
     });
   };
 
@@ -158,11 +161,14 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
     maybePromises?: DurablePromise<T>[],
   ): DurablePromise<PromiseSettledResult<T>[]> => {
     const { name, promises } = parseParams(nameOrPromises, maybePromises);
+    // Read a one-shot iterable (generator, Map.values()) once, so the child
+    // function and the returned promise see the same members.
+    const members = Array.from(promises);
 
     const completed = runInChildContextSkippingDepth(
       name,
       async () => {
-        await Promise.allSettled(promises);
+        await Promise.allSettled(members);
         return true;
       },
       completionOptions,
@@ -170,7 +176,7 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
 
     return new DurablePromise(async () => {
       await completed;
-      return await Promise.allSettled(promises);
+      return await Promise.allSettled(members);
     });
   };
 

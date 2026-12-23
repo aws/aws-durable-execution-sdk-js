@@ -505,6 +505,43 @@ describe("Promise Handler", () => {
     });
   });
 
+  describe("one-shot member iterables", () => {
+    const runChild = () =>
+      mockRunInChildContext.mockImplementation(async (_name, fn) => {
+        await fn();
+        return true;
+      });
+    const durable = (value: number) =>
+      new DurablePromise(() => Promise.resolve(value));
+
+    it("all returns every member of a generator on the first run", async () => {
+      runChild();
+      function* members() {
+        yield durable(1);
+        yield durable(2);
+      }
+      const result = await promiseHandler.all(
+        members() as unknown as DurablePromise<number>[],
+      );
+      expect(result).toEqual([1, 2]);
+    });
+
+    it("allSettled returns every member of Map.values() on the first run", async () => {
+      runChild();
+      const map = new Map([
+        ["a", durable(1)],
+        ["b", durable(2)],
+      ]);
+      const result = await promiseHandler.allSettled(
+        map.values() as unknown as DurablePromise<number>[],
+      );
+      expect(result).toEqual([
+        { status: "fulfilled", value: 1 },
+        { status: "fulfilled", value: 2 },
+      ]);
+    });
+  });
+
   describe("race", () => {
     it("should call runInChildContext with Promise.race when no name provided", async () => {
       const promises = [
