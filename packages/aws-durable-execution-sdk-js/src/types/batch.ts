@@ -447,7 +447,9 @@ export interface MapConfig<TItem, TResult> {
   /**
    * Nesting type for map iterations (default: NestingType.NESTED)
    * - NESTED: Create full child contexts with checkpointing
-   * - FLAT: Use virtual contexts to skip checkpointing and reduce costs by ~30%
+   * - FLAT: Use virtual contexts to skip checkpointing and reduce costs by ~30%.
+   *   After a crash before the batch result is saved, a resumed FLAT batch may
+   *   not keep saved item outcomes.
    */
   nesting?: NestingType;
 }
@@ -501,7 +503,9 @@ export interface ParallelConfig<TResult> {
   /**
    * Nesting type for parallel branches (default: NestingType.NESTED)
    * - NESTED: Create full child contexts with checkpointing
-   * - FLAT: Use virtual contexts to skip checkpointing and reduce costs by ~30%
+   * - FLAT: Use virtual contexts to skip checkpointing and reduce costs by ~30%.
+   *   After a crash before the batch result is saved, a resumed FLAT batch may
+   *   not keep saved item outcomes.
    */
   nesting?: NestingType;
 }
@@ -556,7 +560,9 @@ export interface ConcurrencyConfig<TResult> {
    * observability, cost, and scale limits.
    *
    * - **NESTED**: Create CONTEXT operations with full observability but higher cost
-   * - **FLAT**: Use virtual contexts for ~30% cost reduction and higher scale
+   * - **FLAT**: Use virtual contexts for ~30% cost reduction and higher scale.
+   *   After a crash before the batch result is saved, a resumed FLAT batch may
+   *   not keep saved item outcomes.
    */
   nesting?: NestingType | undefined;
 }

@@ -4,14 +4,11 @@ import {
   BatchItemStatus,
   CompletionOutcome,
   NestingType,
-  type DurableContext,
-  type DurableLogger,
   completeBatch,
   continueBatch,
 } from "../../types";
 import { OperationStatus, OperationType } from "../../types/wire";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
-import { CallbackTimeoutError } from "../../errors/durable-error/durable-error";
 
 type Recorded = "SUCCEEDED" | "FAILED" | "STARTED";
 
@@ -486,48 +483,16 @@ const flatResumedOperations = (
 type FlatStep = "SUCCEEDED" | "FAILED" | "STARTED" | "STOPPED";
 
 describe("FLAT map resumed with item operations", () => {
-  it("keeps a recorded success that fail-fast would otherwise drop", async () => {
-    // Item 0 failed and item 1 succeeded before the invocation ended. Both
-    // have terminal operations, but a FLAT item has no context record, so the
-    // controller must read their own operations. Without that, only item 0
-    // starts, its failure stops the batch, and item 1's recorded success is
-    // lost.
+  it("does not hold back a running item behind an item whose operations are all final", async () => {
+    // Item 0 is still running its second step: only its first step has a
+    // record. Item 1 has a STARTED second step. A resume probe can see item
+    // 0's operations as final and treat it as finished, which then holds item
+    // 1 back until item 0 finishes. FLAT has no context record to prove an
+    // item finished, so resume must start both items as before.
     const { context } = createTestDurableContext({
       existingOperations: flatResumedOperations([
-        ["FAILED"],
         ["SUCCEEDED"],
-      ]) as never,
-    });
-    const executed: number[] = [];
-
-    const result = await context.map(
-      "m",
-      [0, 1],
-      async (child, item) => {
-        executed.push(item);
-        return child.step(`s-${item}-1`, async () => `live-${item}`);
-      },
-      { nesting: NestingType.FLAT, maxConcurrency: 1 },
-    );
-
-    expect(statusesOf(result)).toEqual([
-      BatchItemStatus.FAILED,
-      BatchItemStatus.SUCCEEDED,
-    ]);
-    expect(result.completionReason).toBe("FAILURE_TOLERANCE_EXCEEDED");
-    // Recorded items are always re-driven, never skipped.
-    expect(executed).toEqual([0, 1]);
-  });
-
-  it("runs an item with a STARTED operation again so it finishes and keeps its outcome", async () => {
-    // Item 0 finished its first operation and had started its second when the
-    // invocation ended. Item 1 finished. Item 0 is not terminal: its second
-    // operation is still STARTED. It must run again, replay its first
-    // operation, execute the second, and be part of the result.
-    const { context } = createTestDurableContext({
-      existingOperations: flatResumedOperations([
         ["SUCCEEDED", "STARTED"],
-        ["SUCCEEDED", "SUCCEEDED"],
       ]) as never,
     });
     const executed: number[] = [];
@@ -537,203 +502,23 @@ describe("FLAT map resumed with item operations", () => {
       [0, 1],
       async (child, item) => {
         executed.push(item);
-        const first = await child.step(
-          `s-${item}-1`,
-          async () => `live-${item}-1`,
-        );
-        const second = await child.step(
-          `s-${item}-2`,
-          async () => `live-${item}-2`,
-        );
-        return `${first}+${second}`;
+        await child.step(`s-${item}-1`, async () => `live-${item}-1`);
+        return child.step(`s-${item}-2`, async () => `live-${item}-2`);
       },
       {
         nesting: NestingType.FLAT,
-        maxConcurrency: 1,
-        completionConfig: { minSuccessful: 2 },
-      },
-    );
-
-    expect(executed).toEqual([0, 1]);
-    expect(result.successCount).toBe(2);
-    expect(result.getResults()).toEqual(["r0-0+live-0-2", "r1-0+r1-1"]);
-    expect(result.completionReason).toBe("ALL_COMPLETED");
-  });
-  it("runs a half-run item whose recorded operations are all terminal, and keeps its outcome", async () => {
-    // Item 0 finished its first operation and the invocation ended before its
-    // second operation was recorded. The probe sees only terminal operations,
-    // so item 0 counts as recorded. A recorded item is always run, never
-    // skipped: it replays its first operation, runs the second, and finishes.
-    // The batch waits for it before it decides, which is the documented cost.
-    const { context } = createTestDurableContext({
-      existingOperations: flatResumedOperations([
-        ["SUCCEEDED"],
-        ["SUCCEEDED", "SUCCEEDED"],
-      ]) as never,
-    });
-    const executed: number[] = [];
-    const ran: string[] = [];
-
-    const result = await context.map(
-      "m",
-      [0, 1, 2],
-      async (child, item) => {
-        executed.push(item);
-        const first = await child.step(`s-${item}-1`, async () => {
-          ran.push(`s-${item}-1`);
-          return `live-${item}-1`;
-        });
-        const second = await child.step(`s-${item}-2`, async () => {
-          ran.push(`s-${item}-2`);
-          return `live-${item}-2`;
-        });
-        return `${first}+${second}`;
-      },
-      {
-        nesting: NestingType.FLAT,
+        maxConcurrency: 2,
         completionConfig: { minSuccessful: 1 },
       },
     );
 
-    expect(executed).toEqual([0, 1]);
-    expect(ran).toEqual(["s-0-2"]);
-    expect(statusesOf(result)).toEqual([
-      BatchItemStatus.SUCCEEDED,
-      BatchItemStatus.SUCCEEDED,
-    ]);
-    expect(result.getResults()).toEqual(["r0-0+live-0-2", "r1-0+r1-1"]);
-    expect(result.completionReason).toBe("MIN_SUCCESSFUL_REACHED");
-  });
-  it("reserves a gap item's id without running it once the outcome is known", async () => {
-    // Item 0 failed, item 1 was still running (its step is STARTED), item 2
-    // succeeded. Fail-fast already decided the outcome, so item 1 is not run
-    // again, and item 2 still gets its own id and keeps its success.
-    const { context } = createTestDurableContext({
-      existingOperations: flatResumedOperations([
-        ["FAILED"],
-        ["STARTED"],
-        ["SUCCEEDED"],
-      ]) as never,
-    });
-    const executed: number[] = [];
-
-    const result = await context.map(
-      "m",
-      [0, 1, 2],
-      async (child, item) => {
-        executed.push(item);
-        return child.step(`s-${item}-1`, async () => `live-${item}`);
-      },
-      { nesting: NestingType.FLAT, maxConcurrency: 1 },
-    );
-
-    expect(executed).toEqual([0, 2]);
-    expect(result.all.map((item) => [item.index, item.status])).toEqual([
-      [0, BatchItemStatus.FAILED],
-      [2, BatchItemStatus.SUCCEEDED],
-    ]);
-    expect(result.getResults()).toEqual(["r2-0"]);
-  });
-
-  it("keeps recorded branch outcomes when a FLAT parallel resumes", async () => {
-    const { context } = createTestDurableContext({
-      existingOperations: flatResumedOperations(
-        [["FAILED"], ["SUCCEEDED"]],
-        "Parallel",
-      ) as never,
-    });
-    const executed: number[] = [];
-    const branch =
-      (index: number) => async (child: DurableContext<DurableLogger>) => {
-        executed.push(index);
-        return child.step(`s-${index}-1`, async () => `live-${index}`);
-      };
-
-    const result = await context.parallel("m", [branch(0), branch(1)], {
-      nesting: NestingType.FLAT,
-      maxConcurrency: 1,
-    });
-
+    // Item 1 is not held back. It runs, and reports STARTED because item 0
+    // reached minSuccessful first.
     expect(executed).toEqual([0, 1]);
     expect(statusesOf(result)).toEqual([
-      BatchItemStatus.FAILED,
       BatchItemStatus.SUCCEEDED,
+      BatchItemStatus.STARTED,
     ]);
-  });
-  it.each([
-    { status: OperationStatus.TIMED_OUT, cause: CallbackTimeoutError },
-    { status: OperationStatus.CANCELLED, cause: undefined },
-  ])(
-    "counts an item whose callback is $status as recorded and keeps its failure",
-    async ({ status, cause }) => {
-      // Item 1's only operation is a callback with a final status. Item 1 is
-      // recorded, so fail-fast after item 0 does not drop it as a gap item, and
-      // it fails from its record without waiting.
-      const operations = flatResumedOperations([["FAILED"], [], ["SUCCEEDED"]]);
-      operations.push({
-        Id: hashId("1-2-1"),
-        ParentId: hashId("1"),
-        Type: OperationType.CALLBACK,
-        SubType: "Callback",
-        Name: "cb-1",
-        StartTimestamp: new Date(),
-        Status: status,
-        CallbackDetails: { CallbackId: "callback-1" },
-      } as never);
-      const { context } = createTestDurableContext({
-        existingOperations: operations as never,
-      });
-      const executed: number[] = [];
-
-      const result = await context.map(
-        "m",
-        [0, 1, 2],
-        async (child, item) => {
-          executed.push(item);
-          if (item === 1) {
-            const [promise] = await child.createCallback("cb-1");
-            return promise;
-          }
-          return child.step(`s-${item}-1`, async () => `live-${item}`);
-        },
-        { nesting: NestingType.FLAT, maxConcurrency: 1 },
-      );
-
-      expect(executed).toEqual([0, 1, 2]);
-      expect(statusesOf(result)).toEqual([
-        BatchItemStatus.FAILED,
-        BatchItemStatus.FAILED,
-        BatchItemStatus.SUCCEEDED,
-      ]);
-      if (cause) {
-        expect(result.all[1].error?.cause).toBeInstanceOf(cause);
-      }
-    },
-  );
-
-  it("does not count a step in a status its handler does not replay", async () => {
-    // A STOPPED step is not a final record for the step handler, so item 1 is
-    // a gap item. Fail-fast already decided, so item 1 is not run again.
-    const { context } = createTestDurableContext({
-      existingOperations: flatResumedOperations([
-        ["FAILED"],
-        ["STOPPED"],
-        ["SUCCEEDED"],
-      ]) as never,
-    });
-    const executed: number[] = [];
-
-    const result = await context.map(
-      "m",
-      [0, 1, 2],
-      async (child, item) => {
-        executed.push(item);
-        return child.step(`s-${item}-1`, async () => `live-${item}`);
-      },
-      { nesting: NestingType.FLAT, maxConcurrency: 1 },
-    );
-
-    expect(executed).toEqual([0, 2]);
-    expect(result.all.map((item) => item.index)).toEqual([0, 2]);
+    expect(result.getResults()).toEqual(["live-0-2"]);
   });
 });
