@@ -351,9 +351,11 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
               },
             );
             backfillOperationInfo(attemptEndInfo, opInfo);
-            attemptEndInfo.startTimestamp = attemptStartTimestamp;
-            attemptEndInfo.endTimestamp = new Date();
-            await hooks.onOperationAttemptEnd?.(attemptEndInfo);
+            await hooks.onOperationAttemptEnd?.({
+              ...attemptEndInfo,
+              startTimestamp: attemptStartTimestamp,
+              endTimestamp: new Date(),
+            });
             await hooks.onOperationEnd?.({
               ...attemptEndInfo,
               isReplay: false,
@@ -395,9 +397,11 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
             },
           );
           backfillOperationInfo(attemptEndInfo, opInfo);
-          attemptEndInfo.startTimestamp = attemptStartTimestamp;
-          attemptEndInfo.endTimestamp = new Date();
-          await hooks.onOperationAttemptEnd?.(attemptEndInfo);
+          await hooks.onOperationAttemptEnd?.({
+            ...attemptEndInfo,
+            startTimestamp: attemptStartTimestamp,
+            endTimestamp: new Date(),
+          });
 
           checkpoint.markOperationState(
             stepId,
@@ -438,9 +442,11 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
             },
           );
           backfillOperationInfo(attemptEndInfo, opInfo);
-          attemptEndInfo.startTimestamp = attemptStartTimestamp;
-          attemptEndInfo.endTimestamp = new Date();
-          await hooks.onOperationAttemptEnd?.(attemptEndInfo);
+          await hooks.onOperationAttemptEnd?.({
+            ...attemptEndInfo,
+            startTimestamp: attemptStartTimestamp,
+            endTimestamp: new Date(),
+          });
           await hooks.onOperationEnd?.({
             ...attemptEndInfo,
             isReplay: false,

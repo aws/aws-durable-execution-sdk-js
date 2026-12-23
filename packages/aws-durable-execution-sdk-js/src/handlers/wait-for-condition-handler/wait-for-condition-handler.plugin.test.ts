@@ -254,11 +254,17 @@ describe("WaitForCondition Handler - plugin hooks", () => {
     (mockPlugin.wrapOperationAttemptFn as Mock).mockImplementation(
       (_info: unknown, fn: () => unknown) => fn(),
     );
-    // The operation's backend start time, earlier than any attempt start.
+    // The operation's backend start and end times, earlier than any attempt.
     const operationStart = new Date(Date.now() - 60_000);
+    const operationEnd = new Date(Date.now() - 30_000);
+    mockPlugin.onOperationEnd = vi.fn();
     (mockContext.getStepData as Mock).mockImplementation(() =>
       (mockCheckpoint.checkpoint as Mock).mock.calls.length > 0
-        ? { StartTimestamp: operationStart, StepDetails: {} }
+        ? {
+            StartTimestamp: operationStart,
+            EndTimestamp: operationEnd,
+            StepDetails: {},
+          }
         : null,
     );
     const sleep = (ms: number): Promise<void> =>
@@ -325,6 +331,17 @@ describe("WaitForCondition Handler - plugin hooks", () => {
       expect(
         info.endTimestamp.getTime() - info.startTimestamp.getTime(),
       ).toBeGreaterThanOrEqual(15);
+    }
+
+    // The operation end keeps the operation's backend start and end times,
+    // not the last attempt's. Attempt-end overrides must not leak into it.
+    const operationEnds = (mockPlugin.onOperationEnd as Mock).mock.calls.map(
+      ([info]) => info,
+    );
+    expect(operationEnds).toHaveLength(2);
+    for (const info of operationEnds) {
+      expect(info.startTimestamp).toEqual(operationStart);
+      expect(info.endTimestamp).toEqual(operationEnd);
     }
   });
 
