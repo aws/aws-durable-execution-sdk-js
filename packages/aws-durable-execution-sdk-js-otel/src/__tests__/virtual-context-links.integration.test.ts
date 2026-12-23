@@ -92,38 +92,41 @@ describe("invocation view of a virtual child context", () => {
     expect(danglingLinks(exporter)).toEqual([]);
   });
 
-  it("does not reuse a span ID for a FLAT item that ran no operation", async () => {
-    const exporter = new InMemorySpanExporter();
-    const handler = withDurableExecution(
-      async (_event, ctx) => {
-        const result = await ctx.map(
-          "items",
-          [0, 1],
-          async (child, item) => {
-            if (item === 1) {
-              await child.wait(`hold-${item}`, { seconds: 1 });
-            }
-            return item;
-          },
-          { nesting: NestingType.FLAT },
-        );
-        return result.getResults();
-      },
-      { plugins: [invocationView(exporter)] },
-    );
-    const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+  it.each([1, 0])(
+    "does not reuse a span ID for a FLAT item that ran no operation (item %i waits)",
+    async (waitingItem) => {
+      const exporter = new InMemorySpanExporter();
+      const handler = withDurableExecution(
+        async (_event, ctx) => {
+          const result = await ctx.map(
+            "items",
+            [0, 1],
+            async (child, item) => {
+              if (item === waitingItem) {
+                await child.wait(`hold-${item}`, { seconds: 1 });
+              }
+              return item;
+            },
+            { nesting: NestingType.FLAT },
+          );
+          return result.getResults();
+        },
+        { plugins: [invocationView(exporter)] },
+      );
+      const runner = new LocalDurableTestRunner({ handlerFunction: handler });
 
-    const execution = await runner.run();
+      const execution = await runner.run();
 
-    expect(execution.getResult()).toEqual([0, 1]);
-    expect(execution.getInvocations().length).toBeGreaterThan(1);
-    // Only operation spans: the synthetic execution root is exported by each
-    // invocation with the same ID by design.
-    const spanIds = exporter
-      .getFinishedSpans()
-      .filter((span) => span.attributes["durable.operation.id"] !== undefined)
-      .map((span) => span.spanContext().spanId);
-    expect(spanIds.length).toBeGreaterThan(0);
-    expect(new Set(spanIds).size).toBe(spanIds.length);
-  });
+      expect(execution.getResult()).toEqual([0, 1]);
+      expect(execution.getInvocations().length).toBeGreaterThan(1);
+      // Only operation spans: the synthetic execution root is exported by each
+      // invocation with the same ID by design.
+      const spanIds = exporter
+        .getFinishedSpans()
+        .filter((span) => span.attributes["durable.operation.id"] !== undefined)
+        .map((span) => span.spanContext().spanId);
+      expect(spanIds.length).toBeGreaterThan(0);
+      expect(new Set(spanIds).size).toBe(spanIds.length);
+    },
+  );
 });

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createTestDurableContext } from "../../testing/create-test-durable-context";
-import { DurableExecutionMode } from "../../types";
+import { DurableExecutionMode, NestingType } from "../../types";
 import { OperationStatus, OperationType } from "../../types/wire";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
 import { CallbackTimeoutError } from "../../errors/durable-error/durable-error";
@@ -514,6 +514,48 @@ describe("virtual child context logs on replay", () => {
       ]);
     },
   );
+
+  const flatMap =
+    (maxConcurrency?: number) =>
+    async (context: DurableContext<DurableLogger>): Promise<void> => {
+      await context.map(
+        "items",
+        [0, 1],
+        async (child, item) => {
+          if (item === 0) {
+            await child.wait("hold", { seconds: 60 });
+            context.logger.info("item0 end");
+          } else {
+            context.logger.info("item1 line");
+          }
+          return item;
+        },
+        { nesting: NestingType.FLAT, maxConcurrency },
+      );
+    };
+  const mapRecords = [
+    op("1", OperationType.CONTEXT, OperationStatus.STARTED, {
+      SubType: "Map",
+      Name: "items",
+    }),
+    op("1-1-1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+      SubType: "Wait",
+      Name: "hold",
+    }),
+  ];
+
+  it("does not repeat a FLAT item with no operation after an earlier item resumes", async () => {
+    const lines = await replayRoot(mapRecords, flatMap(), ["1-1-1"]);
+
+    expect(lines).toEqual(["item0 end"]);
+  });
+
+  it("writes a FLAT item with no operation that may not have started before", async () => {
+    // With one item at a time, item 1 had not started when item 0 waited.
+    const lines = await replayRoot(mapRecords, flatMap(1), ["1-1-1"]);
+
+    expect(lines).toEqual(["item0 end", "item1 line"]);
+  });
 });
 
 describe("root logs after a final status other than success or failure", () => {

@@ -50,8 +50,11 @@ import { CHECKPOINT_SIZE_LIMIT_BYTES } from "../../utils/constants/constants";
  * A first operation can itself be a virtual context, whose own first operation
  * is the first checkpointed record.
  *
- * shortcut: the chain probe is capped at 32 virtual levels. Record a marker for
- * virtual contexts if deeper nesting matters.
+ * shortcut: the chain probe is capped at 32 virtual levels. A virtual context
+ * whose first operation recorded nothing (it ran no durable operation, or its
+ * first child is such a context) reads as new, so its lines repeat on replay;
+ * map and parallel pass a hint for FLAT items. Record a marker for virtual
+ * contexts if these cases matter.
  */
 export const hasVirtualContextRun = (
   context: ExecutionContext,
