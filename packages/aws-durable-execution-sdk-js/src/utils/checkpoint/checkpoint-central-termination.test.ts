@@ -533,6 +533,202 @@ describe("CheckpointManager - Centralized Termination", () => {
     });
   });
 
+  describe("retry wait after a RETRY response", () => {
+    const stepId = "step-1";
+    const hashed = hashId(stepId);
+    const metadata = {
+      stepId,
+      type: OperationType.STEP,
+      subType: OperationSubType.STEP,
+    };
+    const retryUpdate = {
+      Action: "RETRY",
+      Type: OperationType.STEP,
+      SubType: OperationSubType.STEP,
+    };
+
+    const sendRetry = async (operations: any[]): Promise<void> => {
+      mockClient.checkpoint = vi.fn().mockResolvedValue({
+        CheckpointToken: "new-token",
+        NewExecutionState: { Operations: operations },
+      });
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.EXECUTING,
+        { metadata },
+      );
+      const sent = checkpointManager.checkpoint(stepId, retryUpdate as any);
+      await vi.advanceTimersByTimeAsync(0);
+      await sent;
+    };
+
+    it("does not treat a READY left by the previous attempt as ready", async () => {
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+        StepDetails: { Attempt: 1 },
+      };
+      // The RETRY response omits this step, as when it falls on a later page.
+      await sendRetry([]);
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.RETRY_WAITING,
+        {
+          metadata,
+          endTimestamp: new Date(Date.now() + 5000),
+        },
+      );
+      vi.clearAllTimers();
+
+      const wait = checkpointManager.waitForRetryTimer(stepId);
+      let settled = false;
+      void wait.then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+
+      expect(settled).toBe(false);
+      expect(
+        checkpointManager.getAllOperations().get(stepId)?.timer,
+      ).toBeDefined();
+    });
+
+    it("keeps waiting when a refresh reports PENDING after a stale READY", async () => {
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+        StepDetails: { Attempt: 1 },
+      };
+      await sendRetry([]);
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.RETRY_WAITING,
+        { metadata, endTimestamp: new Date() },
+      );
+      mockClient.checkpoint = vi.fn().mockResolvedValue({
+        CheckpointToken: "next-token",
+        NewExecutionState: {
+          Operations: [
+            {
+              Id: hashed,
+              Status: "PENDING",
+              StartTimestamp: new Date(),
+              StepDetails: { Attempt: 2 },
+            },
+          ],
+        },
+      });
+      vi.clearAllTimers();
+
+      const wait = checkpointManager.waitForRetryTimer(stepId);
+      let settled = false;
+      void wait.then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(settled).toBe(false);
+      checkpointManager.getAllOperations().get(stepId)?.resolver?.();
+      await wait;
+    });
+
+    it("resolves when a refresh replaces a stale READY with a new READY", async () => {
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+        StepDetails: { Attempt: 1 },
+      };
+      await sendRetry([]);
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.RETRY_WAITING,
+        { metadata, endTimestamp: new Date() },
+      );
+      mockClient.checkpoint = vi.fn().mockResolvedValue({
+        CheckpointToken: "next-token",
+        NewExecutionState: {
+          Operations: [
+            {
+              Id: hashed,
+              Status: "READY",
+              StartTimestamp: new Date(),
+              StepDetails: { Attempt: 2 },
+            },
+          ],
+        },
+      });
+      vi.clearAllTimers();
+
+      const wait = checkpointManager.waitForRetryTimer(stepId);
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(wait).resolves.toBeUndefined();
+    });
+
+    it("resolves on a poll that omits the step after a fresh READY arrived between polls", async () => {
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+        StepDetails: { Attempt: 1 },
+      };
+      await sendRetry([]);
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.RETRY_WAITING,
+        { metadata, endTimestamp: new Date() },
+      );
+      vi.clearAllTimers();
+
+      const wait = checkpointManager.waitForRetryTimer(stepId);
+      // A response between polls replaces the entry with the same READY status, so no
+      // status change wakes the waiter.
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+        StepDetails: { Attempt: 2 },
+      };
+      mockClient.checkpoint = vi.fn().mockResolvedValue({
+        CheckpointToken: "next-token",
+        NewExecutionState: { Operations: [] },
+      });
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(wait).resolves.toBeUndefined();
+    });
+
+    it("resolves when the RETRY response itself reports READY", async () => {
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+        StepDetails: { Attempt: 1 },
+      };
+      await sendRetry([
+        {
+          Id: hashed,
+          Status: "READY",
+          StartTimestamp: new Date(),
+          StepDetails: { Attempt: 2 },
+        },
+      ]);
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.RETRY_WAITING,
+        {
+          metadata,
+          endTimestamp: new Date(Date.now() + 5000),
+        },
+      );
+      vi.clearAllTimers();
+
+      await expect(
+        checkpointManager.waitForRetryTimer(stepId),
+      ).resolves.toBeUndefined();
+      expect(
+        checkpointManager.getAllOperations().get(stepId)?.timer,
+      ).toBeUndefined();
+    });
+  });
+
   describe("retry wait on a READY step", () => {
     it("resolves at once without arming a poll timer", async () => {
       const stepId = "step-1";

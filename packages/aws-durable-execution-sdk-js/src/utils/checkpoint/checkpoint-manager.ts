@@ -109,6 +109,13 @@ export class CheckpointManager implements Checkpoint {
   // track the only states it reads.
   private executingCount = 0;
   private waitingOps = new Set<OperationInfo>();
+  // The cached stepData entry as it was when the RETRY request went out. A RETRY response
+  // can omit the step or put it on a later page, leaving the previous attempt's READY
+  // behind. Comparing identity tells that stale entry apart from one the response replaced.
+  private retryWaitBaselines = new WeakMap<
+    OperationInfo,
+    { stepData: Operation | undefined }
+  >();
 
   // Termination check scheduled for the next event-loop turn
   private terminationImmediate: NodeJS.Immediate | null = null;
@@ -668,6 +675,18 @@ export class CheckpointManager implements Checkpoint {
       })),
     }));
 
+    // Capture the cache before this RETRY goes out. Its response may omit the step, so
+    // the entry seen at wait time may still describe the previous attempt.
+    for (const item of batch) {
+      if (item.data.Action !== OperationAction.RETRY) continue;
+      const op = this.operations.get(item.stepId);
+      if (op) {
+        this.retryWaitBaselines.set(op, {
+          stepData: this.stepData[hashId(item.stepId)],
+        });
+      }
+    }
+
     const response = await this.storage.checkpoint(checkpointData, this.logger);
 
     if (!response.CheckpointToken) {
@@ -803,6 +822,15 @@ export class CheckpointManager implements Checkpoint {
     }
     const op = this.operations.get(stepId);
     if (op?.resolver) {
+      // PENDING is not a retry result. A stale READY can be replaced by PENDING when
+      // the RETRY response omitted the step and a later refresh supplies it.
+      if (
+        op.state === OperationLifecycleState.RETRY_WAITING &&
+        this.stepData[hashedStepId]?.Status === OperationStatus.PENDING
+      ) {
+        log("⏳", `Retry for ${stepId} is still PENDING`);
+        return;
+      }
       log("✅", `Resolving waiting operation ${stepId} due to status change`);
       op.resolver();
       op.resolver = undefined;
@@ -893,14 +921,18 @@ export class CheckpointManager implements Checkpoint {
       );
     }
 
-    // Resolve at once if the step already completed, or is already READY: a READY seen now is
-    // not a later "change", so waiting for one would never wake the step.
+    // Resolve at once if the step already completed. A READY left by the previous
+    // attempt is different: the RETRY response may have omitted this step or put it on a
+    // later page. Only a READY that replaced the pre-RETRY entry belongs to this wait.
     const stepData = this.stepData[hashId(stepId)];
-    if (
-      stepData?.Status &&
-      (TERMINAL_STATUSES.includes(stepData.Status) ||
-        stepData.Status === OperationStatus.READY)
-    ) {
+    if (stepData?.Status && TERMINAL_STATUSES.includes(stepData.Status)) {
+      return Promise.resolve();
+    }
+
+    const retryBaseline = this.retryWaitBaselines.get(op);
+    const stepDataIsFresh =
+      retryBaseline === undefined || retryBaseline.stepData !== stepData;
+    if (stepData?.Status === OperationStatus.READY && stepDataIsFresh) {
       return Promise.resolve();
     }
 
@@ -1272,18 +1304,37 @@ export class CheckpointManager implements Checkpoint {
     }
 
     // Get old status before refresh
-    const oldStatus = this.stepData[hashId(stepId)]?.Status;
+    const oldStepData = this.stepData[hashId(stepId)];
+    const oldStatus = oldStepData?.Status;
 
     // Force checkpoint to refresh state from backend
     await this.forceCheckpoint();
 
     // Get new status after refresh
-    const newStatus = this.stepData[hashId(stepId)]?.Status;
+    const newStepData = this.stepData[hashId(stepId)];
+    const newStatus = newStepData?.Status;
 
-    // Check if status changed
-    if (newStatus !== oldStatus) {
-      // Status changed, resolve the waiting promise
-      log("✅", `Status changed for ${stepId}: ${oldStatus} → ${newStatus}`);
+    // A retry wait must not finish while the service still says PENDING. A stale READY
+    // can change to PENDING after the RETRY response omitted the step. The response can
+    // also return a READY that was already cached. Any entry that replaced the pre-RETRY
+    // entry is fresh, even when it arrived before this poll.
+    const isRetryWait = op.state === OperationLifecycleState.RETRY_WAITING;
+    const retryStillPending =
+      isRetryWait && newStatus === OperationStatus.PENDING;
+    const retryBaseline = this.retryWaitBaselines.get(op);
+    const freshReady =
+      isRetryWait &&
+      newStatus === OperationStatus.READY &&
+      (retryBaseline === undefined
+        ? newStepData !== oldStepData
+        : newStepData !== retryBaseline.stepData);
+
+    if (!retryStillPending && (newStatus !== oldStatus || freshReady)) {
+      if (newStatus !== oldStatus) {
+        log("✅", `Status changed for ${stepId}: ${oldStatus} → ${newStatus}`);
+      } else {
+        log("✅", `Received a fresh READY status for ${stepId}`);
+      }
       op.resolver?.();
       op.resolver = undefined;
 
