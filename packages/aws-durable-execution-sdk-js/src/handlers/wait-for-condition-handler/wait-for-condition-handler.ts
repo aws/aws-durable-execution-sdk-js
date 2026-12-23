@@ -192,13 +192,6 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
       async function executeCheckLogic(): Promise<T> {
         stepData = context.getStepData(stepId);
 
-        // The checkpoint manager drops the checkpoints of an operation whose
-        // ancestor context finished, so no end hook can follow a start hook.
-        // Check per attempt: an ancestor can finish during a retry wait, and
-        // then the next attempt must not send a start hook either.
-        const hooks: DurableInstrumentationPlugin =
-          checkpoint.hasFinishedAncestor?.(stepId) ? {} : plugin;
-
         // Mark the operation EXECUTING before deserializing the current state.
         // Otherwise the invocation could suspend while an async deserializer
         // runs, before the check starts.
@@ -259,6 +252,14 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
         }
 
         const currentAttempt = (stepData?.StepDetails?.Attempt ?? 0) + 1;
+
+        // The checkpoint manager drops the checkpoints of an operation whose
+        // ancestor context finished, so no end hook can follow a start hook.
+        // Choose after the awaited state deserialization, right before the
+        // START checkpoint: an ancestor can finish during the deserialization,
+        // and then this attempt must not send a start hook either.
+        const hooks: DurableInstrumentationPlugin =
+          checkpoint.hasFinishedAncestor?.(stepId) ? {} : plugin;
 
         // Checkpoint START if not already started
         if (stepData?.Status !== OperationStatus.STARTED) {

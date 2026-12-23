@@ -378,6 +378,50 @@ describe("WaitForCondition Handler - plugin hooks", () => {
     expect(mockPlugin.onOperationAttemptEnd).toHaveBeenCalledTimes(1);
   });
 
+  it("should not call start hooks when an ancestor finishes while the state is deserialized", async () => {
+    (mockPlugin.wrapOperationAttemptFn as Mock).mockImplementation(
+      (_info: unknown, fn: () => unknown) => fn(),
+    );
+    mockPlugin.onOperationStart = vi.fn();
+    mockPlugin.onOperationEnd = vi.fn();
+
+    let ancestorFinished = false;
+    (mockCheckpoint as any).hasFinishedAncestor = vi.fn(() => ancestorFinished);
+
+    // The deserialize runs while the ancestor finishes. The hooks must be
+    // chosen after it, not before.
+    const slowSerdes = {
+      serialize: vi.fn(async (value: unknown) => JSON.stringify(value)),
+      deserialize: vi.fn(async (data: string | undefined) => {
+        ancestorFinished = true;
+        return data === undefined ? undefined : JSON.parse(data);
+      }),
+    };
+
+    const handler = createWaitForConditionHandler(
+      mockContext,
+      mockCheckpoint,
+      createStepId,
+      createDefaultLogger(),
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+
+    await handler("my-condition", vi.fn().mockResolvedValue("done"), {
+      waitStrategy: () => ({ shouldContinue: false }),
+      initialState: "start",
+      serdes: slowSerdes,
+    });
+
+    expect(mockCheckpoint.hasFinishedAncestor).toHaveBeenCalledWith("step-1");
+    expect(mockPlugin.onOperationStart).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationAttemptStart).not.toHaveBeenCalled();
+    expect(mockPlugin.wrapOperationAttemptFn).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationAttemptEnd).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationEnd).not.toHaveBeenCalled();
+  });
+
   it("should not call plugin hooks when an ancestor context has finished", async () => {
     (mockCheckpoint as any).hasFinishedAncestor = vi.fn().mockReturnValue(true);
     mockPlugin.onOperationStart = vi.fn();
