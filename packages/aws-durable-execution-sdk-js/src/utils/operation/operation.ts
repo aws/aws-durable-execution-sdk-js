@@ -40,7 +40,12 @@ export function toOperationInfo(operation?: Operation): OperationInfo {
     error:
       errorObject &&
       Object.values(errorObject).some((value) => value !== undefined)
-        ? DurableOperationError.fromErrorObject(errorObject)
+        ? DurableOperationError.fromErrorObject(errorObject, {
+            // Only a context record can hold a BatchCompletionError that the
+            // SDK rebuilds as its own class.
+            preserveBatchCompletionError:
+              errorObject === operation?.ContextDetails?.Error,
+          })
         : undefined,
     attempt: operation?.StepDetails?.Attempt,
     isReplay: false,

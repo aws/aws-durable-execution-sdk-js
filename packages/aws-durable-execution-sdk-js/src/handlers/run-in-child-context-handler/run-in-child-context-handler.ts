@@ -243,6 +243,7 @@ export const handleCompletedChildContext = async <
     if (stepData.ContextDetails?.Error) {
       const originalError = DurableOperationError.fromErrorObject(
         stepData.ContextDetails.Error,
+        { preserveBatchCompletionError: true },
       );
 
       // Use errorMapper if provided, otherwise wrap in ChildContextError
@@ -608,8 +609,10 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
 
     // Always wrap in ChildContextError for consistent error handling
     const errorObject = createErrorObjectFromError(error);
-    const reconstructedError =
-      DurableOperationError.fromErrorObject(errorObject);
+    const reconstructedError = DurableOperationError.fromErrorObject(
+      errorObject,
+      { preserveBatchCompletionError: true },
+    );
 
     // Mark this run-in-child-context as finished and checkpoint failure (only for non-virtual)
     if (!isVirtual) {

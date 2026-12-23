@@ -389,10 +389,15 @@ describe("MicroVM errors", () => {
           value.prototype instanceof DurableOperationError,
       )
       .filter((ErrorClass) => {
-        const rebuilt = DurableOperationError.fromErrorObject({
-          ErrorType: ErrorClass.name,
-          ErrorMessage: "m",
-        });
+        // A session handler runs in a child context, which keeps
+        // BatchCompletionError as its own class.
+        const rebuilt = DurableOperationError.fromErrorObject(
+          {
+            ErrorType: ErrorClass.name,
+            ErrorMessage: "m",
+          },
+          { preserveBatchCompletionError: true },
+        );
         return (
           rebuilt.constructor === ErrorClass &&
           rebuilt.errorType === ErrorClass.name
@@ -401,7 +406,7 @@ describe("MicroVM errors", () => {
       .map((ErrorClass) => ErrorClass.name);
 
     expect([...SDK_ERROR_TYPES].sort()).toEqual(rebuiltTypes.sort());
-    // fromErrorObject rebuilds BatchCompletionError as its own class. So the
+    // A child context rebuilds BatchCompletionError as its own class. So the
     // session passes it through, like the other SDK error types.
     expect(rebuiltTypes).toContain("BatchCompletionError");
   });

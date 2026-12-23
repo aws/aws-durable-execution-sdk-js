@@ -67,8 +67,16 @@ export abstract class DurableOperationError extends Error {
 
   /**
    * Create DurableOperationError from ErrorObject (for reconstruction during replay)
+   *
+   * `preserveBatchCompletionError` is for the child-context and batch-result
+   * paths, where a BatchCompletionError must keep its class. Other operation
+   * paths keep the older behavior: an error an application threw from a step,
+   * callback submitter, or condition check is rebuilt as StepError.
    */
-  static fromErrorObject(errorObject: ErrorObject): DurableOperationError {
+  static fromErrorObject(
+    errorObject: ErrorObject,
+    options?: { preserveBatchCompletionError?: boolean },
+  ): DurableOperationError {
     const cause = new Error(errorObject.ErrorMessage);
     cause.name = errorObject.ErrorType || "Error";
     // Error.stack is typed without undefined. A missing trace clears the stack.
@@ -131,9 +139,16 @@ export abstract class DurableOperationError extends Error {
           errorObject.ErrorData,
         );
       case "BatchCompletionError":
-        return new BatchCompletionError(
-          completionReasonFromMessage(errorObject.ErrorMessage),
-          errorObject.ErrorMessage,
+        if (options?.preserveBatchCompletionError) {
+          return new BatchCompletionError(
+            completionReasonFromMessage(errorObject.ErrorMessage),
+            errorObject.ErrorMessage,
+            cause,
+            errorObject.ErrorData,
+          );
+        }
+        return new StepError(
+          errorObject.ErrorMessage || "Unknown error",
           cause,
           errorObject.ErrorData,
         );

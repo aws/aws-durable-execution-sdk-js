@@ -68,7 +68,9 @@ function reconstructBatchError(errorObject: SerializedBatchError): Error {
     errorObject.ErrorType &&
     KNOWN_DURABLE_ERROR_TYPES.has(errorObject.ErrorType)
   ) {
-    error = DurableOperationError.fromErrorObject(errorObject);
+    error = DurableOperationError.fromErrorObject(errorObject, {
+      preserveBatchCompletionError: true,
+    });
   } else {
     error = new Error(errorObject.ErrorMessage);
     error.name = errorObject.ErrorType || "Error";

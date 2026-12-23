@@ -4,7 +4,11 @@ import {
   GetDurableExecutionStateCommand,
 } from "@aws-sdk/client-lambda";
 import type { Operation, ErrorObject } from "../../types/wire";
-import { DurableOperationError } from "../../errors/durable-error/durable-error";
+import {
+  BatchCompletionError,
+  DurableOperationError,
+  StepError,
+} from "../../errors/durable-error/durable-error";
 import { toOperationInfo } from "./operation";
 
 const callback = (error?: ErrorObject): Operation => ({
@@ -109,5 +113,35 @@ describe("operation plugin error metadata", () => {
     } finally {
       client.destroy();
     }
+  });
+});
+
+describe("operation plugin error class for BatchCompletionError", () => {
+  const batchError = new BatchCompletionError(
+    "CUSTOM_COMPLETION_FAILED",
+  ).toErrorObject();
+
+  it("keeps BatchCompletionError for a failed context", () => {
+    const info = toOperationInfo({
+      Id: "ctx",
+      StartTimestamp: new Date(0),
+      Type: "CONTEXT",
+      Status: "FAILED",
+      ContextDetails: { Error: batchError },
+    });
+
+    expect(info.error).toBeInstanceOf(BatchCompletionError);
+  });
+
+  it("rebuilds the same error from a failed step as StepError", () => {
+    const info = toOperationInfo({
+      Id: "step",
+      StartTimestamp: new Date(0),
+      Type: "STEP",
+      Status: "FAILED",
+      StepDetails: { Error: batchError },
+    });
+
+    expect(info.error).toBeInstanceOf(StepError);
   });
 });
