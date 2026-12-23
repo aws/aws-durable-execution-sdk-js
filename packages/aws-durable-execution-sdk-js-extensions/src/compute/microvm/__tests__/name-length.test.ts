@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { DurableContext } from "@aws/durable-execution-sdk-js";
 import { microvm, microvmSession } from "..";
-import { validateBaseConfig } from "../shared";
+import { validateBaseConfig, validateJobName } from "../shared";
 import { baseConfig, FakeMicrovmsClient } from "./fakes";
 
 const config = baseConfig(new FakeMicrovmsClient());
@@ -36,5 +36,22 @@ describe("MicroVM operation name length", () => {
     await expect(
       microvmSession(context, "b".repeat(247), config, async () => "x"),
     ).rejects.toThrow(/at most 246 characters/);
+  });
+});
+
+// A session job adds a suffix to its job name, up to ".callback". So a job
+// name over 247 characters is rejected before any durable operation.
+describe("MicroVM session job name length", () => {
+  it("accepts a job name of 247 characters", () => {
+    expect(() => validateJobName("pipeline", "b".repeat(247))).not.toThrow();
+  });
+
+  it.each([248, 256, 300])("rejects a job name of %i characters", (length) => {
+    expect(() => validateJobName("pipeline", "b".repeat(length))).toThrow(
+      TypeError,
+    );
+    expect(() => validateJobName("pipeline", "b".repeat(length))).toThrow(
+      /at most 247 characters/,
+    );
   });
 });

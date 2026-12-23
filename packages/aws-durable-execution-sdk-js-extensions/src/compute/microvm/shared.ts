@@ -357,6 +357,11 @@ const MAX_OPERATION_NAME_LENGTH = 256;
 const LONGEST_SUFFIX = ".terminate";
 /** The longest `name` that `microvm` and `microvmSession` accept: 246. */
 const MAX_BASE_NAME_LENGTH = MAX_OPERATION_NAME_LENGTH - LONGEST_SUFFIX.length;
+/** The longest suffix that a session job adds to its job name, for example `<jobName>.callback`. */
+const LONGEST_JOB_NAME_SUFFIX = ".callback";
+/** The longest job name that `MicrovmSession.invoke` accepts: 247. */
+const MAX_JOB_NAME_LENGTH =
+  MAX_OPERATION_NAME_LENGTH - LONGEST_JOB_NAME_SUFFIX.length;
 
 /**
  * Validates the fields that both operations share.
@@ -397,6 +402,23 @@ export function validateBaseConfig(
     throw new TypeError(`MicroVM "${name}": executionRoleArn is required`);
   }
   return validateTimeout(name, "timeout", config.timeout);
+}
+
+/**
+ * Validates the job name of one `vm.invoke` call.
+ *
+ * A session job creates a child context named `jobName`, a callback
+ * `<jobName>.callback`, and a request step `<jobName>.request`. The service
+ * accepts operation names of at most 256 characters, and `.callback` is the
+ * longest suffix. So this function throws a `TypeError` when `jobName` has
+ * more than 247 characters.
+ */
+export function validateJobName(sessionName: string, jobName: string): void {
+  if (jobName.length > MAX_JOB_NAME_LENGTH) {
+    throw new TypeError(
+      `MicroVM session "${sessionName}": an invoke job name must have at most ${MAX_JOB_NAME_LENGTH} characters, because the job adds a suffix of up to ${LONGEST_JOB_NAME_SUFFIX.length} characters (${LONGEST_JOB_NAME_SUFFIX}) and an operation name has at most ${MAX_OPERATION_NAME_LENGTH}. Got ${jobName.length}.`,
+    );
+  }
 }
 
 /**

@@ -17,6 +17,7 @@ import {
   terminate,
   validateBaseConfig,
   validateJobInput,
+  validateJobName,
   validateRequest,
   validateSuspendAfter,
   validateTimeout,
@@ -311,6 +312,7 @@ function invokeJob<TOutput, TInput>(
         `MicroVM session "${scope.name}": invoke requires a non-empty job name`,
       );
     }
+    validateJobName(scope.name, jobName);
     validateRequest(jobName, options);
     validateTimeout(jobName, "timeout", options.timeout);
     suspendAfter = validateSuspendAfter(jobName, options.suspendAfter);
