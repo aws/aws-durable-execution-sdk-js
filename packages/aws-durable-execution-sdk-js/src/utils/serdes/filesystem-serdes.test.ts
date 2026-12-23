@@ -614,6 +614,30 @@ describe("createFileSystemSerdes with preview", () => {
     }
   });
 
+  it("does not copy a function returned by toJSON into the envelope", async () => {
+    const value = {
+      payload: {
+        toJSON() {
+          return {
+            x: 1,
+            toJSON() {
+              throw new Error("the envelope must not call this");
+            },
+          };
+        },
+      },
+    };
+    const serdes = createFileSystemSerdes(BASE_PATH, {
+      generatePreview: (v) =>
+        buildPreview(v, { mode: PreviewMode.INCLUDE_ALL }),
+    });
+
+    const result = await serdes.serialize(value, mockContext);
+    const envelope = JSON.parse(result!);
+
+    expect(envelope.preview).toEqual({ payload: { x: 1 } });
+  });
+
   it("keeps toJSON-hidden fields out of the built-in preview", async () => {
     class Account {
       constructor(

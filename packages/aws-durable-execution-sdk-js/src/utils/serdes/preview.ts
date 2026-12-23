@@ -167,6 +167,17 @@ export function buildPreview(
             : isMatched(path, config.include)));
       const fieldValue = applyToJSON(record[key], key);
 
+      // JSON.stringify omits object properties whose value is undefined,
+      // a function or a symbol. Skip them so the preview matches the stored
+      // JSON and never copies a callable into the envelope.
+      if (
+        fieldValue === undefined ||
+        typeof fieldValue === "function" ||
+        typeof fieldValue === "symbol"
+      ) {
+        continue;
+      }
+
       if (!visible) {
         if (!excluded) {
           collect(fieldValue, path, ancestors);
