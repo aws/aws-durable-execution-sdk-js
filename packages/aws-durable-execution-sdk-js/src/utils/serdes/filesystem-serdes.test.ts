@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   mkdir,
   mkdtemp,
@@ -586,6 +586,32 @@ describe("createFileSystemSerdes with preview", () => {
 
     expect(envelope).toHaveProperty("file");
     expect(envelope.preview).toEqual({ id: "abc" });
+  });
+
+  it("OVERFLOW mode: passes the live value to generatePreview and stringifies it once", async () => {
+    const stringify = vi.spyOn(JSON, "stringify");
+    try {
+      let seen: unknown;
+      const serdes = createFileSystemSerdes(BASE_PATH, {
+        storageMode: FileSystemSerdesMode.OVERFLOW,
+        generatePreview: (value) => {
+          seen = value;
+          return { id: (value as { id: string }).id };
+        },
+      });
+      const value = { id: "abc", data: "x".repeat(256 * 1024) };
+
+      const result = await serdes.serialize(value, mockContext);
+      const envelope = JSON.parse(result!);
+
+      expect(envelope).toHaveProperty("file");
+      expect(seen).toBe(value);
+      expect(
+        stringify.mock.calls.filter(([arg]) => arg === value),
+      ).toHaveLength(1);
+    } finally {
+      stringify.mockRestore();
+    }
   });
 
   it("keeps toJSON-hidden fields out of the built-in preview", async () => {

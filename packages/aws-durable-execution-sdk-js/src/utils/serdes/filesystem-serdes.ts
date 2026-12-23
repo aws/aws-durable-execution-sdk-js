@@ -236,12 +236,13 @@ async function writeToFile(
   value: unknown,
   context: SerdesContext,
   pathEncoding: FileSystemPathEncoding,
+  json?: string,
 ): Promise<{ filePath: string; json: string }> {
   const filePath = resolveFilePath(basePath, context, pathEncoding);
-  const json = JSON.stringify(value);
+  const text = json ?? JSON.stringify(value);
   await mkdir(dirname(filePath), { recursive: true });
-  await writeFile(filePath, json, "utf-8");
-  return { filePath, json };
+  await writeFile(filePath, text, "utf-8");
+  return { filePath, json: text };
 }
 
 /**
@@ -342,11 +343,14 @@ export function createFileSystemSerdes(
         data: inlineJson,
       } as FileSystemEnvelope);
       if (Buffer.byteLength(envelope, "utf-8") > OVERFLOW_THRESHOLD_BYTES) {
+        // The inline string is the file content, so pass it instead of
+        // stringifying the value again.
         const { filePath } = await writeToFile(
           basePath,
           value,
           context,
           pathEncoding,
+          inlineJson,
         );
         const preview = config.generatePreview?.(value);
         const fileEnvelope: FileSystemEnvelope = preview
