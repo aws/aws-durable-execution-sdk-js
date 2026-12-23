@@ -520,6 +520,40 @@ describe("createFileSystemSerdes with preview", () => {
     expect(envelope.preview).toEqual({ id: "abc", secret: "***" });
   });
 
+  it("passes the live value to a custom generatePreview", async () => {
+    class Order {
+      constructor(
+        public id: string,
+        public createdAt: Date,
+      ) {}
+      total(): number {
+        return 42;
+      }
+    }
+    const serdes = createFileSystemSerdes(BASE_PATH, {
+      generatePreview: (value) => {
+        const order = value as Order;
+        return {
+          id: order.id,
+          createdAt: order.createdAt.toISOString(),
+          total: order.total(),
+        };
+      },
+    });
+
+    const result = await serdes.serialize(
+      new Order("o-1", new Date("2026-01-01T00:00:00Z")),
+      mockContext,
+    );
+    const envelope = JSON.parse(result!);
+
+    expect(envelope.preview).toEqual({
+      id: "o-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      total: 42,
+    });
+  });
+
   it("deserialize ignores preview field and reads from file", async () => {
     const value = { id: "abc", body: "full stored payload" };
     await writeJsonFile(EXPECTED_FILE, value);
@@ -554,7 +588,7 @@ describe("createFileSystemSerdes with preview", () => {
     expect(envelope.preview).toEqual({ id: "abc" });
   });
 
-  it("builds the preview from the stored JSON, so toJSON-hidden fields stay hidden", async () => {
+  it("keeps toJSON-hidden fields out of the built-in preview", async () => {
     class Account {
       constructor(
         public id: string,
@@ -602,7 +636,7 @@ describe("createFileSystemSerdes with preview", () => {
     expect(envelope.preview).toEqual({ id: "root", children: { id: "child" } });
   });
 
-  it("OVERFLOW mode: builds the preview from the stored JSON", async () => {
+  it("OVERFLOW mode: keeps toJSON-hidden fields out of the built-in preview", async () => {
     class Secret {
       constructor(
         public id: string,

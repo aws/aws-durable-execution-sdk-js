@@ -96,6 +96,8 @@ function isMatched(path: string, fields: PreviewField[] | undefined): boolean {
  * - When array elements have heterogeneous shapes at the same field path, later elements
  *   overwrite earlier primitives in the preview (e.g. `[{ user: "arb" }, { user: { email: "x" } }]`
  *   produces `{ user: { email: "x" } }` — `"arb"` is lost)
+ * - Values are read the way JSON.stringify reads them: toJSON is applied and
+ *   circular references are skipped
  *
  * @example
  * ```typescript
@@ -122,16 +124,34 @@ export function buildPreview(
 
   const pairs: Array<[string, unknown]> = [];
 
-  function collect(obj: unknown, pathPrefix: string): void {
+  // JSON.stringify calls toJSON once per value, with the property key. The
+  // preview follows the same rule, so it sees what the stored JSON holds.
+  function applyToJSON(val: unknown, key: string): unknown {
+    if (val === null || typeof val !== "object") return val;
+    const toJSON = (val as { toJSON?: unknown }).toJSON;
+    return typeof toJSON === "function" ? toJSON.call(val, key) : val;
+  }
+
+  function collect(
+    obj: unknown,
+    pathPrefix: string,
+    ancestors: Set<object>,
+  ): void {
     if (obj === null || typeof obj !== "object") return;
+    // A live value can be circular even when toJSON hides the cycle from the
+    // stored JSON. Walk each object once per branch.
+    if (ancestors.has(obj)) return;
 
     if (Array.isArray(obj)) {
-      for (const item of obj) {
-        collect(item, pathPrefix);
+      ancestors.add(obj);
+      for (let index = 0; index < obj.length; index++) {
+        collect(applyToJSON(obj[index], String(index)), pathPrefix, ancestors);
       }
+      ancestors.delete(obj);
       return;
     }
 
+    ancestors.add(obj);
     const record = obj as Record<string, unknown>;
     for (const key of Object.keys(record)) {
       if (DANGEROUS_KEYS.has(key)) continue;
@@ -145,10 +165,11 @@ export function buildPreview(
           (config.mode === PreviewMode.INCLUDE_ALL
             ? true
             : isMatched(path, config.include)));
+      const fieldValue = applyToJSON(record[key], key);
 
       if (!visible) {
         if (!excluded) {
-          collect(record[key], path);
+          collect(fieldValue, path, ancestors);
         }
         continue;
       }
@@ -158,15 +179,18 @@ export function buildPreview(
         continue;
       }
 
-      if (record[key] !== null && typeof record[key] === "object") {
-        collect(record[key], path);
+      if (fieldValue !== null && typeof fieldValue === "object") {
+        collect(fieldValue, path, ancestors);
       } else {
-        pairs.push([path, record[key]]);
+        pairs.push([path, fieldValue]);
       }
     }
+    ancestors.delete(obj);
   }
 
-  collect(value, "");
+  const root = applyToJSON(value, "");
+  if (root === null || typeof root !== "object") return undefined;
+  collect(root, "", new Set());
   if (pairs.length === 0) return undefined;
 
   const accepted: Array<[string, unknown]> = [];

@@ -90,9 +90,10 @@ export interface FileSystemSerdesConfig {
    * Use {@link buildPreview} with a {@link PreviewConfig} for the built-in
    * field selection logic, or provide your own implementation.
    *
-   * The function receives the stored form of the value: the result of
-   * `JSON.parse(JSON.stringify(value))`. So a field that `toJSON` hides is
-   * not in the preview, and class instances arrive as plain objects.
+   * The function receives the live value, so class instances keep their
+   * methods and Dates stay Dates. The built-in {@link buildPreview} applies
+   * `toJSON` the way JSON.stringify does, so a field that `toJSON` hides is
+   * still not in the preview, and it skips circular references.
    *
    * @example
    * ```typescript
@@ -319,15 +320,16 @@ export function createFileSystemSerdes(
       if (value === undefined) return undefined;
 
       if (storageMode === FileSystemSerdesMode.ALWAYS) {
-        // The preview is built from the stored JSON, not the live value, so it
-        // never shows a field that toJSON hides and never walks a hidden cycle.
-        const { filePath, json } = await writeToFile(
+        // The preview gets the live value. The built-in buildPreview applies
+        // toJSON itself, so it still hides what the stored JSON hides without
+        // making a second copy of the value.
+        const { filePath } = await writeToFile(
           basePath,
           value,
           context,
           pathEncoding,
         );
-        const preview = config.generatePreview?.(JSON.parse(json));
+        const preview = config.generatePreview?.(value);
         const envelope: FileSystemEnvelope = preview
           ? { file: filePath, preview }
           : { file: filePath };
@@ -340,13 +342,13 @@ export function createFileSystemSerdes(
         data: inlineJson,
       } as FileSystemEnvelope);
       if (Buffer.byteLength(envelope, "utf-8") > OVERFLOW_THRESHOLD_BYTES) {
-        const { filePath, json } = await writeToFile(
+        const { filePath } = await writeToFile(
           basePath,
           value,
           context,
           pathEncoding,
         );
-        const preview = config.generatePreview?.(JSON.parse(json));
+        const preview = config.generatePreview?.(value);
         const fileEnvelope: FileSystemEnvelope = preview
           ? { file: filePath, preview }
           : { file: filePath };
