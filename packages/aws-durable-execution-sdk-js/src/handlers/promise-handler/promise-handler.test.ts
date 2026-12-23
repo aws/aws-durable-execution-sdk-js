@@ -13,11 +13,13 @@ class Money {
 
 describe("Promise Handler", () => {
   let mockRunInChildContext: Mock;
+  let mockTerminate: Mock;
   let promiseHandler: ReturnType<typeof createPromiseHandler>;
 
   beforeEach(() => {
     mockRunInChildContext = vi.fn();
-    promiseHandler = createPromiseHandler(mockRunInChildContext);
+    mockTerminate = vi.fn(() => new Promise<never>(() => {}));
+    promiseHandler = createPromiseHandler(mockRunInChildContext, mockTerminate);
   });
 
   describe("type constraints", () => {
@@ -332,18 +334,35 @@ describe("Promise Handler", () => {
   });
 
   describe("checkpoint compatibility", () => {
-    it.each(["race", "any"] as const)(
-      "%s rejects a winner index outside the member list as non-deterministic",
-      async (combinator) => {
+    it.each([
+      ["negative", -1],
+      ["fractional", 0.5],
+      ["not a number", "0"],
+      ["outside the member list", 5],
+    ])(
+      "a %s winner index terminates and leaves the combinator pending",
+      async (_label, index) => {
         mockRunInChildContext.mockResolvedValue({
-          __durablePromiseCombinatorWinnerIndex: 5,
+          __durablePromiseCombinatorWinnerIndex: index,
         });
 
-        await expect(
-          promiseHandler[combinator]([
+        for (const combinator of ["race", "any"] as const) {
+          const pending = promiseHandler[combinator]([
             new DurablePromise(() => Promise.resolve("a")),
-          ]),
-        ).rejects.toThrow(NonDeterministicExecutionError);
+          ]);
+          const outcome = await Promise.race([
+            pending.then(
+              () => "settled",
+              () => "settled",
+            ),
+            new Promise((resolve) => setTimeout(() => resolve("pending"), 10)),
+          ]);
+
+          expect(outcome).toBe("pending");
+          expect(mockTerminate).toHaveBeenCalledWith(
+            expect.any(NonDeterministicExecutionError),
+          );
+        }
       },
     );
 

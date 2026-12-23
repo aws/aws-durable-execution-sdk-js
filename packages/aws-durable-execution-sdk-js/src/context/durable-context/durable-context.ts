@@ -66,6 +66,7 @@ import {
 } from "../../utils/serdes/serdes";
 import type { DurableInstrumentationPlugin } from "../../types/plugin";
 import type { RetryDecision, StepSemantics } from "../../types/step";
+import { terminateForUnrecoverableError } from "../../utils/termination-helper/termination-helper";
 
 export interface DurableExecution {
   checkpointManager: CheckpointManager;
@@ -1317,6 +1318,12 @@ export class DurableContextImpl<Logger extends DurableLogger>
   get promise(): DurableContext<Logger>["promise"] {
     return createPromiseHandler(
       this.runInChildContextSkippingChildOperationsDepth.bind(this),
+      (error) =>
+        terminateForUnrecoverableError(
+          this._executionContext,
+          error,
+          "promise combinator",
+        ),
     );
   }
 }

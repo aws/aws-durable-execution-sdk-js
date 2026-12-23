@@ -12,6 +12,9 @@ import { NonDeterministicExecutionError } from "../../errors/non-deterministic-e
 
 export const createPromiseHandler = <Logger extends DurableLogger>(
   runInChildContextSkippingDepth: DurableContext<Logger>["runInChildContext"],
+  terminateForNonDeterminism: (
+    error: NonDeterministicExecutionError,
+  ) => Promise<never>,
 ): {
   all: <T>(
     nameOrPromises: string | undefined | DurablePromise<T>[],
@@ -74,8 +77,11 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
         index < 0 ||
         index >= promises.length
       ) {
-        throw new NonDeterministicExecutionError(
-          `Non-deterministic execution detected: promise combinator winner index ${String(index)} is not a member of this run.`,
+        // The promise never settles, so user code cannot catch this.
+        return await terminateForNonDeterminism(
+          new NonDeterministicExecutionError(
+            `Non-deterministic execution detected: promise combinator winner index ${String(index)} is not a member of this run.`,
+          ),
         );
       }
       // biome-ignore lint/style/noNonNullAssertion: bounds checked above.
