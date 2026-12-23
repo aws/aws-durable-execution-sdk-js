@@ -1,6 +1,7 @@
 import { vi, describe, it, expect, beforeEach, type Mock } from "vitest";
 import { createPromiseHandler } from "./promise-handler";
 import { DurablePromise } from "../../types/durable-promise";
+import { NonDeterministicExecutionError } from "../../errors/non-deterministic-error/non-deterministic-error";
 
 class Money {
   constructor(readonly cents: number) {}
@@ -331,6 +332,21 @@ describe("Promise Handler", () => {
   });
 
   describe("checkpoint compatibility", () => {
+    it.each(["race", "any"] as const)(
+      "%s rejects a winner index outside the member list as non-deterministic",
+      async (combinator) => {
+        mockRunInChildContext.mockResolvedValue({
+          __durablePromiseCombinatorWinnerIndex: 5,
+        });
+
+        await expect(
+          promiseHandler[combinator]([
+            new DurablePromise(() => Promise.resolve("a")),
+          ]),
+        ).rejects.toThrow(NonDeterministicExecutionError);
+      },
+    );
+
     it("returns a winner value checkpoint written by an older SDK", async () => {
       mockRunInChildContext.mockResolvedValue("fast");
 

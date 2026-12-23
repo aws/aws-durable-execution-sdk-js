@@ -494,6 +494,16 @@ describe("Run In Child Context Handler", () => {
       });
     });
 
+    test("does not set ReplayChildren on a FAILED context when the skip-depth option is set", async () => {
+      const childFn = vi.fn().mockRejectedValue(new Error("boom"));
+
+      await expect(
+        makeHandler(1, true)(TEST_CONSTANTS.CHILD_CONTEXT_NAME, childFn),
+      ).rejects.toThrow();
+
+      expect(failCheckpoint()?.ContextOptions).toBeUndefined();
+    });
+
     test("does not set ReplayChildren on a FAILED context when the budget is 0", async () => {
       const childFn = vi.fn().mockRejectedValue(new Error("boom"));
 

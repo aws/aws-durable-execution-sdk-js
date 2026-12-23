@@ -8,6 +8,7 @@ import {
   PromiseCombinatorError,
 } from "../../errors/durable-error/durable-error";
 import { defaultSerdes } from "../../utils/serdes/serdes";
+import { NonDeterministicExecutionError } from "../../errors/non-deterministic-error/non-deterministic-error";
 
 export const createPromiseHandler = <Logger extends DurableLogger>(
   runInChildContextSkippingDepth: DurableContext<Logger>["runInChildContext"],
@@ -57,12 +58,32 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
   // older SDK, which holds the winner's value itself.
   const winnerIndexMarker = "__durablePromiseCombinatorWinnerIndex";
 
-  const getWinnerIndex = (value: unknown): number | undefined => {
-    if (typeof value !== "object" || value === null) return undefined;
-    const index = (value as Record<string, unknown>)[winnerIndexMarker];
-    return typeof index === "number" && Number.isInteger(index) && index >= 0
-      ? index
-      : undefined;
+  const resolveWinner = async <T>(
+    stored: unknown,
+    promises: DurablePromise<T>[],
+  ): Promise<T> => {
+    if (
+      typeof stored === "object" &&
+      stored !== null &&
+      winnerIndexMarker in stored
+    ) {
+      const index = (stored as Record<string, unknown>)[winnerIndexMarker];
+      if (
+        typeof index !== "number" ||
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= promises.length
+      ) {
+        throw new NonDeterministicExecutionError(
+          `Non-deterministic execution detected: promise combinator winner index ${String(index)} is not a member of this run.`,
+        );
+      }
+      // biome-ignore lint/style/noNonNullAssertion: bounds checked above.
+      return await promises[index]!;
+    }
+    // A checkpoint written by an older SDK with the default JSON serdes
+    // holds the winner's value.
+    return stored as T;
   };
 
   const all = <T>(
@@ -125,16 +146,9 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
       combinatorOptions,
     );
 
-    return new DurablePromise(async () => {
-      const stored: unknown = await storedWinner;
-      const winnerIndex = getWinnerIndex(stored);
-      if (winnerIndex !== undefined && winnerIndex < promises.length) {
-        // biome-ignore lint/style/noNonNullAssertion: bounds checked above.
-        return await promises[winnerIndex]!;
-      }
-      // A checkpoint written by an older SDK holds the winner's value.
-      return stored as T;
-    });
+    return new DurablePromise(
+      async () => await resolveWinner(await storedWinner, promises),
+    );
   };
 
   const race = <T>(
@@ -153,16 +167,9 @@ export const createPromiseHandler = <Logger extends DurableLogger>(
       combinatorOptions,
     );
 
-    return new DurablePromise(async () => {
-      const stored: unknown = await storedWinner;
-      const winnerIndex = getWinnerIndex(stored);
-      if (winnerIndex !== undefined && winnerIndex < promises.length) {
-        // biome-ignore lint/style/noNonNullAssertion: bounds checked above.
-        return await promises[winnerIndex]!;
-      }
-      // A checkpoint written by an older SDK holds the winner's value.
-      return stored as T;
-    });
+    return new DurablePromise(
+      async () => await resolveWinner(await storedWinner, promises),
+    );
   };
 
   return {

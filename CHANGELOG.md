@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking.** `ctx.promise.all`, `allSettled`, `any` and `race` now claim
   their operation ID when they are called, and they checkpoint only their own
   outcome. `all` and `allSettled` checkpoint a completion marker. `race` and
-  `any` checkpoint the winner index. The checkpoint no longer holds member
+  `any` checkpoint an object that names the winner index. The checkpoint no longer holds member
   values; each member replays through its own checkpoint, so class instances
   and `BatchResult` methods survive.
   - Await a combinator where you create it. A combinator created before other
@@ -30,12 +30,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A member that is a plain promise instead of a durable operation is created
     again on replay. Its value can then differ from the first run. Use durable
     operations when the value must be stable.
-  - Code that reads `getContextDetails().result` for a combinator sees the
-    winner index for `race` and `any`, or `true` for `all` and `allSettled`.
+  - Code that reads `getContextDetails().result` for a combinator sees an
+    object with the winner index for `race` and `any`, or `true` for `all` and
+    `allSettled`.
   - Combinator checkpoints always use the SDK's default JSON serdes, even when
     the context sets a custom default serdes. A `race` or `any` checkpoint
-    written by an older SDK holds the winner's value, and the new code returns
-    that value as is.
+    written by an older SDK with the default JSON serdes holds the winner's
+    value, and the new code returns that value as is. A checkpoint written
+    with a custom default serdes is not read back through that serdes, so its
+    value can differ.
+  - A `race` or `any` checkpoint that names a winner outside the member list
+    fails the execution with `NonDeterministicExecutionError`.
 
 - **Breaking (experimental).** `@aws/durable-execution-sdk-js-extras` is renamed to
   `@aws/durable-execution-sdk-js-extensions`. Change `from "@aws/durable-execution-sdk-js-extras/..."`
