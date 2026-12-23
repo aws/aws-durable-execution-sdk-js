@@ -851,8 +851,19 @@ export class CheckpointManager implements Checkpoint {
     // Check if we should terminate
     // Don't check for IDLE_NOT_AWAITED - operation might be awaited later or intentionally not awaited.
     // Leaving EXECUTING is the exception: rule 4 may have held back a termination
-    // that is now allowed (an invoke goes EXECUTING -> IDLE_NOT_AWAITED after START).
-    if (state !== OperationLifecycleState.IDLE_NOT_AWAITED || wasExecuting) {
+    // that is now allowed. Only an awaited or retry-waiting operation needs that
+    // re-check; an unawaited invoke or wait must not suspend user code.
+    const heldBackByExecuting =
+      wasExecuting &&
+      Array.from(this.operations.values()).some(
+        (other) =>
+          other.state === OperationLifecycleState.IDLE_AWAITED ||
+          other.state === OperationLifecycleState.RETRY_WAITING,
+      );
+    if (
+      state !== OperationLifecycleState.IDLE_NOT_AWAITED ||
+      heldBackByExecuting
+    ) {
       this.checkAndTerminate();
     }
   }

@@ -147,6 +147,18 @@ describe("invoke START propagation through the public SDK", () => {
     stderr.mockRestore();
   });
 
+  it("does not suspend while user code continues after an unawaited invoke", async () => {
+    const service = new InvokeService();
+    // The callee is still running when the handler returns.
+    service.pending = true;
+    const result = await service.run(async (_event, ctx) => {
+      void ctx.invoke("call", "callee:1", { input: "original" });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return "done";
+    });
+    expect(result).toMatchObject({ Status: "SUCCEEDED", Result: '"done"' });
+  });
+
   it("collects the stable identity before serializing the START and preserves the request", async () => {
     const service = new InvokeService();
     const provide = vi.fn((_input: PropagationInput) => ({

@@ -860,6 +860,51 @@ describe("CheckpointManager - Centralized Termination", () => {
       );
       expect(checkSpy).not.toHaveBeenCalled();
     });
+
+    it("does not run the check for an unawaited invoke with no waiting operation", async () => {
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.EXECUTING,
+        invokeMetadata,
+      );
+      const checkSpy = vi.spyOn(checkpointManager as any, "checkAndTerminate");
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.IDLE_NOT_AWAITED,
+      );
+      expect(checkSpy).not.toHaveBeenCalled();
+    });
+
+    it("re-runs the check that EXECUTING held back for a retry", async () => {
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.EXECUTING,
+        invokeMetadata,
+      );
+      checkpointManager.markOperationState(
+        "step-1",
+        OperationLifecycleState.RETRY_WAITING,
+        {
+          metadata: {
+            stepId: "step-1",
+            type: OperationType.STEP,
+            subType: OperationSubType.STEP,
+          },
+        },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mockTerminationManager.terminate).not.toHaveBeenCalled();
+
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.IDLE_NOT_AWAITED,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(mockTerminationManager.terminate).toHaveBeenCalledWith({
+        reason: TerminationReason.RETRY_SCHEDULED,
+      });
+    });
   });
 
   describe("termination reason priority", () => {
