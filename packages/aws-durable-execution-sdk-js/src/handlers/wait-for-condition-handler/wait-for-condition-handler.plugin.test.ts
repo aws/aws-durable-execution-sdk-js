@@ -20,7 +20,7 @@ import {
   DurableInstrumentationPlugin,
   AttemptEndInfoOutcome,
 } from "../../types/plugin";
-import { OperationStatus } from "../../types/wire";
+import { OperationStatus, OperationAction } from "../../types/wire";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
 
 describe("WaitForCondition Handler - plugin hooks", () => {
@@ -259,15 +259,20 @@ describe("WaitForCondition Handler - plugin hooks", () => {
     const operationStart = new Date(Date.now() - 60_000);
     const operationEnd = new Date(Date.now() + 60_000);
     mockPlugin.onOperationEnd = vi.fn();
-    (mockContext.getStepData as Mock).mockImplementation(() =>
-      (mockCheckpoint.checkpoint as Mock).mock.calls.length > 0
-        ? {
-            StartTimestamp: operationStart,
-            EndTimestamp: operationEnd,
-            StepDetails: {},
-          }
-        : null,
-    );
+    (mockContext.getStepData as Mock).mockImplementation(() => {
+      const checkpointCalls = (mockCheckpoint.checkpoint as Mock).mock.calls;
+      if (checkpointCalls.length === 0) {
+        return null;
+      }
+      // A RETRY record has no end time; a terminal record does.
+      const lastAction = checkpointCalls[checkpointCalls.length - 1][1].Action;
+      return {
+        StartTimestamp: operationStart,
+        EndTimestamp:
+          lastAction === OperationAction.RETRY ? undefined : operationEnd,
+        StepDetails: {},
+      };
+    });
     const sleep = (ms: number): Promise<void> =>
       new Promise((resolve) => setTimeout(resolve, ms));
     let call = 0;
@@ -326,9 +331,16 @@ describe("WaitForCondition Handler - plugin hooks", () => {
       AttemptEndInfoOutcome.SUCCEEDED,
       AttemptEndInfoOutcome.FAILED,
     ]);
-    for (const info of ends) {
+    for (const [index, info] of ends.entries()) {
       expect(info.startTimestamp).toBeInstanceOf(Date);
-      expect(info.endTimestamp).toEqual(operationEnd);
+      expect(info.endTimestamp).toBeInstanceOf(Date);
+      // The RETRY record has no end time, so that attempt ends at local
+      // time. Terminal attempts use the record's end, as the operation does.
+      if (index === 0) {
+        expect(info.endTimestamp).not.toEqual(operationEnd);
+      } else {
+        expect(info.endTimestamp).toEqual(operationEnd);
+      }
       expect(
         info.endTimestamp.getTime() - info.startTimestamp.getTime(),
       ).toBeGreaterThanOrEqual(15);
