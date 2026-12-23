@@ -345,12 +345,13 @@ describe("WaitForCondition Handler - plugin hooks", () => {
     }
   });
 
-  it("should skip the hooks of a later attempt when an ancestor finishes during the retry wait", async () => {
+  it("should stay parked when an ancestor finishes during the retry wait", async () => {
     (mockPlugin.wrapOperationAttemptFn as Mock).mockImplementation(
       (_info: unknown, fn: () => unknown) => fn(),
     );
     mockPlugin.onOperationStart = vi.fn();
-    // Attempt 1 runs before the ancestor finishes, attempt 2 after it.
+    // Attempt 1 runs before the ancestor finishes. The retry timer then
+    // resolves after the ancestor finished, so no attempt 2 may run.
     let ancestorFinished = false;
     (mockCheckpoint as any).hasFinishedAncestor = vi.fn(() => ancestorFinished);
     (mockCheckpoint.waitForRetryTimer as Mock).mockImplementation(async () => {
@@ -366,14 +367,27 @@ describe("WaitForCondition Handler - plugin hooks", () => {
       mockPlugin,
     );
 
-    await handler("my-condition", vi.fn().mockResolvedValue(1), {
+    const checkFunc = vi.fn().mockResolvedValue(1);
+    const outcome = handler("my-condition", checkFunc, {
       waitStrategy: vi
         .fn()
-        .mockReturnValueOnce({ shouldContinue: true, delay: { seconds: 1 } })
-        .mockReturnValue({ shouldContinue: false }),
+        .mockReturnValue({ shouldContinue: true, delay: { seconds: 1 } }),
       initialState: 0,
-    });
+    }).then(
+      () => "resolved",
+      (error: unknown) =>
+        `rejected: ${error instanceof Error ? error.message : String(error)}`,
+    );
 
+    const result = await Promise.race([
+      outcome,
+      new Promise<string>((resolve) =>
+        setTimeout(() => resolve("pending"), 50),
+      ),
+    ]);
+
+    expect(result).toBe("pending");
+    expect(checkFunc).toHaveBeenCalledTimes(1);
     expect(mockPlugin.onOperationStart).toHaveBeenCalledTimes(1);
     expect(mockPlugin.onOperationAttemptStart).toHaveBeenCalledTimes(1);
     expect(mockPlugin.onOperationAttemptEnd).toHaveBeenCalledTimes(1);

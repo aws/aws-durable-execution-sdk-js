@@ -86,20 +86,16 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
     const serdes =
       config.serdes || (getDefaultSerdes ? getDefaultSerdes() : defaultSerdes);
 
-    // The checkpoint manager deletes a RETRY_WAITING operation whose ancestor
-    // finished. Its retry timer then throws "not found". An abandoned
-    // operation must stay parked, as a dropped checkpoint does, so the
-    // caller's catch does not run.
+    // An abandoned operation must stay parked, as a dropped checkpoint does,
+    // so the caller's catch does not run. Check before the retry wait, when
+    // the checkpoint manager may already have deleted the operation, and
+    // after it, when an ancestor finished while the timer ran.
     const waitForRetryOrPark = async (): Promise<void> => {
       if (checkpoint.hasFinishedAncestor?.(stepId)) {
         return new Promise<void>(() => {});
       }
-      try {
-        await checkpoint.waitForRetryTimer(stepId);
-      } catch (error) {
-        if (!checkpoint.hasFinishedAncestor?.(stepId)) {
-          throw error;
-        }
+      await checkpoint.waitForRetryTimer(stepId);
+      if (checkpoint.hasFinishedAncestor?.(stepId)) {
         return new Promise<void>(() => {});
       }
     };
