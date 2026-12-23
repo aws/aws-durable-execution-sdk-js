@@ -139,6 +139,7 @@ describe("initializeExecutionContext", () => {
         pendingCompletions: expect.any(Set),
         getStepData: expect.any(Function),
         isOperationUpdatedBetweenInvocation: expect.any(Function),
+        hasUpdatedOperationIds: expect.any(Function),
         tenantId: mockLambdaContext.tenantId,
         requestId: mockLambdaContext.awsRequestId,
         getRemainingTimeMs: expect.any(Function),

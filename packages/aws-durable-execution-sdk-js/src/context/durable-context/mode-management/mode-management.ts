@@ -12,6 +12,8 @@ export class ModeManagement {
       explicitId?: string,
     ) => Promise<never> | null,
     private setDurableExecutionMode: (mode: DurableExecutionMode) => void,
+    private hasUpdatedOperationIds: () => boolean,
+    private markReplayKeptByUnfinished: () => void,
   ) {}
 
   /**
@@ -22,11 +24,23 @@ export class ModeManagement {
    * the operation itself.
    */
   private leaveReplayAfterUnfinished(explicitId: string | undefined): void {
-    if (explicitId === undefined) {
-      this.checkAndUpdateReplayMode();
-    } else {
+    if (explicitId !== undefined) {
       this.setDurableExecutionMode(DurableExecutionMode.ExecutionMode);
+      return;
     }
+    // Without the update signal, the next-operation probe cannot tell whether
+    // the previous invocation passed the next operation. Keep the old rule:
+    // an unfinished operation ends replay at its own creation.
+    if (!this.hasUpdatedOperationIds()) {
+      this.setDurableExecutionMode(DurableExecutionMode.ExecutionMode);
+      return;
+    }
+    // The next operation may already have a record. Remember that replay
+    // continued because of an unfinished operation. If a later await finds its
+    // operation unlisted, replay ends there. The marker covers the whole
+    // invocation, because that await can be in a child context.
+    this.markReplayKeptByUnfinished();
+    this.checkAndUpdateReplayMode();
   }
 
   withModeManagement<T>(

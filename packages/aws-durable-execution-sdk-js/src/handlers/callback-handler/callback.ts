@@ -36,7 +36,7 @@ export const createCallback = (
   context: ExecutionContext,
   checkpoint: Checkpoint,
   createStepId: () => string,
-  checkAndUpdateReplayMode: () => void,
+  checkAndUpdateReplayMode: (forceExecution?: boolean) => void,
   parentId?: string,
 
   getDefaultCallbackDeserializer?: () => AnySerdesDeserializer,
@@ -82,13 +82,13 @@ export const createCallback = (
 
     // Replay can end at the await of a callback that ended between
     // invocations: the previous invocation stopped there. It cannot end at
-    // creation, because the code before the await already ran. Use that
-    // await-time check only when UpdatedOperationIds is present and lists the
-    // callback; otherwise keep the old next-operation check at creation.
+    // creation, because the code before the await already ran. When the update
+    // signal does not list this callback, the previous invocation may have
+    // stopped at an earlier unfinished operation. End replay here
+    // unconditionally, as before the next-operation check existed.
     const checkReplayAtAwait = (): void => {
-      if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
-        checkAndUpdateReplayMode();
-      }
+      const isUpdated = context.isOperationUpdatedBetweenInvocation(opInfo.id);
+      checkAndUpdateReplayMode(!isUpdated);
     };
     const checkReplayAtCreation = (): void => {
       if (!context.isOperationUpdatedBetweenInvocation(opInfo.id)) {

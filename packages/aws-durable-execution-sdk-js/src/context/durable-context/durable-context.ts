@@ -84,6 +84,13 @@ export interface DurableExecution {
     | undefined;
 }
 
+/**
+ * Executions in which an unfinished operation kept replay on because the next
+ * operation had a record. An await of an unlisted operation ends replay only
+ * for these executions.
+ */
+const replayKeptByUnfinished = new WeakSet<object>();
+
 /** Whether a record has a final outcome that replay returns as is. */
 const isTerminal = (status: OperationStatus | undefined): boolean =>
   status !== undefined && TERMINAL_STATUSES.includes(status);
@@ -177,6 +184,8 @@ export class DurableContextImpl<Logger extends DurableLogger>
       (mode) => {
         this.durableExecutionMode = mode;
       },
+      () => this._executionContext.hasUpdatedOperationIds?.() ?? false,
+      () => replayKeptByUnfinished.add(this._executionContext),
     );
   }
 
@@ -348,10 +357,29 @@ export class DurableContextImpl<Logger extends DurableLogger>
    * explicit-ID call passes its ID as an argument, so the callback does not
    * read shared state. A normal call reads the next counter ID.
    */
-  private replayModeChecker(explicitId: string | undefined): () => void {
-    return explicitId === undefined
-      ? this.checkAndUpdateReplayMode.bind(this)
-      : () => this.checkAndUpdateReplayMode(explicitId);
+  private replayModeChecker(
+    explicitId: string | undefined,
+  ): (forceExecution?: boolean) => void {
+    return (forceExecution = false): void => {
+      if (forceExecution) {
+        const shouldForce = replayKeptByUnfinished.has(this._executionContext);
+        // The caller established that replay must end here even if the next
+        // operation already has a record. This applies only when an earlier
+        // unfinished operation kept replay on.
+        if (
+          shouldForce &&
+          this.durableExecutionMode === DurableExecutionMode.ReplayMode
+        ) {
+          this.durableExecutionMode = DurableExecutionMode.ExecutionMode;
+        }
+        return;
+      }
+      if (explicitId === undefined) {
+        this.checkAndUpdateReplayMode();
+      } else {
+        this.checkAndUpdateReplayMode(explicitId);
+      }
+    };
   }
 
   /**

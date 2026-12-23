@@ -9,18 +9,22 @@ describe("ModeManagement", () => {
   let mockCheckAndUpdateReplayMode: Mock;
   let mockCheckForNonResolvingPromise: Mock;
   let mockSetDurableExecutionMode: Mock;
+  let mockHasUpdatedOperationIds: Mock;
 
   beforeEach(() => {
     mockCaptureExecutionState = vi.fn();
     mockCheckAndUpdateReplayMode = vi.fn();
     mockCheckForNonResolvingPromise = vi.fn();
     mockSetDurableExecutionMode = vi.fn();
+    mockHasUpdatedOperationIds = vi.fn().mockReturnValue(true);
 
     modeManagement = new ModeManagement(
       mockCaptureExecutionState,
       mockCheckAndUpdateReplayMode,
       mockCheckForNonResolvingPromise,
       mockSetDurableExecutionMode,
+      mockHasUpdatedOperationIds,
+      vi.fn(),
     );
   });
 

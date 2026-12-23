@@ -59,7 +59,7 @@ export const createInvokeHandler = (
   checkpoint: Checkpoint,
   createStepId: () => string,
   parentId?: string,
-  checkAndUpdateReplayMode?: () => void,
+  checkAndUpdateReplayMode?: (forceExecution?: boolean) => void,
 
   getDefaultSerdes?: () => AnySerdes,
   plugin: DurableInstrumentationPlugin = {},
@@ -114,12 +114,13 @@ export const createInvokeHandler = (
     };
 
     // Replay can end at the await of an invoke that ended between invocations.
-    // Without a trustworthy UpdatedOperationIds signal, use the old
-    // next-operation check at creation instead.
+    // Without a trustworthy UpdatedOperationIds signal for this invoke, the
+    // previous invocation may have stopped at an earlier unfinished operation.
+    // End replay here unconditionally, as before the next-operation check
+    // existed.
     const checkReplayAtAwait = (): void => {
-      if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
-        checkAndUpdateReplayMode?.();
-      }
+      const isUpdated = context.isOperationUpdatedBetweenInvocation(opInfo.id);
+      checkAndUpdateReplayMode?.(!isUpdated);
     };
     const checkReplayAtCreation = (): void => {
       if (!context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
@@ -290,9 +291,9 @@ export const createInvokeHandler = (
       if (isCompleted) {
         // Replay can end at the await of an invoke that ended between
         // invocations: the previous invocation stopped there. It cannot end at
-        // creation, because the code before the await already ran. This
-        // await-time check is used only when UpdatedOperationIds is present and
-        // lists this invoke.
+        // creation, because the code before the await already ran. When the
+        // update signal does not list this invoke, the previous invocation may
+        // have stopped at an earlier unfinished operation, and replay ends here.
         checkReplayAtAwait();
         const stepData = context.getStepData(stepId);
 

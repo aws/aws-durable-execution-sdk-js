@@ -26,7 +26,7 @@ export const createWaitHandler = (
   checkpoint: Checkpoint,
   createStepId: () => string,
   parentId?: string,
-  checkAndUpdateReplayMode?: () => void,
+  checkAndUpdateReplayMode?: (forceExecution?: boolean) => void,
   plugin: DurableInstrumentationPlugin = {},
 ): {
   (name: string, duration: Duration): DurablePromise<void>;
@@ -175,12 +175,14 @@ export const createWaitHandler = (
       if (isCompleted) {
         // Replay can end at the await of a wait that ended between
         // invocations: the previous invocation stopped there. It cannot end at
-        // creation, because the code before the await already ran. This
-        // await-time check is used only when UpdatedOperationIds is present and
-        // lists this wait.
-        if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
-          checkAndUpdateReplayMode?.();
-        }
+        // creation, because the code before the await already ran. When the
+        // update signal does not list this wait, the previous invocation may
+        // have stopped at an earlier unfinished operation. End replay here
+        // unconditionally, as before the next-operation check existed.
+        const isUpdated = context.isOperationUpdatedBetweenInvocation(
+          opInfo.id,
+        );
+        checkAndUpdateReplayMode?.(!isUpdated);
         return;
       }
 

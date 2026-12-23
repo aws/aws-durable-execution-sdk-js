@@ -360,4 +360,14 @@ export interface ExecutionContext {
    * Returns false if UpdatedOperationIds is not present (first invocation) or the ID is not listed.
    */
   isOperationUpdatedBetweenInvocation(hashedOperationId: string): boolean;
+
+  /**
+   * Whether the invocation input carried an UpdatedOperationIds field.
+   *
+   * The per-ID check returns false both when the field is absent and when it
+   * does not list the operation. Replay needs to tell those cases apart: an
+   * absent field has no update signal at all, while a present field can still
+   * name a later operation.
+   */
+  hasUpdatedOperationIds?(): boolean;
 }

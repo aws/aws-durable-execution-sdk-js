@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, type Mock } from "vitest";
 import { createTestDurableContext } from "../../testing/create-test-durable-context";
 import { DurableExecutionMode, NestingType } from "../../types";
 import { OperationStatus, OperationType } from "../../types/wire";
@@ -33,6 +33,7 @@ const replayRoot = async (
   records: Op[],
   fn: (context: DurableContext<DurableLogger>) => Promise<unknown>,
   updatedIds?: string[],
+  pendingWaitIds?: string[],
 ): Promise<string[]> => {
   const lines: string[] = [];
   const record = (message: unknown): void => {
@@ -45,6 +46,18 @@ const replayRoot = async (
       updatedOperationIds: updatedIds.map((id) => hashId(id)),
     }),
   });
+  if (pendingWaitIds !== undefined) {
+    const checkpoint = (
+      context as unknown as {
+        checkpoint: { waitForStatusChange: Mock };
+      }
+    ).checkpoint;
+    checkpoint.waitForStatusChange.mockImplementation((stepId: string) =>
+      pendingWaitIds.includes(stepId)
+        ? new Promise<void>(() => {})
+        : Promise.resolve(),
+    );
+  }
   context.configureLogger({
     customLogger: { info: record, warn: record, error: record, debug: record },
   });
@@ -1142,5 +1155,214 @@ describe("review regressions on the replay-mode changes", () => {
     );
 
     expect(lines).toEqual(["after wait"]);
+  });
+});
+
+describe("replay after an unfinished operation and an unlisted wait", () => {
+  it.each([undefined, ["3"]])(
+    "writes the line after the wait when UpdatedOperationIds is %s",
+    async (updatedIds) => {
+      const lines = await replayRoot(
+        [
+          op("1", OperationType.CALLBACK, OperationStatus.STARTED, {
+            SubType: "Callback",
+            Name: "a",
+            CallbackDetails: { CallbackId: "cb-1" },
+          }),
+          op("2", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+            SubType: "Wait",
+            Name: "t",
+          }),
+          op("3", OperationType.STEP, OperationStatus.SUCCEEDED, {
+            SubType: "Step",
+            Name: "notify",
+            StepDetails: { Result: "1" },
+          }),
+        ],
+        async (context) => {
+          const [cb] = await context.createCallback<string>("a");
+          const t = context.wait("t", { hours: 1 });
+          await context.step("notify", async () => 1);
+          await Promise.race([cb, t]);
+          context.logger.info("escalating");
+        },
+        updatedIds,
+        ["1"],
+      );
+
+      expect(lines).toEqual(["escalating"]);
+    },
+  );
+});
+
+describe("replay after an unfinished operation and an unlisted callback or invoke", () => {
+  const records = (second: Op): Op[] => [
+    op("1", OperationType.CALLBACK, OperationStatus.STARTED, {
+      SubType: "Callback",
+      Name: "a",
+      CallbackDetails: { CallbackId: "cb-1" },
+    }),
+    second,
+    op("3", OperationType.STEP, OperationStatus.SUCCEEDED, {
+      SubType: "Step",
+      Name: "notify",
+      StepDetails: { Result: "1" },
+    }),
+  ];
+
+  it("writes the line after a finished callback that is not listed", async () => {
+    const lines = await replayRoot(
+      records(
+        op("2", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
+          SubType: "Callback",
+          Name: "b",
+          CallbackDetails: { CallbackId: "cb-2", Result: '"x"' },
+        }),
+      ),
+      async (context) => {
+        const [first] = await context.createCallback<string>("a");
+        const [second] = await context.createCallback<string>("b");
+        await context.step("notify", async () => 1);
+        await Promise.race([first, second]);
+        context.logger.info("escalating");
+      },
+      ["3"],
+      ["1"],
+    );
+
+    expect(lines).toEqual(["escalating"]);
+  });
+
+  it("writes the line after a finished invoke that is not listed", async () => {
+    const lines = await replayRoot(
+      records(
+        op("2", OperationType.CHAINED_INVOKE, OperationStatus.SUCCEEDED, {
+          SubType: "ChainedInvoke",
+          Name: "inv",
+          ChainedInvokeDetails: { Result: '"x"' },
+        }),
+      ),
+      async (context) => {
+        const [first] = await context.createCallback<string>("a");
+        const invoked = context.invoke("inv", "fn:1", {});
+        await context.step("notify", async () => 1);
+        await Promise.race([first, invoked]);
+        context.logger.info("escalating");
+      },
+      ["3"],
+      ["1"],
+    );
+
+    expect(lines).toEqual(["escalating"]);
+  });
+});
+
+describe("replay after an unfinished operation and an unlisted wait in a child", () => {
+  const body = async (
+    child: DurableContext<DurableLogger>,
+    cb: Promise<unknown>,
+  ): Promise<void> => {
+    const t = child.wait("t", { hours: 1 });
+    await child.step("notify", async () => 1);
+    await Promise.race([cb, t]);
+    child.logger.info("escalating");
+  };
+
+  it("writes the line in a virtual child context", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CALLBACK, OperationStatus.STARTED, {
+          SubType: "Callback",
+          Name: "a",
+          CallbackDetails: { CallbackId: "cb-1" },
+        }),
+        op("2-1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "t",
+        }),
+        op("2-2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "notify",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const [cb] = await context.createCallback<string>("a");
+        await context.runInChildContext("v", (child) => body(child, cb), {
+          virtualContext: true,
+        });
+      },
+      ["2-2"],
+      ["1"],
+    );
+
+    expect(lines).toEqual(["escalating"]);
+  });
+
+  it("writes the line in a FLAT map item", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CALLBACK, OperationStatus.STARTED, {
+          SubType: "Callback",
+          Name: "a",
+          CallbackDetails: { CallbackId: "cb-1" },
+        }),
+        op("2", OperationType.CONTEXT, OperationStatus.STARTED, {
+          SubType: "Map",
+          Name: "items",
+        }),
+        op("2-1-1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "t",
+        }),
+        op("2-1-2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "notify",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const [cb] = await context.createCallback<string>("a");
+        await context.map("items", [0], async (child) => body(child, cb), {
+          nesting: NestingType.FLAT,
+        });
+      },
+      ["2-1-2"],
+      ["1"],
+    );
+
+    expect(lines).toEqual(["escalating"]);
+  });
+});
+
+describe("replay after an unfinished operation without UpdatedOperationIds", () => {
+  it("ends replay at the unfinished operation, as before the next-operation check", async () => {
+    const records = [
+      op("1", OperationType.CALLBACK, OperationStatus.STARTED, {
+        SubType: "Callback",
+        Name: "cb",
+        CallbackDetails: { CallbackId: "cb-1" },
+      }),
+      op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+        SubType: "Step",
+        Name: "s",
+        StepDetails: { Result: "1" },
+      }),
+    ];
+    const run = async (
+      context: DurableContext<DurableLogger>,
+    ): Promise<void> => {
+      await context.createCallback<string>("cb");
+      context.logger.info("after callback");
+      await context.step("s", async () => 1);
+      context.logger.info("after step");
+    };
+
+    // No field: nothing says what the earlier invocation passed, so replay
+    // ends at the callback and both lines are written.
+    expect(await replayRoot(records, run)).toEqual([
+      "after callback",
+      "after step",
+    ]);
   });
 });
