@@ -107,6 +107,7 @@ export const createRunInChildContextHandler = <Logger extends DurableLogger>(
   getDefaultSerdes?: () => AnySerdes,
   plugin: DurableInstrumentationPlugin = {},
   childPreserveDepth: number = 0,
+  getChildReplayMode?: (child: DurableContext<Logger>) => DurableExecutionMode,
 ) => {
   return <T>(
     nameOrFn: string | undefined | ChildFunc<T, Logger>,
@@ -188,6 +189,7 @@ export const createRunInChildContextHandler = <Logger extends DurableLogger>(
         getDefaultSerdes,
         plugin,
         childPreserveDepth,
+        getChildReplayMode,
       );
     })()
       .then((result) => {
@@ -363,6 +365,7 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
   getDefaultSerdes?: () => AnySerdes,
   plugin: DurableInstrumentationPlugin = {},
   preserveChildDepth: number = 0,
+  getChildReplayMode?: (child: DurableContext<Logger>) => DurableExecutionMode,
 ): Promise<T> => {
   const serdes =
     options?.serdes || (getDefaultSerdes ? getDefaultSerdes() : defaultSerdes);
@@ -432,6 +435,9 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
     finished.signal,
   );
 
+  const currentChildReplayMode = (): DurableExecutionMode =>
+    getChildReplayMode?.(durableChildContext) ?? childReplayMode;
+
   // From the moment `fn` returns or throws until this context settles, it does
   // SDK work that no other operation tracks: serializing, checkpointing,
   // plugin hooks and deserializing. It counts as EXECUTING for that time, so
@@ -488,6 +494,7 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
       undefined,
       childReplayMode,
       name,
+      currentChildReplayMode,
     )) as T;
 
     markExecuting();
@@ -596,7 +603,7 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
       await plugin.onOperationEnd?.({
         ...opInfo,
         status: PluginOperationStatus.SUCCEEDED,
-        isReplay: false,
+        isReplay: currentChildReplayMode() === DurableExecutionMode.ReplayMode,
       });
     }
 
@@ -672,7 +679,7 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
       await plugin.onOperationEnd?.({
         ...opInfo,
         status: PluginOperationStatus.FAILED,
-        isReplay: false,
+        isReplay: currentChildReplayMode() === DurableExecutionMode.ReplayMode,
         error: reconstructedError,
       });
     }

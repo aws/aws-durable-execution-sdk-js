@@ -49,10 +49,17 @@ export class ModeManagement {
     }
   }
 
+  /**
+   * @param leaveReplayAtCreation - Ends replay when an unfinished operation is
+   *   created, as before the next-operation check existed. Child contexts use
+   *   it: a child that resumes can finish in this invocation, and no check at
+   *   its await would end replay then.
+   */
   withDurableModeManagement<T>(
     operation: () => DurablePromise<T>,
     explicitId?: string,
     allowChildProbe = false,
+    leaveReplayAtCreation = false,
   ): DurablePromise<T> {
     const shouldSwitchToExecutionMode = this.captureExecutionState(explicitId);
 
@@ -70,7 +77,11 @@ export class ModeManagement {
       return operation();
     } finally {
       if (shouldSwitchToExecutionMode) {
-        this.leaveReplayAfterUnfinished(explicitId);
+        if (leaveReplayAtCreation) {
+          this.setDurableExecutionMode(DurableExecutionMode.ExecutionMode);
+        } else {
+          this.leaveReplayAfterUnfinished(explicitId);
+        }
       }
     }
   }

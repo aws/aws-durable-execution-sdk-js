@@ -244,13 +244,17 @@ export class DurableContextImpl<Logger extends DurableLogger>
 
     // This context's own mode changes when its replay ends. The mode that
     // the active context recorded when it started does not.
-    if (activeContext.contextId === (this._stepPrefix ?? "root")) {
+    if (
+      activeContext.contextId === "root" ||
+      activeContext.contextId === (this._stepPrefix ?? "root")
+    ) {
       return this.durableExecutionMode === DurableExecutionMode.ExecutionMode;
     }
 
-    return (
-      activeContext.durableExecutionMode === DurableExecutionMode.ExecutionMode
-    );
+    const activeMode =
+      activeContext.getDurableExecutionMode?.() ??
+      activeContext.durableExecutionMode;
+    return activeMode === DurableExecutionMode.ExecutionMode;
   }
 
   private createModeAwareLogger(logger: Logger): DurableContextLogger<Logger> {
@@ -475,11 +479,13 @@ export class DurableContextImpl<Logger extends DurableLogger>
     operation: () => DurablePromise<T>,
     explicitId?: string,
     allowChildProbe = false,
+    leaveReplayAtCreation = false,
   ): DurablePromise<T> {
     return this.modeManagement.withDurableModeManagement(
       operation,
       explicitId,
       allowChildProbe,
+      leaveReplayAtCreation,
     );
   }
 
@@ -754,11 +760,16 @@ export class DurableContextImpl<Logger extends DurableLogger>
           () => this._defaultSerdes,
           this.durableExecution.plugin,
           childPreserveDepth,
+          (childCtx) =>
+            (childCtx as DurableContextImpl<Logger>).durableExecutionMode,
         );
         return blockHandler(nameOrFn, fnOrOptions, maybeOptions);
       },
       explicitId,
       isVirtualChild,
+      // A resumed child context has no check at its await. So, as before,
+      // replay ends when an unfinished child context is created.
+      true,
     );
   }
 

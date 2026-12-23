@@ -4,7 +4,10 @@ import { DurableExecutionMode } from "../../types";
 import { OperationStatus, OperationType } from "../../types/wire";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
 import { CallbackTimeoutError } from "../../errors/durable-error/durable-error";
-import { runWithContext } from "../../utils/context-tracker/context-tracker";
+import {
+  runWithContext,
+  runWithRootContext,
+} from "../../utils/context-tracker/context-tracker";
 import type { DurableContext, DurableLogger } from "../../types";
 
 type Op = Record<string, unknown>;
@@ -662,7 +665,139 @@ describe("root logs after an operation that finished inside the earlier invocati
   );
 });
 
-describe("root logs when the await-time check does not apply", () => {
+describe("review regressions on the replay-mode changes", () => {
+  it("writes lines after an awaited wait-for-callback child that was unfinished", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CONTEXT, OperationStatus.STARTED, {
+          SubType: "WaitForCallback",
+          Name: "approval",
+        }),
+        op("1-1", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
+          SubType: "Callback",
+          CallbackDetails: { CallbackId: "cb-1", Result: "yes" },
+        }),
+        op("1-2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          StepDetails: { Result: "null" },
+        }),
+        op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "notify",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const approval = context.waitForCallback<string>(
+          "approval",
+          async () => {},
+        );
+        await context.step("notify", async () => 1);
+        context.logger.info("x");
+        const decision = await approval;
+        context.logger.info(`decision ${decision}`);
+      },
+      ["1-1"],
+    );
+
+    expect(lines).toEqual(["x", "decision yes"]);
+  });
+
+  it("writes lines after an awaited child context that was unfinished", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CONTEXT, OperationStatus.STARTED, {
+          SubType: "RunInChildContext",
+          Name: "child",
+        }),
+        op("1-1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "hold",
+        }),
+        op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "notify",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const child = context.runInChildContext("child", async (childCtx) => {
+          await childCtx.wait("hold", { seconds: 1 });
+        });
+        await context.step("notify", async () => 1);
+        context.logger.info("x");
+        await child;
+        context.logger.info("after child");
+      },
+    );
+
+    expect(lines).toEqual(["x", "after child"]);
+  });
+
+  it("uses the resumed virtual child's live mode for the outer logger", async () => {
+    const lines = await replayRoot(
+      [
+        op("1-1", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "charge",
+          StepDetails: { Result: "1" },
+        }),
+        op("1-2", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "hold",
+        }),
+      ],
+      async (context) => {
+        await context.runInChildContext(
+          "item",
+          async (child) => {
+            await child.step("charge", async () => 1);
+            await child.wait("hold", { seconds: 60 });
+            context.logger.info("outer end");
+          },
+          { virtualContext: true },
+        );
+      },
+      ["1-2"],
+    );
+
+    expect(lines).toEqual(["outer end"]);
+  });
+
+  it("writes a child logger used while the root context is active", async () => {
+    const lines: string[] = [];
+    const record = (message: unknown): void => {
+      lines.push(String(message));
+    };
+    const { context, executionContext } = createTestDurableContext({
+      durableExecutionMode: DurableExecutionMode.ExecutionMode,
+    });
+    context.configureLogger({
+      customLogger: {
+        info: record,
+        warn: record,
+        error: record,
+        debug: record,
+      },
+    });
+    let childContext: DurableContext<DurableLogger> | undefined;
+
+    await runWithRootContext(
+      {
+        executionArn: executionContext.durableExecutionArn,
+        requestId: executionContext.requestId,
+      },
+      async () => {
+        await context.runInChildContext("c", async (child) => {
+          childContext = child;
+        });
+        childContext?.logger.info("leaked child line");
+      },
+    );
+
+    expect(lines).toEqual(["leaked child line"]);
+  });
+
   it.each([undefined, ["not-the-wait"]])(
     "writes after a finished wait when UpdatedOperationIds is %s",
     async (updatedIds) => {

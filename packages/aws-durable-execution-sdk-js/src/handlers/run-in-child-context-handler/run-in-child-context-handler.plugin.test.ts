@@ -278,7 +278,7 @@ describe("RunInChildContext Handler - plugin hooks", () => {
       );
     });
 
-    it("should call onOperationStart with isReplay true and onOperationEnd with isReplay false for a virtual context whose first operation has a record", async () => {
+    it("should call onOperationStart with isReplay true and onOperationEnd with isReplay true for a virtual context whose first operation has a record", async () => {
       // A virtual context has no record. Its first operation's record shows
       // that it ran in an earlier invocation.
       mockExecutionContext._stepData[
@@ -310,13 +310,13 @@ describe("RunInChildContext Handler - plugin hooks", () => {
       );
       expect(mockPlugin.onOperationEnd).toHaveBeenCalledWith(
         expect.objectContaining({
-          isReplay: false,
+          isReplay: true,
           status: PluginOperationStatus.SUCCEEDED,
         }),
       );
     });
 
-    it("should call onOperationEnd with isReplay false for a failed virtual context whose first operation has a record", async () => {
+    it("should call onOperationEnd with isReplay true for a failed virtual context whose first operation has a record", async () => {
       mockExecutionContext._stepData[
         hashId(`${TEST_CONSTANTS.CHILD_CONTEXT_ID}-1`)
       ] = {
@@ -345,7 +345,7 @@ describe("RunInChildContext Handler - plugin hooks", () => {
 
       expect(mockPlugin.onOperationEnd).toHaveBeenCalledWith(
         expect.objectContaining({
-          isReplay: false,
+          isReplay: true,
           status: PluginOperationStatus.FAILED,
         }),
       );

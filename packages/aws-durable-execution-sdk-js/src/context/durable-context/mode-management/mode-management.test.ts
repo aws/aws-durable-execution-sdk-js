@@ -144,6 +144,24 @@ describe("ModeManagement", () => {
       expect(mockCheckAndUpdateReplayMode).toHaveBeenCalledTimes(2);
     });
 
+    it("leaves replay at creation when asked, without the next-operation check", () => {
+      mockCaptureExecutionState.mockReturnValue(true);
+      mockCheckForNonResolvingPromise.mockReturnValue(null);
+      const durablePromise = new DurablePromise(async () => "result");
+
+      modeManagement.withDurableModeManagement(
+        () => durablePromise,
+        undefined,
+        false,
+        true,
+      );
+
+      expect(mockCheckAndUpdateReplayMode).toHaveBeenCalledTimes(1);
+      expect(mockSetDurableExecutionMode).toHaveBeenCalledWith(
+        DurableExecutionMode.ExecutionMode,
+      );
+    });
+
     it("leaves replay at an unfinished explicit-ID operation itself", () => {
       mockCaptureExecutionState.mockReturnValue(true);
       mockCheckForNonResolvingPromise.mockReturnValue(null);
