@@ -34,7 +34,10 @@ import { TERMINAL_STATUSES } from "../../utils/operation/terminal-statuses";
 import { EventEmitter } from "events";
 import { createStepHandler } from "../../handlers/step-handler/step-handler";
 import { createInvokeHandler } from "../../handlers/invoke-handler/invoke-handler";
-import { createRunInChildContextHandler } from "../../handlers/run-in-child-context-handler/run-in-child-context-handler";
+import {
+  createRunInChildContextHandler,
+  hasVirtualContextRun,
+} from "../../handlers/run-in-child-context-handler/run-in-child-context-handler";
 import { resolveChildArgs } from "../../handlers/run-in-child-context-handler/resolve-child-args";
 import { createWaitHandler } from "../../handlers/wait-handler/wait-handler";
 import { createWaitForConditionHandler } from "../../handlers/wait-for-condition-handler/wait-for-condition-handler";
@@ -420,7 +423,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
       const hasCheckpointedChild =
         (explicitId === undefined || allowChildProbe) &&
         !pendingStepData &&
-        this._executionContext.getStepData(`${pendingStepId}-1`) !== undefined;
+        hasVirtualContextRun(this._executionContext, pendingStepId);
       if (!pendingStepData && !hasCheckpointedChild) {
         this.durableExecutionMode = DurableExecutionMode.ExecutionMode;
       }
@@ -733,6 +736,10 @@ export class DurableContextImpl<Logger extends DurableLogger>
     // A virtual child has no record, so its creation cannot end this
     // context's replay. When it settles, replay ends here too if the next
     // operation has no record, as after a step that ran in this invocation.
+    // shortcut: when this context is itself virtual, its parent may have
+    // gone on to a recorded operation, so a line here can be written again
+    // on replay. It is never dropped. Look at ancestors' next operations if
+    // repeated lines in nested virtual contexts matter.
     return new DurablePromise(async () => {
       try {
         return await childPromise;

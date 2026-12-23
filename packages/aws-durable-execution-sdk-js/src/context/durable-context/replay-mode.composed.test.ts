@@ -556,6 +556,83 @@ describe("virtual child context logs on replay", () => {
 
     expect(lines).toEqual(["item0 end", "item1 line"]);
   });
+
+  it("does not repeat FLAT items with no operation that started within the limit", async () => {
+    const lines = await replayRoot(
+      mapRecords,
+      async (context) => {
+        await context.map(
+          "items",
+          [0, 1, 2],
+          async (child, item) => {
+            if (item === 0) {
+              await child.wait("hold", { seconds: 60 });
+              context.logger.info("item0 end");
+            } else {
+              context.logger.info(`item${item} line`);
+            }
+            return item;
+          },
+          { nesting: NestingType.FLAT, maxConcurrency: 2 },
+        );
+      },
+      ["1-1-1"],
+    );
+
+    // Items 0 and 1 started together. Item 2 started when item 1 finished,
+    // inside the earlier invocation too, but no record shows it, so it is
+    // written again.
+    expect(lines).toEqual(["item0 end", "item2 line"]);
+  });
+
+  it("does not repeat lines of virtual contexts nested three levels deep", async () => {
+    const lines = await replayRoot(
+      [
+        op("1-1-1-1", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "s",
+          StepDetails: { Result: "1" },
+        }),
+        op("1-2", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "w",
+        }),
+      ],
+      async (context) => {
+        await context.runInChildContext(
+          "outer",
+          async (outer) => {
+            const mid = outer.runInChildContext(
+              "mid",
+              async (midCtx) => {
+                await midCtx.runInChildContext(
+                  "inner",
+                  async (inner) => {
+                    await inner.step("s", async () => 1);
+                  },
+                  { virtualContext: true },
+                );
+                midCtx.logger.info("mid after");
+              },
+              { virtualContext: true },
+            );
+            outer.logger.info("between");
+            await mid;
+            await outer.wait("w", { seconds: 1 });
+            outer.logger.info("end");
+          },
+          { virtualContext: true },
+        );
+      },
+      ["1-2"],
+    );
+
+    // "between" is not repeated. "mid after" is: when the inner context
+    // settles, mid's next operation has no record, and mid cannot see that
+    // its parent went on to a recorded operation. Replay errs toward writing
+    // a line again rather than dropping a new one. Main repeats all three.
+    expect(lines).toEqual(["mid after", "end"]);
+  });
 });
 
 describe("root logs after a final status other than success or failure", () => {

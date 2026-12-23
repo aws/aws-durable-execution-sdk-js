@@ -790,26 +790,28 @@ export class ConcurrencyController<Logger extends DurableLogger> {
 
     // A FLAT item has no context record. Its replay state comes from its own
     // operations, or, when it ran no operation, from a later sibling's record
-    // (items start in index order). When the concurrency limit lets every
-    // item start at once, all items started in the invocation that recorded
-    // the batch. Pass that hint so an item's first operation does not look
-    // like a new run.
+    // (items start in index order). The first maxConcurrency items start at
+    // once, so they all started in the invocation that recorded the batch.
+    // Pass that hint so an item's first operation does not look like a new
+    // run.
     const flatReplayHints = new Map<number, boolean>();
     if (
       config.nesting === NestingType.FLAT &&
       batchEntityId !== undefined &&
       executionContext !== undefined
     ) {
-      const allStartedEarlier =
-        maxConcurrency >= items.length &&
+      const batchRecorded =
         executionContext.getStepData(batchEntityId) !== undefined;
       const ran = items.map((_, index) =>
         hasVirtualContextRun(executionContext, `${batchEntityId}-${index + 1}`),
       );
-      let laterRan = allStartedEarlier;
+      let laterRan = false;
       for (let index = items.length - 1; index >= 0; index--) {
         laterRan = laterRan || ran[index] === true;
-        flatReplayHints.set(index, laterRan);
+        flatReplayHints.set(
+          index,
+          laterRan || (batchRecorded && index < maxConcurrency),
+        );
       }
     }
 

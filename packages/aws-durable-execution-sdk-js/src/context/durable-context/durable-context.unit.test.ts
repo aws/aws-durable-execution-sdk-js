@@ -32,6 +32,17 @@ vi.mock("../../handlers/step-handler/step-handler");
 vi.mock("../../handlers/invoke-handler/invoke-handler");
 vi.mock(
   "../../handlers/run-in-child-context-handler/run-in-child-context-handler",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../handlers/run-in-child-context-handler/run-in-child-context-handler")
+      >();
+    return {
+      createRunInChildContextHandler: vi.fn(),
+      // The replay-mode check uses the real record probe.
+      hasVirtualContextRun: actual.hasVirtualContextRun,
+    };
+  },
 );
 vi.mock("../../handlers/wait-handler/wait-handler");
 vi.mock("../../handlers/callback-handler/callback");
