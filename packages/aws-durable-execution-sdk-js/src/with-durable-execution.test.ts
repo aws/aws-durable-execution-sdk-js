@@ -22,7 +22,10 @@ import { log } from "./utils/logger/logger";
 import {
   DurableExecutionInvocationInput,
   InvocationStatus,
+  OperationStatus,
+  OperationType,
   StepSemantics,
+  type WireOperation,
 } from "./types";
 import { TEST_CONSTANTS } from "./testing/test-constants";
 import { createErrorObjectFromError } from "./utils/error-object/error-object";
@@ -213,6 +216,51 @@ describe("withDurableExecution", () => {
     expect(response).toEqual({
       Status: InvocationStatus.SUCCEEDED,
       Result: JSON.stringify(mockResult),
+    });
+  });
+
+  it("should run the handler when the execution input has its own toString property", async () => {
+    const executionInput = { toString: "x" };
+    const executionOperation: WireOperation = {
+      Id: "execution",
+      Type: OperationType.EXECUTION,
+      Status: OperationStatus.STARTED,
+      StartTimestamp: new Date("2026-01-01T00:00:00Z"),
+      ExecutionDetails: {
+        InputPayload: JSON.stringify(executionInput),
+      },
+    };
+    (initializeExecutionContext as Mock).mockResolvedValue({
+      executionContext: {
+        ...mockExecutionContext,
+        _stepData: { execution: executionOperation },
+      },
+      checkpointToken: TEST_CONSTANTS.CHECKPOINT_TOKEN,
+    });
+    mockTerminationManager.getTerminationPromise.mockReturnValue(
+      new Promise(() => {}),
+    );
+    const mockHandler = vi.fn().mockResolvedValue({ received: true });
+    const event: DurableExecutionInvocationInput = {
+      ...mockEvent,
+      InitialExecutionState: {
+        Operations: [executionOperation],
+        NextMarker: "",
+      },
+    };
+
+    const response = await withDurableExecution(mockHandler)(
+      event,
+      mockContext,
+    );
+
+    expect(mockHandler).toHaveBeenCalledWith(
+      executionInput,
+      mockDurableContext,
+    );
+    expect(response).toEqual({
+      Status: InvocationStatus.SUCCEEDED,
+      Result: JSON.stringify({ received: true }),
     });
   });
 
@@ -560,6 +608,44 @@ describe("withDurableExecution", () => {
       mockCustomerHandlerEvent,
       mockDurableContext,
     );
+    expect(response).toEqual({
+      Status: InvocationStatus.SUCCEEDED,
+      Result: "",
+    });
+  }, 30000);
+
+  it("should checkpoint when the final response envelope exceeds the Lambda limit", async () => {
+    // The result itself fits under the limit, but the runtime serializes it
+    // again inside the response envelope. The extra escaping pushes the
+    // response over 6 MB.
+    const result = Array.from({ length: 70_000 }, (_, i) => ({
+      orderId: `order-${String(i).padStart(7, "0")}`,
+      customer: `customer-${i % 5000}`,
+      status: "SHIPPED",
+      total: i * 1.25,
+    }));
+    const serializedResult = JSON.stringify(result);
+    const responseEnvelope = JSON.stringify({
+      Status: InvocationStatus.SUCCEEDED,
+      Result: serializedResult,
+    });
+    expect(new TextEncoder().encode(serializedResult).length).toBeLessThan(
+      6 * 1024 * 1024,
+    );
+    expect(new TextEncoder().encode(responseEnvelope).length).toBeGreaterThan(
+      6 * 1024 * 1024,
+    );
+
+    const mockHandler = vi.fn().mockResolvedValue(result);
+    mockTerminationManager.getTerminationPromise.mockReturnValue(
+      new Promise(() => {}),
+    );
+
+    const response = await withDurableExecution(mockHandler)(
+      mockEvent,
+      mockContext,
+    );
+
     expect(response).toEqual({
       Status: InvocationStatus.SUCCEEDED,
       Result: "",
