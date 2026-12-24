@@ -444,6 +444,38 @@ describe("InvocationOtelPlugin", () => {
       expect(syntheticRoot!.parentSpanContext).toBeUndefined();
     });
 
+    it("keeps open spans in a Set and ends survivors in reverse start order", async () => {
+      await plugin.onInvocationStart(makeInvocationInfo());
+      for (const id of ["op-1", "op-2", "op-3", "op-4"]) {
+        await plugin.onOperationStart(
+          makeOperationInfo({ id, name: id, type: "STEP" }),
+        );
+      }
+      const openSpans = (plugin as unknown as { openSpans: Set<unknown> })
+        .openSpans;
+      expect(openSpans).toBeInstanceOf(Set);
+      expect(openSpans.size).toBe(4);
+
+      // End the second span first; it must leave the open set.
+      await plugin.onOperationEnd(
+        makeOperationEndInfo({
+          id: "op-2",
+          name: "op-2",
+          type: "STEP",
+          status: "SUCCEEDED",
+        }),
+      );
+      expect(openSpans.size).toBe(3);
+
+      await plugin.onInvocationEnd(makeInvocationEndInfo());
+
+      // op-2 ended through its hook; cleanup ends the survivors LIFO.
+      const endedOperationIds = getExportedSpans()
+        .map((span) => span.attributes["durable.operation.id"])
+        .filter((id): id is string => typeof id === "string");
+      expect(endedOperationIds).toEqual(["op-2", "op-4", "op-3", "op-1"]);
+    });
+
     it("flushes spans (they appear in exporter)", async () => {
       await plugin.onInvocationStart(makeInvocationInfo());
       await plugin.onInvocationEnd(makeInvocationEndInfo());

@@ -149,6 +149,7 @@ A terminate failure does not fail the operation. The job result is already recor
 The terminate step runs only when the operation sees the job's outcome. In these cases it never does, and the MicroVM also runs until its maximum duration:
 
 - A `map` or `parallel` completes early, for example with `minSuccessful`, while an item still waits for its MicroVM. The SDK never runs that item again.
+  An item that still sends its job over HTTP stops: the request step ends its in-flight request and its retries, so the invocation can suspend.
 - The execution fails, times out, or is stopped while the operation waits.
 - A launch attempt that timed out or lost its connection can still have created a MicroVM. When the launch step still fails, the operation never learns that MicroVM's ID. So it cannot terminate that MicroVM.
 
@@ -246,6 +247,8 @@ A `MicrovmError` that leaves your own `runInChildContext` reaches the next calle
 
 - The MicroVM gets the `INTERNET_EGRESS` connector. It needs egress to reach the Lambda callback APIs. For ingress, it gets `NO_INGRESS` with `run` hook delivery and `ALL_INGRESS` with HTTP delivery. If you set `ingressNetworkConnectors`, allow ingress whenever an input can exceed the `run` hook limit.
 - The operation sets no idle policy. The idle policy counts only inbound endpoint traffic. A job receives none after its delivery, so an idle policy would suspend the MicroVM during the job.
+- `name` must have at most 246 characters. The operations add a suffix to it, up to `.terminate` (10 characters), and the service accepts operation names of at most 256 characters. A longer name throws a `TypeError` before any durable operation. This applies to `microvm` and to `microvmSession`.
+- A `vm.invoke` job name must have at most 247 characters. The job adds a suffix to it, up to `.callback` (9 characters), and the service accepts operation names of at most 256 characters. A longer job name throws a `TypeError` before the job creates its child context, callback, or request step.
 - `timeout` must be between 1 second and 8 hours, because a MicroVM lives at most 8 hours. The MicroVM's `maximumDurationInSeconds` is `timeout` plus 5 minutes, capped at 8 hours.
 - A job input can have at most `MAX_JOB_INPUT_BYTES` bytes as UTF-8 JSON: 6,283,264 bytes, 6 MiB minus 8 KiB. The worker accepts a job body of at most 6 MiB. The body adds less than 3 KiB of fields to the input. `microvm` and `vm.invoke` reject a larger input with a `RangeError` before any durable operation starts. The limit applies to both deliveries. See [Job inputs](#job-inputs).
 - `heartbeatTimeout` starts when the callback is created, before the launch. So it must cover the launch, with its retries, and the boot. A throttled launch can take several minutes. With a shorter heartbeat timeout, the operation fails with `MicrovmTimeoutError` before the MicroVM sends its first heartbeat.
