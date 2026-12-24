@@ -1,4 +1,4 @@
-import { describe, it, expect, type Mock } from "vitest";
+import { describe, it, expect, vi, type Mock } from "vitest";
 import { createTestDurableContext } from "../../testing/create-test-durable-context";
 import { DurableExecutionMode, NestingType } from "../../types";
 import { OperationStatus, OperationType } from "../../types/wire";
@@ -701,7 +701,7 @@ describe("root logs after a final status other than success or failure", () => {
     [OperationType.CALLBACK, OperationStatus.CANCELLED],
     [OperationType.WAIT, OperationStatus.CANCELLED],
     [OperationType.CHAINED_INVOKE, OperationStatus.CANCELLED],
-  ])("ends replay at the await of a %s that is %s", async (type, status) => {
+  ])("writes every line after a %s that is %s", async (type, status) => {
     const lines = await replayRoot(
       [
         op("1", type, status, {
@@ -746,7 +746,7 @@ describe("root logs after an operation that resumes in this invocation", () => {
     StepDetails: { Result: "2" },
   });
 
-  it("ends replay at the await of a step that retries now", async () => {
+  it("writes the line after a step that retries now", async () => {
     const lines = await replayRoot(
       [
         op("1", OperationType.STEP, OperationStatus.PENDING, {
@@ -768,7 +768,7 @@ describe("root logs after an operation that resumes in this invocation", () => {
     expect(lines).toEqual(["after both"]);
   });
 
-  it("ends replay at the await of a waitForCondition that retries now", async () => {
+  it("writes the line after a waitForCondition that retries now", async () => {
     const lines = await replayRoot(
       [
         op("1", OperationType.STEP, OperationStatus.PENDING, {
@@ -923,7 +923,7 @@ describe("root logs after an operation that finished inside the earlier invocati
   });
 });
 
-describe("review regressions on the replay-mode changes", () => {
+describe("lost-line regressions", () => {
   it("writes lines after an awaited wait-for-callback child that was unfinished", async () => {
     const lines = await replayRoot(
       [
@@ -1521,7 +1521,7 @@ describe("FLAT items on their first invocation", () => {
   });
 });
 
-describe("round-4 simplification regressions", () => {
+describe("per-type final statuses, explicit IDs and virtual children", () => {
   it("writes the line after a step with a non-final status for its type", async () => {
     const lines = await replayRoot(
       [
@@ -1704,7 +1704,7 @@ describe("round-4 simplification regressions", () => {
   });
 });
 
-describe("round-2 review regressions", () => {
+describe("lines between creation and await, and final statuses without UpdatedOperationIds", () => {
   it("writes a line between creation and the await of a wait that finished between invocations", async () => {
     const lines = await replayRoot(
       [
@@ -1761,7 +1761,7 @@ describe("round-2 review regressions", () => {
   });
 });
 
-describe("round-3 review regressions", () => {
+describe("listed operations and virtual children end replay at creation", () => {
   it.each([[OperationStatus.TIMED_OUT], [OperationStatus.SUCCEEDED]])(
     "writes a line after a non-durable await when a listed callback is %s and a later step has a record",
     async (status) => {
@@ -1825,5 +1825,71 @@ describe("round-3 review regressions", () => {
 
     // Replay ends when the virtual child is created, so "A" is written.
     expect(lines).toEqual(["A", "B"]);
+  });
+});
+
+describe("replayed final statuses take the finished path", () => {
+  it.each([
+    [OperationType.WAIT, OperationStatus.CANCELLED],
+    [OperationType.CALLBACK, OperationStatus.STOPPED],
+    [OperationType.CALLBACK, OperationStatus.CANCELLED],
+    [OperationType.CHAINED_INVOKE, OperationStatus.CANCELLED],
+  ])("reports the end of a replayed %s that is %s", async (type, status) => {
+    const onOperationEnd = vi.fn();
+    const { context } = createTestDurableContext({
+      durableExecutionMode: DurableExecutionMode.ReplayMode,
+      existingOperations: [
+        op("1", type, status, {
+          SubType:
+            type === OperationType.CALLBACK
+              ? "Callback"
+              : type === OperationType.WAIT
+                ? "Wait"
+                : "ChainedInvoke",
+          Name: "op",
+          CallbackDetails: { CallbackId: "cb-1" },
+        }),
+      ] as never,
+      plugin: { onOperationEnd },
+    });
+
+    const run = async (): Promise<void> => {
+      if (type === OperationType.CALLBACK) {
+        const [promise] = await context.createCallback<string>("op");
+        await promise;
+      } else if (type === OperationType.WAIT) {
+        await context.wait("op", { seconds: 1 });
+      } else {
+        await context.invoke("op", "target-fn", {});
+      }
+    };
+    await settleOrPending(run());
+
+    // The record finished in an earlier invocation and is not listed, so the
+    // end is a replay.
+    expect(onOperationEnd).toHaveBeenCalledTimes(1);
+    expect(onOperationEnd).toHaveBeenCalledWith(
+      expect.objectContaining({ isReplay: true }),
+    );
+  });
+
+  it("parks a stopped step in a context that replays its children", async () => {
+    const { context } = createTestDurableContext({
+      durableExecutionMode: DurableExecutionMode.ReplaySucceededContext,
+      existingOperations: [
+        op("1", OperationType.STEP, OperationStatus.STOPPED, {
+          SubType: "Step",
+          Name: "s",
+        }),
+      ] as never,
+    });
+    const body = vi.fn(async () => 1);
+
+    const outcome = await settleOrPending(context.step("s", body));
+
+    // Only wait, callback and invoke records can be STOPPED. A step with that
+    // status is not finished, so it is parked and its body does not run.
+    expect(outcome).toBe("pending");
+    expect(body).not.toHaveBeenCalled();
   });
 });

@@ -62,10 +62,6 @@ describe("InvokeHandler", () => {
       });
 
       fakeSerdes.deserialize.mockResolvedValue({ result: "success" });
-      // The invoke ended between invocations, so replay can end at its await.
-      (mockContext.isOperationUpdatedBetweenInvocation as Mock).mockReturnValue(
-        true,
-      );
 
       const invokeHandler = createInvokeHandler(
         mockContext,

@@ -86,10 +86,11 @@ export interface DurableExecution {
 /**
  * Whether a record has a final outcome that replay returns as is.
  *
+ * Used to park unfinished operations in a context that replays its children.
  * Only wait, callback and invoke records can be TIMED_OUT, STOPPED or
  * CANCELLED. For a step, child context or waitForCondition, main's rule stays:
- * only SUCCEEDED and FAILED count as finished. Any other status ends replay at
- * creation, which can repeat a line but never drops one.
+ * only SUCCEEDED and FAILED count as finished, and a record with any other
+ * status is parked.
  */
 const isTerminal = (stepData: Operation | undefined): boolean => {
   if (stepData?.Status === undefined) return false;
