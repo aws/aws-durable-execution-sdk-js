@@ -98,14 +98,6 @@ export interface InternalDurableContext<
     maybeOptions?: ChildConfig<TOutput>,
   ): DurablePromise<TOutput>;
 
-  /** Internal virtual-child variant with an explicit replay hint. */
-  _runInChildContextWithReplayHint<TOutput>(
-    replayHint: boolean,
-    nameOrFn: string | undefined | ChildFunc<TOutput, TLogger>,
-    fnOrOptions?: ChildFunc<TOutput, TLogger> | ChildConfig<TOutput>,
-    maybeOptions?: ChildConfig<TOutput>,
-  ): DurablePromise<TOutput>;
-
   /** `map` variant that runs its container under a caller-supplied logical ID. */
   _mapWithExplicitId<TInput, TOutput>(
     explicitId: string,

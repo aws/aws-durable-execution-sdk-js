@@ -56,6 +56,16 @@ export const createWaitHandler = (
     // Phase 1: Start wait operation
     let isCompleted = false;
 
+    // Replay can end at the await of a wait that finished between
+    // invocations. The earlier invocation stopped there, so the lines after
+    // it are new. When the update signal does not list the wait, the creation
+    // check already decided.
+    const checkReplayAtAwait = (): void => {
+      if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
+        checkAndUpdateReplayMode?.(true);
+      }
+    };
+
     const phase1Promise = (async (): Promise<void> => {
       log("⏲️", "Wait phase 1:", {
         stepId,
@@ -84,11 +94,10 @@ export const createWaitHandler = (
       ) {
         log("⏭️", "Wait already completed:", { stepId });
 
-        // Without a trustworthy UpdatedOperationIds signal, keep the old
-        // next-operation check at creation.
-        if (!context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
-          checkAndUpdateReplayMode?.();
-        }
+        // Main's creation check decides whether the lines between creation and
+        // the await ran in the earlier invocation. The await check runs too
+        // when the wait finished between invocations.
+        checkAndUpdateReplayMode?.();
 
         // Mark as completed
         checkpoint.markOperationState(
@@ -173,16 +182,7 @@ export const createWaitHandler = (
 
       // If already completed in phase 1, skip phase 2.
       if (isCompleted) {
-        // Replay can end at the await of a wait that ended between
-        // invocations: the previous invocation stopped there. It cannot end at
-        // creation, because the code before the await already ran. When the
-        // update signal does not list this wait, the previous invocation may
-        // have stopped at an earlier unfinished operation. End replay here
-        // unconditionally, as before the next-operation check existed.
-        const isUpdated = context.isOperationUpdatedBetweenInvocation(
-          opInfo.id,
-        );
-        checkAndUpdateReplayMode?.(!isUpdated);
+        checkReplayAtAwait();
         return;
       }
 
@@ -219,7 +219,6 @@ export const createWaitHandler = (
         stepId,
         status: stepData?.Status,
       });
-      checkAndUpdateReplayMode?.();
     });
   }
 

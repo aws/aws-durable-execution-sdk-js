@@ -70,8 +70,6 @@ export const createStepHandler = <Logger extends DurableLogger>(
   defaultSemantics: StepSemantics = StepSemantics.AtLeastOnce,
   // From DurableExecutionConfig.defaultRetryStrategy. Used when the step sets no retry strategy.
   defaultRetryStrategy?: (error: Error, attemptCount: number) => RetryDecision,
-  // Called when a run in this invocation is awaited, so replay can end there.
-  checkAndUpdateReplayMode?: () => void,
 ) => {
   return <T>(
     nameOrFn: string | undefined | StepFunc<T, Logger>,
@@ -105,9 +103,6 @@ export const createStepHandler = <Logger extends DurableLogger>(
       retryPresets.default(error, attemptCount);
 
     // Phase 1: Execute step
-    // Set when phase 1 returns the recorded result instead of running.
-    let replayed = false;
-
     const phase1Promise = (async (): Promise<T> => {
       let stepData = context.getStepData(stepId);
 
@@ -128,7 +123,6 @@ export const createStepHandler = <Logger extends DurableLogger>(
 
       // Check if already completed
       if (stepData?.Status === OperationStatus.SUCCEEDED) {
-        replayed = true;
         log("⏭️", "Step already completed:", { stepId });
         const result = stepData.StepDetails?.Result;
         return await completeAfter(
@@ -149,7 +143,6 @@ export const createStepHandler = <Logger extends DurableLogger>(
 
       // Check if already failed
       if (stepData?.Status === OperationStatus.FAILED) {
-        replayed = true;
         checkpoint.markOperationState(
           stepId,
           OperationLifecycleState.COMPLETED,
@@ -612,14 +605,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
 
     return new DurablePromise(async () => {
       checkpoint.markOperationAwaited(stepId);
-      try {
-        return await phase1Promise;
-      } finally {
-        // A run in this invocation resumed a record that was not final, so
-        // the previous invocation stopped at this await. A replayed result
-        // finished inside the invocation that ran it, which went past here.
-        if (!replayed) checkAndUpdateReplayMode?.();
-      }
+      return await phase1Promise;
     });
   };
 };

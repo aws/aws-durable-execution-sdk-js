@@ -1441,7 +1441,7 @@ describe("explicit-ID replay state", () => {
     ).toBe(DurableExecutionMode.ReplayMode);
   });
 
-  it("keeps a virtual explicit child context in replay mode", async () => {
+  it("ends replay after a virtual explicit child context", async () => {
     const log = {
       info: vi.fn(),
       warn: vi.fn(),
@@ -1472,7 +1472,7 @@ describe("explicit-ID replay state", () => {
       context.logger.info("after replay"),
     );
 
-    expect(log.info).not.toHaveBeenCalled();
+    expect(log.info).toHaveBeenCalledWith("after replay");
   });
 
   it("switches to execution mode for a new normal operation after a checkpointed explicit operation", async () => {

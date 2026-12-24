@@ -30,8 +30,6 @@ interface ContextInfo {
   durableExecutionMode?: DurableExecutionMode | undefined;
   operationName?: string | undefined;
   execution?: ActiveExecutionIdentity | undefined;
-  /** Live mode lookup for a child context whose mode can change on replay. */
-  getDurableExecutionMode?: (() => DurableExecutionMode) | undefined;
 }
 
 const asyncLocalStorage = createContextStorage<ContextInfo>();
@@ -59,7 +57,6 @@ export const runWithContext = <T>(
   attempt?: number,
   durableExecutionMode?: DurableExecutionMode,
   operationName?: string,
-  getDurableExecutionMode?: () => DurableExecutionMode,
 ): T => {
   return asyncLocalStorage.run(
     {
@@ -69,7 +66,6 @@ export const runWithContext = <T>(
       durableExecutionMode,
       operationName,
       execution: asyncLocalStorage.getStore()?.execution,
-      getDurableExecutionMode,
     },
     fn,
   );

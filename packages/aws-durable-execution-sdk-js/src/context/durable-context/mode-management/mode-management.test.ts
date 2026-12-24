@@ -9,22 +9,18 @@ describe("ModeManagement", () => {
   let mockCheckAndUpdateReplayMode: Mock;
   let mockCheckForNonResolvingPromise: Mock;
   let mockSetDurableExecutionMode: Mock;
-  let mockHasUpdatedOperationIds: Mock;
 
   beforeEach(() => {
     mockCaptureExecutionState = vi.fn();
     mockCheckAndUpdateReplayMode = vi.fn();
     mockCheckForNonResolvingPromise = vi.fn();
     mockSetDurableExecutionMode = vi.fn();
-    mockHasUpdatedOperationIds = vi.fn().mockReturnValue(true);
 
     modeManagement = new ModeManagement(
       mockCaptureExecutionState,
       mockCheckAndUpdateReplayMode,
       mockCheckForNonResolvingPromise,
       mockSetDurableExecutionMode,
-      mockHasUpdatedOperationIds,
-      vi.fn(),
     );
   });
 
@@ -41,10 +37,9 @@ describe("ModeManagement", () => {
       expect(mockCheckAndUpdateReplayMode).toHaveBeenCalled();
       expect(mockCheckForNonResolvingPromise).toHaveBeenCalled();
       expect(operation).toHaveBeenCalled();
-      // Once for the operation itself, once to look at the next operation.
-      expect(mockCheckAndUpdateReplayMode).toHaveBeenCalledTimes(2);
-      expect(mockCheckAndUpdateReplayMode).toHaveBeenLastCalledWith();
-      expect(mockSetDurableExecutionMode).not.toHaveBeenCalled();
+      expect(mockSetDurableExecutionMode).toHaveBeenCalledWith(
+        DurableExecutionMode.ExecutionMode,
+      );
       expect(result).toBe("result");
     });
 
@@ -84,7 +79,9 @@ describe("ModeManagement", () => {
         modeManagement.withModeManagement(operation),
       ).rejects.toThrow("Operation failed");
 
-      expect(mockCheckAndUpdateReplayMode).toHaveBeenCalledTimes(2);
+      expect(mockSetDurableExecutionMode).toHaveBeenCalledWith(
+        DurableExecutionMode.ExecutionMode,
+      );
     });
   });
 
@@ -102,9 +99,9 @@ describe("ModeManagement", () => {
       expect(mockCheckAndUpdateReplayMode).toHaveBeenCalled();
       expect(mockCheckForNonResolvingPromise).toHaveBeenCalled();
       expect(operation).toHaveBeenCalled();
-      expect(mockCheckAndUpdateReplayMode).toHaveBeenCalledTimes(2);
-      expect(mockCheckAndUpdateReplayMode).toHaveBeenLastCalledWith();
-      expect(mockSetDurableExecutionMode).not.toHaveBeenCalled();
+      expect(mockSetDurableExecutionMode).toHaveBeenCalledWith(
+        DurableExecutionMode.ExecutionMode,
+      );
       expect(result).toBe(durablePromise);
     });
 
@@ -145,38 +142,6 @@ describe("ModeManagement", () => {
         "Operation failed",
       );
 
-      expect(mockCheckAndUpdateReplayMode).toHaveBeenCalledTimes(2);
-    });
-
-    it("leaves replay at creation when asked, without the next-operation check", () => {
-      mockCaptureExecutionState.mockReturnValue(true);
-      mockCheckForNonResolvingPromise.mockReturnValue(null);
-      const durablePromise = new DurablePromise(async () => "result");
-
-      modeManagement.withDurableModeManagement(
-        () => durablePromise,
-        undefined,
-        false,
-        true,
-      );
-
-      expect(mockCheckAndUpdateReplayMode).toHaveBeenCalledTimes(1);
-      expect(mockSetDurableExecutionMode).toHaveBeenCalledWith(
-        DurableExecutionMode.ExecutionMode,
-      );
-    });
-
-    it("leaves replay at an unfinished explicit-ID operation itself", () => {
-      mockCaptureExecutionState.mockReturnValue(true);
-      mockCheckForNonResolvingPromise.mockReturnValue(null);
-      const durablePromise = new DurablePromise(async () => "result");
-
-      modeManagement.withDurableModeManagement(
-        () => durablePromise,
-        "explicit-id",
-      );
-
-      expect(mockCheckAndUpdateReplayMode).toHaveBeenCalledTimes(1);
       expect(mockSetDurableExecutionMode).toHaveBeenCalledWith(
         DurableExecutionMode.ExecutionMode,
       );

@@ -34,10 +34,7 @@ import { TERMINAL_STATUSES } from "../../utils/operation/terminal-statuses";
 import { EventEmitter } from "events";
 import { createStepHandler } from "../../handlers/step-handler/step-handler";
 import { createInvokeHandler } from "../../handlers/invoke-handler/invoke-handler";
-import {
-  createRunInChildContextHandler,
-  hasVirtualContextRun,
-} from "../../handlers/run-in-child-context-handler/run-in-child-context-handler";
+import { createRunInChildContextHandler } from "../../handlers/run-in-child-context-handler/run-in-child-context-handler";
 import { resolveChildArgs } from "../../handlers/run-in-child-context-handler/resolve-child-args";
 import { createWaitHandler } from "../../handlers/wait-handler/wait-handler";
 import { createWaitForConditionHandler } from "../../handlers/wait-for-condition-handler/wait-for-condition-handler";
@@ -50,7 +47,8 @@ import { createMapHandler } from "../../handlers/map-handler/map-handler";
 import { createParallelHandler } from "../../handlers/parallel-handler/parallel-handler";
 import { createPromiseHandler } from "../../handlers/promise-handler/promise-handler";
 import { createConcurrentExecutionHandler } from "../../handlers/concurrent-execution-handler/concurrent-execution-handler";
-import { OperationStatus } from "../../types/wire";
+import { OperationStatus, OperationType } from "../../types/wire";
+import type { Operation } from "../../types/wire";
 import { ModeManagement } from "./mode-management/mode-management";
 import {
   getActiveContext,
@@ -85,15 +83,44 @@ export interface DurableExecution {
 }
 
 /**
- * Executions in which an unfinished operation kept replay on because the next
- * operation had a record. An await of an unlisted operation ends replay only
- * for these executions.
+ * Whether a record has a final outcome that replay returns as is.
+ *
+ * Only wait, callback and invoke records can be TIMED_OUT, STOPPED or
+ * CANCELLED. For a step, child context or waitForCondition, main's rule stays:
+ * only SUCCEEDED and FAILED count as finished. Any other status ends replay at
+ * creation, which can repeat a line but never drops one.
  */
-const replayKeptByUnfinished = new WeakSet<object>();
+const isTerminal = (stepData: Operation | undefined): boolean => {
+  if (stepData?.Status === undefined) return false;
+  if (
+    stepData.Status === OperationStatus.SUCCEEDED ||
+    stepData.Status === OperationStatus.FAILED
+  ) {
+    return true;
+  }
+  return (
+    (stepData.Type === OperationType.WAIT ||
+      stepData.Type === OperationType.CALLBACK ||
+      stepData.Type === OperationType.CHAINED_INVOKE) &&
+    TERMINAL_STATUSES.includes(stepData.Status)
+  );
+};
 
-/** Whether a record has a final outcome that replay returns as is. */
-const isTerminal = (status: OperationStatus | undefined): boolean =>
-  status !== undefined && TERMINAL_STATUSES.includes(status);
+/**
+ * Whether an operation counts as finished for the replay-mode decision.
+ *
+ * A wait, callback or invoke can also finish between invocations as TIMED_OUT,
+ * STOPPED or CANCELLED. Without the update signal, main's rule is safer: treat
+ * those records as unfinished so replay ends at creation. A repeated line is
+ * acceptable; a lost line is not.
+ */
+const isFinishedForReplay = (
+  stepData: Operation,
+  isUpdatedBetweenInvocations: boolean,
+): boolean =>
+  stepData.Status === OperationStatus.SUCCEEDED ||
+  stepData.Status === OperationStatus.FAILED ||
+  (isUpdatedBetweenInvocations && isTerminal(stepData));
 
 export const DURABLE_CONTEXT_BRAND = Symbol.for(
   "@aws/durable-execution-sdk-js/durable-context",
@@ -184,8 +211,6 @@ export class DurableContextImpl<Logger extends DurableLogger>
       (mode) => {
         this.durableExecutionMode = mode;
       },
-      () => this._executionContext.hasUpdatedOperationIds?.() ?? false,
-      () => replayKeptByUnfinished.add(this._executionContext),
     );
   }
 
@@ -256,17 +281,13 @@ export class DurableContextImpl<Logger extends DurableLogger>
 
     // This context's own mode changes when its replay ends. The mode that
     // the active context recorded when it started does not.
-    if (
-      activeContext.contextId === "root" ||
-      activeContext.contextId === (this._stepPrefix ?? "root")
-    ) {
+    if (activeContext.contextId === "root") {
       return this.durableExecutionMode === DurableExecutionMode.ExecutionMode;
     }
 
-    const activeMode =
-      activeContext.getDurableExecutionMode?.() ??
-      activeContext.durableExecutionMode;
-    return activeMode === DurableExecutionMode.ExecutionMode;
+    return (
+      activeContext.durableExecutionMode === DurableExecutionMode.ExecutionMode
+    );
   }
 
   private createModeAwareLogger(logger: Logger): DurableContextLogger<Logger> {
@@ -350,6 +371,13 @@ export class DurableContextImpl<Logger extends DurableLogger>
       : () => explicitId;
   }
 
+  /** Ends replay if this context is still replaying. */
+  private endReplay(): void {
+    if (this.durableExecutionMode === DurableExecutionMode.ReplayMode) {
+      this.durableExecutionMode = DurableExecutionMode.ExecutionMode;
+    }
+  }
+
   /**
    * Replay-mode callback for an operation handler.
    *
@@ -361,17 +389,11 @@ export class DurableContextImpl<Logger extends DurableLogger>
     explicitId: string | undefined,
   ): (forceExecution?: boolean) => void {
     return (forceExecution = false): void => {
+      // An operation that finished between invocations can be awaited after
+      // lines that the earlier invocation never wrote. End replay at that
+      // await. Repeating a line is safe; dropping one is not.
       if (forceExecution) {
-        const shouldForce = replayKeptByUnfinished.has(this._executionContext);
-        // The caller established that replay must end here even if the next
-        // operation already has a record. This applies only when an earlier
-        // unfinished operation kept replay on.
-        if (
-          shouldForce &&
-          this.durableExecutionMode === DurableExecutionMode.ReplayMode
-        ) {
-          this.durableExecutionMode = DurableExecutionMode.ExecutionMode;
-        }
+        this.endReplay();
         return;
       }
       if (explicitId === undefined) {
@@ -451,7 +473,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
       const hasCheckpointedChild =
         (explicitId === undefined || allowChildProbe) &&
         !pendingStepData &&
-        hasVirtualContextRun(this._executionContext, pendingStepId);
+        this._executionContext.getStepData(`${pendingStepId}-1`) !== undefined;
       if (!pendingStepData && !hasCheckpointedChild) {
         this.durableExecutionMode = DurableExecutionMode.ExecutionMode;
       }
@@ -465,7 +487,12 @@ export class DurableContextImpl<Logger extends DurableLogger>
     // checkpoint instead of peeking the counter.
     const pendingStepId = explicitId ?? this.peekStepId();
     const stepData = this._executionContext.getStepData(pendingStepId);
-    const wasNotFinished = !!stepData && !isTerminal(stepData.Status);
+    const isUpdated =
+      this._executionContext.isOperationUpdatedBetweenInvocation(
+        hashId(pendingStepId),
+      );
+    const wasNotFinished =
+      !!stepData && !isFinishedForReplay(stepData, isUpdated);
     return wasInReplayMode && wasNotFinished;
   }
 
@@ -485,9 +512,9 @@ export class DurableContextImpl<Logger extends DurableLogger>
       // explicit-ID call.
       const pendingStepId = explicitId ?? this.peekStepId();
       const pendingStepData = this._executionContext.getStepData(pendingStepId);
-      // A terminal record (also TIMED_OUT or STOPPED) replays its outcome, so
-      // only an operation that was still running is parked.
-      if (pendingStepData && !isTerminal(pendingStepData.Status)) {
+      // A terminal record replays its outcome, so only an operation that was
+      // still running is parked.
+      if (pendingStepData && !isTerminal(pendingStepData)) {
         return new Promise<never>(() => {}); // Non-resolving promise
       }
     }
@@ -510,13 +537,11 @@ export class DurableContextImpl<Logger extends DurableLogger>
     operation: () => DurablePromise<T>,
     explicitId?: string,
     allowChildProbe = false,
-    leaveReplayAtCreation = false,
   ): DurablePromise<T> {
     return this.modeManagement.withDurableModeManagement(
       operation,
       explicitId,
       allowChildProbe,
-      leaveReplayAtCreation,
     );
   }
 
@@ -603,7 +628,6 @@ export class DurableContextImpl<Logger extends DurableLogger>
         this._signal,
         this.durableExecution.defaultStepSemantics,
         this.durableExecution.defaultRetryStrategy,
-        this.replayModeChecker(explicitId),
       );
 
       return stepHandler(nameOrFn, fnOrOptions, maybeOptions);
@@ -711,33 +735,11 @@ export class DurableContextImpl<Logger extends DurableLogger>
     );
   }
 
-  /**
-   * Internal variant that supplies whether a virtual child context ran in an
-   * earlier invocation. The concurrent-execution handler uses it for FLAT
-   * items, where a no-operation item leaves no record of its own.
-   * @internal
-   */
-  _runInChildContextWithReplayHint<T>(
-    replayHint: boolean,
-    nameOrFn: string | undefined | ChildFunc<T, Logger>,
-    fnOrOptions?: ChildFunc<T, Logger> | ChildConfig<T>,
-    maybeOptions?: ChildConfig<T>,
-  ): DurablePromise<T> {
-    return this.runInChildContextInternal(
-      undefined,
-      nameOrFn,
-      fnOrOptions,
-      maybeOptions,
-      replayHint,
-    );
-  }
-
   private runInChildContextInternal<T>(
     explicitId: string | undefined,
     nameOrFn: string | undefined | ChildFunc<T, Logger>,
     fnOrOptions?: ChildFunc<T, Logger> | ChildConfig<T>,
     maybeOptions?: ChildConfig<T>,
-    virtualContextReplayHint?: boolean,
   ): DurablePromise<T> {
     validateContextUsage(
       this._stepPrefix,
@@ -756,23 +758,20 @@ export class DurableContextImpl<Logger extends DurableLogger>
       nameOrFn,
       fnOrOptions,
       maybeOptions,
-      virtualContextReplayHint,
     );
-    if (!isVirtualChild || explicitId !== undefined) {
+    if (!isVirtualChild) {
       return childPromise;
     }
     // A virtual child has no record, so its creation cannot end this
-    // context's replay. When it settles, replay ends here too if the next
-    // operation has no record, as after a step that ran in this invocation.
-    // shortcut: when this context is itself virtual, its parent may have
-    // gone on to a recorded operation, so a line here can be written again
-    // on replay. It is never dropped. Look at ancestors' next operations if
-    // repeated lines in nested virtual contexts matter.
+    // context's replay. When it settles, end replay here. The child ran in
+    // execution mode, so a line after it can be new even when a concurrent
+    // branch recorded the next operation. Repeating a line is safe; dropping
+    // one is not.
     return new DurablePromise(async () => {
       try {
         return await childPromise;
       } finally {
-        this.checkAndUpdateReplayMode();
+        this.endReplay();
       }
     });
   }
@@ -783,7 +782,6 @@ export class DurableContextImpl<Logger extends DurableLogger>
     nameOrFn: string | undefined | ChildFunc<T, Logger>,
     fnOrOptions?: ChildFunc<T, Logger> | ChildConfig<T>,
     maybeOptions?: ChildConfig<T>,
-    virtualContextReplayHint?: boolean,
   ): DurablePromise<T> {
     return this.withDurableModeManagement(
       () => {
@@ -848,17 +846,11 @@ export class DurableContextImpl<Logger extends DurableLogger>
           () => this._defaultSerdes,
           this.durableExecution.plugin,
           childPreserveDepth,
-          virtualContextReplayHint,
-          (childCtx) =>
-            (childCtx as DurableContextImpl<Logger>).durableExecutionMode,
         );
         return blockHandler(nameOrFn, fnOrOptions, maybeOptions);
       },
       explicitId,
       isVirtualChild,
-      // A resumed child context has no check at its await. So, as before,
-      // replay ends when an unfinished child context is created.
-      true,
     );
   }
 
@@ -1151,7 +1143,6 @@ export class DurableContextImpl<Logger extends DurableLogger>
         () => this._defaultSerdes,
         this.durableExecution.plugin,
         explicitId !== undefined,
-        this.replayModeChecker(explicitId),
       );
 
       return typeof nameOrCheckFunc === "string" ||

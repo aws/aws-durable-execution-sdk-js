@@ -55,8 +55,6 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
   getDefaultSerdes?: () => AnySerdes,
   plugin: DurableInstrumentationPlugin = {},
   validateExplicitReplayConsistency: boolean = false,
-  // Called when a run in this invocation is awaited, so replay can end there.
-  checkAndUpdateReplayMode?: () => void,
 ) => {
   return <T>(
     nameOrCheck: string | undefined | WaitForConditionCheckFunc<T, Logger>,
@@ -88,9 +86,6 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
     const serdes =
       config.serdes || (getDefaultSerdes ? getDefaultSerdes() : defaultSerdes);
 
-    // Set when phase 1 returns the recorded result instead of running.
-    let replayed = false;
-
     const phase1Promise = (async (): Promise<T> => {
       let stepData = context.getStepData(stepId);
 
@@ -120,7 +115,6 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
 
       // Check if already completed
       if (stepData?.Status === OperationStatus.SUCCEEDED) {
-        replayed = true;
         log("⏭️", "WaitForCondition already completed:", { stepId });
 
         const result = stepData.StepDetails?.Result;
@@ -148,7 +142,6 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
 
       // Check if already failed
       if (stepData?.Status === OperationStatus.FAILED) {
-        replayed = true;
         checkpoint.markOperationState(
           stepId,
           OperationLifecycleState.COMPLETED,
@@ -461,14 +454,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
 
     return new DurablePromise(async () => {
       checkpoint.markOperationAwaited(stepId);
-      try {
-        return await phase1Promise;
-      } finally {
-        // A run in this invocation resumed a record that was not final, so
-        // the previous invocation stopped at this await. A replayed result
-        // finished inside the invocation that ran it, which went past here.
-        if (!replayed) checkAndUpdateReplayMode?.();
-      }
+      return await phase1Promise;
     });
   };
 };

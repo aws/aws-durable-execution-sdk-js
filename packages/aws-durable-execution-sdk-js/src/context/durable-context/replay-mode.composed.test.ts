@@ -9,6 +9,7 @@ import {
   runWithRootContext,
 } from "../../utils/context-tracker/context-tracker";
 import type { DurableContext, DurableLogger } from "../../types";
+import type { InternalDurableContext } from "../../types/internal-context";
 
 type Op = Record<string, unknown>;
 
@@ -167,7 +168,7 @@ describe("replay of a succeeded context that replays its children", () => {
 });
 
 describe("root logs on replay", () => {
-  it("does not repeat lines after a caught callback timeout", async () => {
+  it("writes every line after a caught callback timeout", async () => {
     const lines = await replayRoot(
       [
         op("1", OperationType.CALLBACK, OperationStatus.TIMED_OUT, {
@@ -194,10 +195,17 @@ describe("root logs on replay", () => {
       ["2"],
     );
 
-    expect(lines).toEqual(["L3 after w1"]);
+    // The callback finished in an earlier invocation, so the creation check
+    // ends replay there. Every line after it is written again.
+    expect(lines).toEqual([
+      "L0 before callback",
+      "L1 caught",
+      "L2 after callback",
+      "L3 after w1",
+    ]);
   });
 
-  it("stays in replay after an early pending callback while later operations have records", async () => {
+  it("ends replay at an early pending callback, as on main", async () => {
     const lines = await replayRoot(
       [
         op("1", OperationType.CALLBACK, OperationStatus.STARTED, {
@@ -226,10 +234,17 @@ describe("root logs on replay", () => {
       ["3"],
     );
 
-    expect(lines).toEqual(["after wait"]);
+    // The callback was still running when the earlier invocation stopped.
+    // Replay ends at its creation, so its lines are written again. Repeating a
+    // line is safe; losing one is not.
+    expect(lines).toEqual([
+      "callback created",
+      "before-wait done",
+      "after wait",
+    ]);
   });
 
-  it("does not repeat lines between a finished callback's creation and its await", async () => {
+  it("writes the lines between a finished callback's creation and its await", async () => {
     const lines = await replayRoot(
       [
         op("1", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
@@ -247,10 +262,10 @@ describe("root logs on replay", () => {
       ["1"],
     );
 
-    expect(lines).toEqual(["final"]);
+    expect(lines).toEqual(["approval requested", "final"]);
   });
 
-  it("does not repeat lines between a finished wait's creation and its await", async () => {
+  it("writes the lines between a finished wait's creation and its await", async () => {
     const lines = await replayRoot(
       [
         op("1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
@@ -267,10 +282,10 @@ describe("root logs on replay", () => {
       ["1"],
     );
 
-    expect(lines).toEqual(["y"]);
+    expect(lines).toEqual(["x", "y"]);
   });
 
-  it("does not repeat lines between a finished invoke's creation and its await", async () => {
+  it("writes the lines between a finished invoke's creation and its await", async () => {
     const lines = await replayRoot(
       [
         op("1", OperationType.CHAINED_INVOKE, OperationStatus.SUCCEEDED, {
@@ -288,7 +303,7 @@ describe("root logs on replay", () => {
       ["1"],
     );
 
-    expect(lines).toEqual(["y"]);
+    expect(lines).toEqual(["x", "y"]);
   });
 
   it("ends replay at the await of a wait that finished between invocations", async () => {
@@ -321,7 +336,7 @@ describe("root logs on replay", () => {
     expect(lines).toEqual(["y", "z"]);
   });
 
-  it("stays in replay at the await of a wait that finished inside the earlier invocation", async () => {
+  it("writes every line when a wait finished inside the earlier invocation", async () => {
     // Invocation 1: the wait finished while it ran, so it logged "x" and "y"
     // and stopped at `await approval`. Only "z" is new.
     const lines = await replayRoot(
@@ -348,7 +363,7 @@ describe("root logs on replay", () => {
       ["2"],
     );
 
-    expect(lines).toEqual(["z"]);
+    expect(lines).toEqual(["x", "y", "z"]);
   });
 
   it("writes the line after a callback awaited after a replayed step", async () => {
@@ -434,19 +449,21 @@ describe("virtual child context logs on replay", () => {
     }),
   ];
 
-  it("writes only the lines after the point where the earlier invocation stopped", async () => {
+  it("writes every line of a virtual context on replay", async () => {
     const lines = await replayRoot(itemRecords, item, ["1-2"]);
 
-    expect(lines).toEqual(["end"]);
+    // A virtual context runs in execution mode, as on main. Its lines may be
+    // written again, but none are lost.
+    expect(lines).toEqual(["start", "mid", "end"]);
   });
 
-  it("uses the old next-operation check when UpdatedOperationIds is absent", async () => {
+  it("writes every line of a virtual context without UpdatedOperationIds", async () => {
     const lines = await replayRoot(itemRecords, item);
 
-    expect(lines).toEqual(["end"]);
+    expect(lines).toEqual(["start", "mid", "end"]);
   });
 
-  it("does not repeat the outer start when the first operation is a nested virtual context", async () => {
+  it("writes the outer start when the first operation is a nested virtual context", async () => {
     const lines = await replayRoot(
       [
         op("1-1-1", OperationType.STEP, OperationStatus.SUCCEEDED, {
@@ -480,7 +497,7 @@ describe("virtual child context logs on replay", () => {
       ["1-1-2"],
     );
 
-    expect(lines).toEqual(["inner end"]);
+    expect(lines).toEqual(["outer start", "inner end"]);
   });
 
   it.each([undefined, ["1-1-2"]])(
@@ -557,10 +574,12 @@ describe("virtual child context logs on replay", () => {
     }),
   ];
 
-  it("does not repeat a FLAT item with no operation after an earlier item resumes", async () => {
+  it("writes a FLAT item with no operation after an earlier item resumes", async () => {
     const lines = await replayRoot(mapRecords, flatMap(), ["1-1-1"]);
 
-    expect(lines).toEqual(["item0 end"]);
+    // A FLAT item runs in execution mode, as on main, so its line is written
+    // again. No line is lost.
+    expect(lines).toEqual(["item1 line", "item0 end"]);
   });
 
   it("writes a FLAT item with no operation that may not have started before", async () => {
@@ -570,7 +589,36 @@ describe("virtual child context logs on replay", () => {
     expect(lines).toEqual(["item0 end", "item1 line"]);
   });
 
-  it("does not repeat FLAT items with no operation that started within the limit", async () => {
+  it("writes a FLAT item's line after a non-durable await", async () => {
+    const lines = await replayRoot(
+      mapRecords,
+      async (context) => {
+        await context.map(
+          "items",
+          [0, 1],
+          async (child, item) => {
+            if (item === 0) {
+              await child.wait("hold", { seconds: 60 });
+              context.logger.info("item0 end");
+            } else {
+              context.logger.info("A");
+              await new Promise((resolve) => setTimeout(resolve, 1));
+              context.logger.info("B");
+            }
+            return item;
+          },
+          { nesting: NestingType.FLAT },
+        );
+      },
+      ["1-1-1"],
+    );
+
+    // Item 1 runs in execution mode, so the line after its non-durable await
+    // is written in this invocation.
+    expect(lines).toEqual(expect.arrayContaining(["A", "B", "item0 end"]));
+  });
+
+  it("writes FLAT items with no operation that started within the limit", async () => {
     const lines = await replayRoot(
       mapRecords,
       async (context) => {
@@ -592,13 +640,12 @@ describe("virtual child context logs on replay", () => {
       ["1-1-1"],
     );
 
-    // Items 0 and 1 started together. Item 2 started when item 1 finished,
-    // inside the earlier invocation too, but no record shows it, so it is
-    // written again.
-    expect(lines).toEqual(["item0 end", "item2 line"]);
+    // FLAT items run in execution mode, as on main. Every item line is
+    // written again, so no line is lost.
+    expect(lines).toEqual(["item1 line", "item0 end", "item2 line"]);
   });
 
-  it("does not repeat lines of virtual contexts nested three levels deep", async () => {
+  it("writes every line of virtual contexts nested three levels deep", async () => {
     const lines = await replayRoot(
       [
         op("1-1-1-1", OperationType.STEP, OperationStatus.SUCCEEDED, {
@@ -640,11 +687,9 @@ describe("virtual child context logs on replay", () => {
       ["1-2"],
     );
 
-    // "between" is not repeated. "mid after" is: when the inner context
-    // settles, mid's next operation has no record, and mid cannot see that
-    // its parent went on to a recorded operation. Replay errs toward writing
-    // a line again rather than dropping a new one. Main repeats all three.
-    expect(lines).toEqual(["mid after", "end"]);
+    // Every virtual context runs in execution mode, as on main. All three
+    // lines are written again, so none is lost.
+    expect(lines).toEqual(["between", "mid after", "end"]);
   });
 });
 
@@ -687,7 +732,7 @@ describe("root logs after a final status other than success or failure", () => {
     );
 
     expect(lines).toEqual(
-      type === OperationType.WAIT ? ["after"] : ["caught", "after"],
+      type === OperationType.WAIT ? ["x", "after"] : ["x", "caught", "after"],
     );
   });
 });
@@ -750,7 +795,7 @@ describe("root logs after an operation that resumes in this invocation", () => {
     expect(lines).toEqual(["after both"]);
   });
 
-  it("stays in replay at the await of a step that finished in the earlier invocation", async () => {
+  it("writes every line when a step finished in the earlier invocation", async () => {
     // Invocation 1 ran the step, logged "x" and "y", and stopped at
     // `await approval`. Only "z" is new.
     const lines = await replayRoot(
@@ -778,7 +823,7 @@ describe("root logs after an operation that resumes in this invocation", () => {
       ["2"],
     );
 
-    expect(lines).toEqual(["z"]);
+    expect(lines).toEqual(["x", "y", "z"]);
   });
 });
 
@@ -843,40 +888,37 @@ describe("root logs after an operation that finished inside the earlier invocati
     ],
   ];
 
-  it.each(cases)(
-    "does not repeat the line after a %s",
-    async (_, record, start) => {
-      // Invocation 1 finished the first operation, logged "x" and "y", and
-      // stopped at `await approval`. Only "z" is new.
-      const lines = await replayRoot(
-        [
-          record,
-          op("2", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
-            SubType: "Callback",
-            Name: "approval",
-            CallbackDetails: { CallbackId: "cb-1", Result: "ok" },
-          }),
-        ],
-        async (context) => {
-          const first = start(context);
-          first.catch(() => {});
-          const [approval] = await context.createCallback<string>("approval");
-          context.logger.info("x");
-          try {
-            await first;
-          } catch {
-            // The recorded failure is part of the replayed flow.
-          }
-          context.logger.info("y");
-          await approval;
-          context.logger.info("z");
-        },
-        ["2"],
-      );
+  it.each(cases)("writes every line after a %s", async (_, record, start) => {
+    // Invocation 1 finished the first operation, logged "x" and "y", and
+    // stopped at `await approval`. Only "z" is new.
+    const lines = await replayRoot(
+      [
+        record,
+        op("2", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
+          SubType: "Callback",
+          Name: "approval",
+          CallbackDetails: { CallbackId: "cb-1", Result: "ok" },
+        }),
+      ],
+      async (context) => {
+        const first = start(context);
+        first.catch(() => {});
+        const [approval] = await context.createCallback<string>("approval");
+        context.logger.info("x");
+        try {
+          await first;
+        } catch {
+          // The recorded failure is part of the replayed flow.
+        }
+        context.logger.info("y");
+        await approval;
+        context.logger.info("z");
+      },
+      ["2"],
+    );
 
-      expect(lines).toEqual(["z"]);
-    },
-  );
+    expect(lines).toEqual(["x", "y", "z"]);
+  });
 });
 
 describe("review regressions on the replay-mode changes", () => {
@@ -948,7 +990,7 @@ describe("review regressions on the replay-mode changes", () => {
     expect(lines).toEqual(["x", "after child"]);
   });
 
-  it("uses the resumed virtual child's live mode for the outer logger", async () => {
+  it("writes the outer logger's line inside a virtual child", async () => {
     const lines = await replayRoot(
       [
         op("1-1", OperationType.STEP, OperationStatus.SUCCEEDED, {
@@ -1155,6 +1197,45 @@ describe("review regressions on the replay-mode changes", () => {
     );
 
     expect(lines).toEqual(["after wait"]);
+  });
+
+  it("writes the line a concurrent branch writes after a non-durable await", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CALLBACK, OperationStatus.STARTED, {
+          SubType: "Callback",
+          Name: "cb",
+          CallbackDetails: { CallbackId: "cb-1" },
+        }),
+        op("2", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "w",
+        }),
+        op("3", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "s",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const [cb] = await context.createCallback<string>("cb");
+        void cb;
+        const w = context.wait("w", { seconds: 1 });
+        void w;
+        await (async () => {
+          await context.step("s", async () => 1);
+          context.logger.info("A");
+          await new Promise((resolve) => setTimeout(resolve, 1));
+          context.logger.info("B");
+          await context.step("t", async () => 1);
+        })();
+      },
+      ["2"],
+    );
+
+    // The unfinished callback ends replay when it is created, as on main.
+    // "B" was not written by the earlier invocation, so it must be written now.
+    expect(lines).toEqual(expect.arrayContaining(["B"]));
   });
 });
 
@@ -1435,5 +1516,245 @@ describe("FLAT items on their first invocation", () => {
     );
 
     expect([...lines].sort()).toEqual(["item0 line", "item1 line"]);
+  });
+});
+
+describe("round-4 simplification regressions", () => {
+  it("writes the line after a step with a non-final status for its type", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.STEP, OperationStatus.STOPPED, {
+          SubType: "Step",
+          Name: "s",
+        }),
+      ],
+      async (context) => {
+        try {
+          await context.step("s", async () => 1);
+        } catch {
+          // The stopped step may throw. The line after it is what matters.
+        }
+        context.logger.info("after stopped step");
+      },
+    );
+
+    // Only wait, callback and invoke records can be STOPPED. For a step, main's
+    // rule applies: the record is not finished, so replay ends at creation.
+    expect(lines).toEqual(["after stopped step"]);
+  });
+
+  it("writes the line after a child context with a non-final status for its type", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CONTEXT, OperationStatus.CANCELLED, {
+          SubType: "RunInChildContext",
+          Name: "c",
+        }),
+      ],
+      async (context) => {
+        try {
+          await context.runInChildContext("c", async () => 1);
+        } catch {
+          // The cancelled child may throw. The line after it is what matters.
+        }
+        context.logger.info("after cancelled child");
+      },
+    );
+
+    expect(lines).toEqual(["after cancelled child"]);
+  });
+
+  it("writes the line after an explicit-ID wait that finished between invocations", async () => {
+    const lines = await replayRoot(
+      [
+        op("job-wait", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "wait",
+        }),
+      ],
+      async (context) => {
+        const internal =
+          context as unknown as InternalDurableContext<DurableLogger>;
+        await internal._waitWithExplicitId("job-wait", "wait", {
+          seconds: 1,
+        });
+        context.logger.info("after explicit wait");
+      },
+      ["job-wait"],
+    );
+
+    expect(lines).toEqual(["after explicit wait"]);
+  });
+
+  it("writes the line after an explicit-ID callback that finished between invocations", async () => {
+    const lines = await replayRoot(
+      [
+        op("job-cb", OperationType.CALLBACK, OperationStatus.SUCCEEDED, {
+          SubType: "Callback",
+          CallbackDetails: { CallbackId: "cb-1", Result: "ok" },
+        }),
+      ],
+      async (context) => {
+        const internal =
+          context as unknown as InternalDurableContext<DurableLogger>;
+        const [cb] = await internal._createCallbackWithExplicitId<string>(
+          "job-cb",
+          "cb",
+        );
+        await cb;
+        context.logger.info("after explicit callback");
+      },
+      ["job-cb"],
+    );
+
+    expect(lines).toEqual(["after explicit callback"]);
+  });
+
+  it("writes the line after an explicit-ID invoke that finished between invocations", async () => {
+    const lines = await replayRoot(
+      [
+        op(
+          "job-invoke",
+          OperationType.CHAINED_INVOKE,
+          OperationStatus.SUCCEEDED,
+          {
+            SubType: "ChainedInvoke",
+            ChainedInvokeDetails: { Result: "1" },
+          },
+        ),
+      ],
+      async (context) => {
+        const internal =
+          context as unknown as InternalDurableContext<DurableLogger>;
+        await internal._invokeWithExplicitId(
+          "job-invoke",
+          "job",
+          "target-fn",
+          {},
+        );
+        context.logger.info("after explicit invoke");
+      },
+      ["job-invoke"],
+    );
+
+    expect(lines).toEqual(["after explicit invoke"]);
+  });
+
+  it("writes the parent line after a virtual child settles", async () => {
+    const lines = await replayRoot(
+      [
+        op("1-1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "hold",
+        }),
+      ],
+      async (context) => {
+        await context.runInChildContext(
+          "child",
+          async (child) => {
+            await child.wait("hold", { seconds: 1 });
+          },
+          { virtualContext: true },
+        );
+        context.logger.info("after child");
+      },
+      ["1-1"],
+    );
+
+    expect(lines).toEqual(["after child"]);
+  });
+
+  it("writes a line after a virtual child when a concurrent branch has a record", async () => {
+    const lines = await replayRoot(
+      [
+        op("1-1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "hold",
+        }),
+        op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "other",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        await Promise.all([
+          (async () => {
+            await context.runInChildContext(
+              "v",
+              async (child) => {
+                await child.wait("hold", { seconds: 1 });
+              },
+              { virtualContext: true },
+            );
+            context.logger.info("X");
+          })(),
+          (async () => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            await context.step("other", async () => 1);
+          })(),
+        ]);
+      },
+      ["1-1"],
+    );
+
+    expect(lines).toEqual(["X"]);
+  });
+});
+
+describe("round-2 review regressions", () => {
+  it("writes a line between creation and the await of a wait that finished between invocations", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "w",
+        }),
+      ],
+      async (context) => {
+        const wait = context.wait("w", { seconds: 1 });
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        context.logger.info("A");
+        await wait;
+        context.logger.info("B");
+      },
+      ["1"],
+    );
+
+    // The earlier invocation stopped between creation and the await, so "A"
+    // is new. The creation check ends replay before it.
+    expect(lines).toEqual(["A", "B"]);
+  });
+
+  it("writes the lines after a stopped invoke when UpdatedOperationIds is absent", async () => {
+    const lines = await replayRoot(
+      [
+        op("1", OperationType.CHAINED_INVOKE, OperationStatus.STOPPED, {
+          SubType: "ChainedInvoke",
+          Name: "call",
+        }),
+        op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "s",
+          StepDetails: { Result: "1" },
+        }),
+      ],
+      async (context) => {
+        const call = context.invoke("call", "target-fn", {});
+        const step = context.step("s", async () => 1);
+        try {
+          await call;
+        } catch {
+          context.logger.info("caught");
+        }
+        context.logger.info("A");
+        await step;
+        context.logger.info("B");
+      },
+    );
+
+    // Without the update signal, a STOPPED invoke is treated as unfinished, as
+    // on main, so replay ends at creation and no line is lost.
+    expect(lines).toEqual(["caught", "A", "B"]);
   });
 });

@@ -86,9 +86,6 @@ export function createTestDurableContext(options?: {
     isOperationUpdatedBetweenInvocation(hashedOperationId: string): boolean {
       return options?.updatedOperationIds?.includes(hashedOperationId) ?? false;
     },
-    hasUpdatedOperationIds(): boolean {
-      return options?.updatedOperationIds !== undefined;
-    },
     requestId: "mock-request-id",
     getRemainingTimeMs: (): number => Infinity,
     tenantId: undefined,

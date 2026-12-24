@@ -134,9 +134,6 @@ export const initializeExecutionContext = async (
       isOperationUpdatedBetweenInvocation(hashedOperationId: string): boolean {
         return updatedOperationIds.has(hashedOperationId);
       },
-      hasUpdatedOperationIds(): boolean {
-        return event.UpdatedOperationIds !== undefined;
-      },
       tenantId: context.tenantId,
       requestId: context.awsRequestId,
       // The one reduction here that is a function rather than a value, because the answer

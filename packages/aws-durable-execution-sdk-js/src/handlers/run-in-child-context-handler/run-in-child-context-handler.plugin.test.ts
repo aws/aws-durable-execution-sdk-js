@@ -10,7 +10,7 @@ import {
 } from "vitest";
 import { createRunInChildContextHandler } from "./run-in-child-context-handler";
 import { ExecutionContext } from "../../types";
-import { getStepData, hashId } from "../../utils/step-id-utils/step-id-utils";
+import { getStepData } from "../../utils/step-id-utils/step-id-utils";
 import {
   createMockCheckpoint,
   CheckpointFunction,
@@ -193,7 +193,7 @@ describe("RunInChildContext Handler - plugin hooks", () => {
   });
 
   describe("virtual context - isReplay flag", () => {
-    it("should call onOperationStart with isReplay false for a virtual context on its first run", async () => {
+    it("should call onOperationStart with isReplay true for virtual context", async () => {
       const handler = createRunInChildContextHandler(
         mockExecutionContext,
         mockCheckpoint,
@@ -214,11 +214,11 @@ describe("RunInChildContext Handler - plugin hooks", () => {
 
       expect(mockPlugin.onOperationStart).toHaveBeenCalledTimes(1);
       expect(mockPlugin.onOperationStart).toHaveBeenCalledWith(
-        expect.objectContaining({ isReplay: false }),
+        expect.objectContaining({ isReplay: true }),
       );
     });
 
-    it("should call onOperationEnd with isReplay false for a virtual context on its first run, on success", async () => {
+    it("should call onOperationEnd with isReplay true for virtual context on success", async () => {
       const handler = createRunInChildContextHandler(
         mockExecutionContext,
         mockCheckpoint,
@@ -240,13 +240,13 @@ describe("RunInChildContext Handler - plugin hooks", () => {
       expect(mockPlugin.onOperationEnd).toHaveBeenCalledTimes(1);
       expect(mockPlugin.onOperationEnd).toHaveBeenCalledWith(
         expect.objectContaining({
-          isReplay: false,
+          isReplay: true,
           status: PluginOperationStatus.SUCCEEDED,
         }),
       );
     });
 
-    it("should call onOperationEnd with isReplay false for a virtual context on its first run, on failure", async () => {
+    it("should call onOperationEnd with isReplay true for virtual context on failure", async () => {
       const handler = createRunInChildContextHandler(
         mockExecutionContext,
         mockCheckpoint,
@@ -271,20 +271,17 @@ describe("RunInChildContext Handler - plugin hooks", () => {
       expect(mockPlugin.onOperationEnd).toHaveBeenCalledTimes(1);
       expect(mockPlugin.onOperationEnd).toHaveBeenCalledWith(
         expect.objectContaining({
-          isReplay: false,
+          isReplay: true,
           status: PluginOperationStatus.FAILED,
           error: expect.any(Error),
         }),
       );
     });
 
-    it("should call onOperationStart with isReplay true and onOperationEnd with isReplay true for a virtual context whose first operation has a record", async () => {
-      // A virtual context has no record. Its first operation's record shows
-      // that it ran in an earlier invocation.
-      mockExecutionContext._stepData[
-        hashId(`${TEST_CONSTANTS.CHILD_CONTEXT_ID}-1`)
-      ] = {
-        Status: "SUCCEEDED",
+    it("should call both onOperationStart and onOperationEnd with isReplay true for virtual context regardless of step data", async () => {
+      // Simulate step data already existing (e.g. a retry scenario)
+      mockExecutionContext._stepData[TEST_CONSTANTS.CHILD_CONTEXT_ID] = {
+        Status: "STARTED",
       } as any;
 
       const handler = createRunInChildContextHandler(
@@ -313,103 +310,6 @@ describe("RunInChildContext Handler - plugin hooks", () => {
           isReplay: true,
           status: PluginOperationStatus.SUCCEEDED,
         }),
-      );
-    });
-
-    it("should call onOperationEnd with isReplay true for a failed virtual context whose first operation has a record", async () => {
-      mockExecutionContext._stepData[
-        hashId(`${TEST_CONSTANTS.CHILD_CONTEXT_ID}-1`)
-      ] = {
-        Status: "SUCCEEDED",
-      } as any;
-
-      const handler = createRunInChildContextHandler(
-        mockExecutionContext,
-        mockCheckpoint,
-        mockParentContext,
-        createStepId,
-        mockGetLogger,
-        mockCreateChildContext,
-        "parent-123",
-        undefined,
-        mockPlugin,
-      );
-
-      const childFn = vi.fn().mockRejectedValue(new Error("child failed"));
-      await expect(
-        handler(TEST_CONSTANTS.CHILD_CONTEXT_NAME, childFn, {
-          virtualContext: true,
-        }),
-      ).rejects.toThrow("child failed");
-      await flushMicrotasks();
-
-      expect(mockPlugin.onOperationEnd).toHaveBeenCalledWith(
-        expect.objectContaining({
-          isReplay: true,
-          status: PluginOperationStatus.FAILED,
-        }),
-      );
-    });
-
-    it("should use replay for a virtual context whose first operation is a nested virtual context", async () => {
-      mockExecutionContext._stepData[
-        hashId(`${TEST_CONSTANTS.CHILD_CONTEXT_ID}-1-1`)
-      ] = {
-        Status: "SUCCEEDED",
-      } as any;
-
-      const handler = createRunInChildContextHandler(
-        mockExecutionContext,
-        mockCheckpoint,
-        mockParentContext,
-        createStepId,
-        mockGetLogger,
-        mockCreateChildContext,
-        "parent-123",
-        undefined,
-        mockPlugin,
-      );
-
-      const childFn = vi.fn().mockResolvedValue("result");
-      await handler(TEST_CONSTANTS.CHILD_CONTEXT_NAME, childFn, {
-        virtualContext: true,
-      });
-      await flushMicrotasks();
-
-      expect(mockPlugin.onOperationStart).toHaveBeenCalledWith(
-        expect.objectContaining({ isReplay: true }),
-      );
-      expect(mockPlugin.onOperationEnd).toHaveBeenCalledWith(
-        expect.objectContaining({ isReplay: true }),
-      );
-    });
-
-    it("should use the replay hint for a virtual context with no operation", async () => {
-      const handler = createRunInChildContextHandler(
-        mockExecutionContext,
-        mockCheckpoint,
-        mockParentContext,
-        createStepId,
-        mockGetLogger,
-        mockCreateChildContext,
-        "parent-123",
-        undefined,
-        mockPlugin,
-        0,
-        true,
-      );
-
-      const childFn = vi.fn().mockResolvedValue("result");
-      await handler(TEST_CONSTANTS.CHILD_CONTEXT_NAME, childFn, {
-        virtualContext: true,
-      });
-      await flushMicrotasks();
-
-      expect(mockPlugin.onOperationStart).toHaveBeenCalledWith(
-        expect.objectContaining({ isReplay: true }),
-      );
-      expect(mockPlugin.onOperationEnd).toHaveBeenCalledWith(
-        expect.objectContaining({ isReplay: true }),
       );
     });
 

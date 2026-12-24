@@ -220,12 +220,13 @@ describe("Invoke Handler Two-Phase Execution", () => {
       OperationLifecycleState.COMPLETED,
       expect.any(Object),
     );
-    // Replay ends at the await, not at creation.
-    expect(checkAndUpdateReplayMode).not.toHaveBeenCalled();
+    // The invoke ended between invocations, so replay ends at creation. The
+    // await check runs as well, because the update signal lists the invoke.
+    expect(checkAndUpdateReplayMode).toHaveBeenCalledTimes(1);
 
     await invokePromise;
 
-    expect(checkAndUpdateReplayMode).toHaveBeenCalledTimes(1);
+    expect(checkAndUpdateReplayMode).toHaveBeenCalledTimes(2);
     expect(mockCheckpoint.checkpoint).not.toHaveBeenCalled();
   });
 

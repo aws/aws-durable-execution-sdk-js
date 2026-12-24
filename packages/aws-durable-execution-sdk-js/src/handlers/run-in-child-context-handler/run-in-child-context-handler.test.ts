@@ -1053,7 +1053,6 @@ describe("runWithContext Integration", () => {
         durableExecutionMode: DurableExecutionMode.ExecutionMode,
         operationName: "test-child", // operationName (child context name)
         execution: undefined,
-        getDurableExecutionMode: expect.any(Function),
       },
     ]);
   });
@@ -1190,7 +1189,6 @@ describe("runWithContext Integration", () => {
         durableExecutionMode: DurableExecutionMode.ExecutionMode,
         operationName: "test-child-1", // operationName (child context name)
         execution: undefined,
-        getDurableExecutionMode: expect.any(Function),
       },
     ]);
 
@@ -1213,7 +1211,6 @@ describe("runWithContext Integration", () => {
         durableExecutionMode: DurableExecutionMode.ExecutionMode,
         operationName: "test-child-2", // operationName (child context name)
         execution: undefined,
-        getDurableExecutionMode: expect.any(Function),
       },
     ]);
   });

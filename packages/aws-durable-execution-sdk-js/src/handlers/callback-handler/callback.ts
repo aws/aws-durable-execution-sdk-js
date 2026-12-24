@@ -80,19 +80,13 @@ export const createCallback = (
     // Phase 1: Setup and checkpoint
     let isCompleted = false;
 
-    // Replay can end at the await of a callback that ended between
-    // invocations: the previous invocation stopped there. It cannot end at
-    // creation, because the code before the await already ran. When the update
-    // signal does not list this callback, the previous invocation may have
-    // stopped at an earlier unfinished operation. End replay here
-    // unconditionally, as before the next-operation check existed.
+    // Replay can end at the await of a callback that finished between
+    // invocations. The earlier invocation stopped there, so the lines after
+    // it are new. When the update signal does not list the callback, the
+    // creation check already decided.
     const checkReplayAtAwait = (): void => {
-      const isUpdated = context.isOperationUpdatedBetweenInvocation(opInfo.id);
-      checkAndUpdateReplayMode(!isUpdated);
-    };
-    const checkReplayAtCreation = (): void => {
-      if (!context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
-        checkAndUpdateReplayMode();
+      if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
+        checkAndUpdateReplayMode(true);
       }
     };
 
@@ -116,7 +110,7 @@ export const createCallback = (
       // Check if already completed
       if (stepData?.Status === OperationStatus.SUCCEEDED) {
         log("⏭️", "Callback already completed:", { stepId });
-        checkReplayAtCreation();
+        checkAndUpdateReplayMode();
 
         checkpoint.markOperationState(
           stepId,
@@ -153,7 +147,7 @@ export const createCallback = (
         stepData?.Status === OperationStatus.CANCELLED
       ) {
         log("❌", "Callback already failed:", { stepId });
-        checkReplayAtCreation();
+        checkAndUpdateReplayMode();
 
         checkpoint.markOperationState(
           stepId,
