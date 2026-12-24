@@ -207,7 +207,6 @@ export const createStepHandler = <Logger extends DurableLogger>(
           checkpoint.hasFinishedAncestor?.(stepId) ? {} : plugin;
         const operationInfo = toOperationInfo(stepData);
         backfillOperationInfo(operationInfo, opInfo);
-        await hooks.onOperationStart?.({ ...operationInfo, isReplay: true });
         const interruptedAttemptEndInfo = (): AttemptEndInfo => {
           const info = toAttemptEndInfo(
             context.getStepData(stepId),
@@ -221,6 +220,10 @@ export const createStepHandler = <Logger extends DurableLogger>(
         };
 
         if (!retryDecision.shouldRetry) {
+          // Queue FAIL before any hook. checkpoint() drops a checkpoint queued
+          // after an ancestor finished, and an awaited hook gives a sibling time
+          // to finish the ancestor. Once the checkpoint resolves it was queued,
+          // so the hooks below always get their end hook.
           await checkpoint.checkpoint(stepId, {
             Id: stepId,
             ParentId: parentId,
@@ -243,6 +246,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
               },
             },
           );
+          await hooks.onOperationStart?.({ ...operationInfo, isReplay: true });
           const attemptEndInfo = interruptedAttemptEndInfo();
           await hooks.onOperationAttemptEnd?.(attemptEndInfo);
           await hooks.onOperationEnd?.({
@@ -255,6 +259,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
           );
         }
 
+        // Queue RETRY first for the same reason as FAIL above.
         await checkpoint.checkpoint(stepId, {
           Id: stepId,
           ParentId: parentId,
@@ -269,6 +274,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
               : 1,
           },
         });
+        await hooks.onOperationStart?.({ ...operationInfo, isReplay: true });
         await hooks.onOperationAttemptEnd?.(interruptedAttemptEndInfo());
 
         checkpoint.markOperationState(

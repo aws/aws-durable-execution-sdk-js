@@ -16,7 +16,7 @@ import {
   DurableInstrumentationPlugin,
   AttemptEndInfoOutcome,
 } from "../../types/plugin";
-import { OperationStatus } from "../../types/wire";
+import { OperationAction, OperationStatus } from "../../types/wire";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
 
 describe("Step Handler - plugin hooks", () => {
@@ -355,6 +355,95 @@ describe("Step Handler - plugin hooks", () => {
         expect.objectContaining({ outcome: AttemptEndInfoOutcome.FAILED }),
       );
       expect(mockPlugin.onOperationEnd).not.toHaveBeenCalled();
+    });
+
+    // A map with minSuccessful=1 replays while one item holds an AtMostOnce
+    // step left STARTED by a timeout. The sibling completes the map while the
+    // replayed start hook is in flight, which must not drop the FAIL/RETRY the
+    // step queues. checkpoint() drops a checkpoint queued after the ancestor
+    // finished and never settles it.
+    const stepHandlerForReplay = (shouldRetry: boolean) =>
+      createStepHandler(
+        mockContext,
+        mockCheckpoint,
+        mockParentContext,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        undefined,
+        mockPlugin,
+      )("charge", vi.fn(), {
+        semantics: StepSemantics.AtMostOnce,
+        retryStrategy: () =>
+          shouldRetry
+            ? { shouldRetry: true, delay: { seconds: 1 } }
+            : { shouldRetry: false },
+      });
+
+    const replayWhileSiblingFinishes = (
+      shouldRetry: boolean,
+      events: string[],
+    ): void => {
+      let ancestorFinished = false;
+      (mockCheckpoint as any).hasFinishedAncestor = vi.fn(
+        () => ancestorFinished,
+      );
+      (mockCheckpoint.checkpoint as Mock).mockImplementation(
+        (_stepId: string, input: { Action: OperationAction }) => {
+          if (ancestorFinished) {
+            events.push(`${input.Action}:dropped`);
+            return new Promise<void>(() => {});
+          }
+          events.push(input.Action);
+          return Promise.resolve();
+        },
+      );
+      mockPlugin.onOperationStart = vi.fn(async () => {
+        events.push("onOperationStart");
+        ancestorFinished = true;
+        await Promise.resolve();
+      });
+      mockPlugin.onOperationAttemptEnd = vi.fn(async () => {
+        events.push("onOperationAttemptEnd");
+      });
+      mockPlugin.onOperationEnd = vi.fn(async () => {
+        events.push("onOperationEnd");
+      });
+      void stepHandlerForReplay(shouldRetry).catch(() => {});
+    };
+
+    it("queues FAIL before the replay start hook when a sibling finishes during the hook", async () => {
+      interruptedStep();
+      const events: string[] = [];
+      replayWhileSiblingFinishes(false, events);
+
+      await vi.waitFor(() => expect(events).toHaveLength(4));
+
+      expect(events).toEqual([
+        OperationAction.FAIL,
+        "onOperationStart",
+        "onOperationAttemptEnd",
+        "onOperationEnd",
+      ]);
+    });
+
+    it("queues RETRY before the replay start hook when a sibling finishes during the hook", async () => {
+      interruptedStep();
+      (mockCheckpoint.waitForRetryTimer as Mock).mockReturnValue(
+        new Promise(() => {}),
+      );
+      const events: string[] = [];
+      replayWhileSiblingFinishes(true, events);
+
+      await vi.waitFor(() =>
+        expect(mockCheckpoint.waitForRetryTimer).toHaveBeenCalled(),
+      );
+
+      expect(events).toEqual([
+        OperationAction.RETRY,
+        "onOperationStart",
+        "onOperationAttemptEnd",
+      ]);
     });
   });
 
