@@ -22,6 +22,7 @@ import {
   type BatchResult,
 } from "../../types/batch";
 import { BatchResultImpl, createBatchResultSerdes } from "./batch-result";
+import { TerminationReason } from "../../termination-manager/types";
 import { OperationLifecycleState } from "../../types/operation-lifecycle-state";
 import type { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
 
@@ -804,14 +805,21 @@ describe("ConcurrencyController - Replay Mode", () => {
     expect(result.getResults()).toEqual(["r0"]);
   });
 
-  it("falls back when the batch serdes cannot read the payload", async () => {
-    const items = [{ id: "item-0", data: "d0", index: 0 }];
+  it("fails replay when the batch serdes cannot read the recorded result", async () => {
+    // A temporary serdes read failure must fail the invocation with an
+    // invocation error, not quietly re-infer a different result from the
+    // child records.
+    const items = [
+      { id: "item-0", data: "d0", index: 0 },
+      { id: "item-1", data: "d1", index: 1 },
+    ];
     const executor = vi.fn().mockResolvedValue("r0");
     const entityId = "parent-step";
+    const readFailure = new Error("cannot read");
     const throwingSerdes = {
       serialize: async () => "opaque",
       deserialize: async () => {
-        throw new Error("cannot read");
+        throw readFailure;
       },
     };
 
@@ -825,7 +833,7 @@ describe("ConcurrencyController - Replay Mode", () => {
           ContextDetails: { Result: "opaque", ReplayChildren: true },
         };
       }
-      if (id === `${entityId}-1`) {
+      if (id === `${entityId}-1` || id === `${entityId}-2`) {
         return {
           Id: id,
           Type: OperationType.CONTEXT,
@@ -842,19 +850,28 @@ describe("ConcurrencyController - Replay Mode", () => {
       },
     );
 
-    const result = await controller.executeItems(
+    const terminate = vi.fn();
+    (mockExecutionContext as any).terminationManager = { terminate };
+
+    void controller.executeItems(
       items,
       executor,
       mockParentContext,
-      { serdes: throwingSerdes },
+      { serdes: throwingSerdes, completionConfig: { minSuccessful: 1 } },
       DurableExecutionMode.ReplaySucceededContext,
       entityId,
       mockExecutionContext,
     );
 
-    // The item's own record decides, and the reason is re-inferred.
-    expect(result.successCount).toBe(1);
-    expect(result.completionReason).toBe("ALL_COMPLETED");
+    // The SDK's serdes termination ends the invocation with
+    // SerdesFailedError, so Lambda retries. It must not re-infer.
+    await vi.waitFor(() =>
+      expect(terminate).toHaveBeenCalledWith({
+        reason: TerminationReason.SERDES_FAILED,
+        message: expect.stringContaining("cannot read"),
+      }),
+    );
+    expect(executor).not.toHaveBeenCalled();
   });
 
   it("ignores a crafted or malformed itemStatuses value and falls back", async () => {

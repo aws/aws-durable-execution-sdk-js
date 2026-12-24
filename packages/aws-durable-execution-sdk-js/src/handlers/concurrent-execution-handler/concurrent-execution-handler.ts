@@ -32,6 +32,7 @@ import {
   ChildContextError,
   VALID_COMPLETION_REASONS,
 } from "../../errors/durable-error/durable-error";
+import { safeDeserialize } from "../../errors/serdes-errors/serdes-errors";
 import { TerminationManager } from "../../termination-manager/termination-manager";
 import { TerminationReason } from "../../termination-manager/types";
 
@@ -264,6 +265,7 @@ export class ConcurrencyController<Logger extends DurableLogger> {
                 summaryPayload,
                 entityId,
                 executionContext.durableExecutionArn,
+                executionContext.terminationManager,
               );
             // The batch context is not EXECUTING while its replay function
             // runs. Keep it EXECUTING across the async serdes read so the
@@ -456,15 +458,18 @@ export class ConcurrencyController<Logger extends DurableLogger> {
 
   /**
    * Reads the completion reason and per-item markers from a full BatchResult
-   * that the configured batch serdes wrote. Returns undefined when the serdes
-   * cannot read the payload or it holds no non-empty `all` array (for example
-   * a legacy free-form summary), so replay falls back as before.
+   * that the configured batch serdes wrote. A serdes read failure terminates
+   * the invocation with SerdesFailedError, so Lambda retries instead of
+   * re-inferring a different result or failing the execution. Returns undefined
+   * when the payload holds no non-empty `all` array (for example a legacy
+   * free-form summary), so replay falls back as before.
    */
   private async deserializeRecordedResult<R>(
     serdes: Serdes<BatchResult<R>>,
     payload: string,
     entityId: string,
     durableExecutionArn: string,
+    terminationManager: TerminationManager,
   ): Promise<
     | {
         completionReason: CompletionReason | undefined;
@@ -472,16 +477,14 @@ export class ConcurrencyController<Logger extends DurableLogger> {
       }
     | undefined
   > {
-    let value: unknown;
-    try {
-      value = await serdes.deserialize(payload, {
-        entityId,
-        durableExecutionArn,
-      });
-    } catch {
-      log("⚠️", "Could not deserialize batch result for completion reason");
-      return undefined;
-    }
+    const value = await safeDeserialize(
+      serdes,
+      payload,
+      entityId,
+      this.operationName,
+      terminationManager,
+      durableExecutionArn,
+    );
     if (!value || typeof value !== "object") {
       return undefined;
     }

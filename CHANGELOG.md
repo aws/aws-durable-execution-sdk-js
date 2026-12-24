@@ -67,6 +67,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the MicroVM runs, for example a worker that takes more than 10 seconds to listen. Before,
   such a job logged a warning and succeeded.
 
+- **Breaking.** A child context that fails with a `BatchCompletionError` now keeps it as the
+  `cause` on the first run and on replay. Before, the SDK rebuilt it as `StepError`. The operation
+  error that plugins receive changes the same way. This changes what an execution in flight
+  across the upgrade sees:
+  - For a failed `runInChildContext`, the caller still catches `ChildContextError`, but `cause` is
+    now `BatchCompletionError` instead of `StepError`.
+  - In `@aws/durable-execution-sdk-js-extensions`, a `microvmSession` or AgentCore session now
+    reports `BatchCompletionError` instead of wrapping it in `ChildContextError`.
+  - A handler that branches on the error class can run different steps on replay and fail with a
+    non-determinism error. This affects only executions in flight across the upgrade.
+  - To avoid it, finish in-flight executions on the old SDK version before you deploy the new
+    one, or make the handler accept both error classes.
+  - A batch result written by the new SDK and read through `createBatchResultSerdes` gives an item
+    whose child context failed with a `BatchCompletionError` that error as its immediate `cause`.
+    A batch result written by the old SDK keeps the immediate `cause` it saved. In both cases, a
+    `BatchCompletionError` deeper in the cause chain keeps its class. Before, it was a plain
+    `Error` with that name.
+
 ## [3.2.0] - 2026-11-26
 
 ### Deprecated
