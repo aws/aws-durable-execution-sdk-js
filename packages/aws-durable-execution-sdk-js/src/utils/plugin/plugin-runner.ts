@@ -340,6 +340,21 @@ export function createPluginRunner(
     );
   };
 
+  // A plugin property read can throw, for example through a Proxy. Treat that plugin as
+  // having no hook so the diagnostic never fails the invocation.
+  const hasOnOperationChange = plugins.some((plugin, index) => {
+    try {
+      return Boolean(plugin.onOperationChange);
+    } catch (error) {
+      warn(logger, "Ignoring failure in plugin hook.", {
+        plugin: pluginIdentity(plugin, index),
+        hook: "onOperationChange",
+        error: describeThrown(error),
+      });
+      return false;
+    }
+  });
+
   return {
     providePropagationMetadata: (input) =>
       collectPropagationMetadata(plugins, input, logger),
@@ -372,8 +387,13 @@ export function createPluginRunner(
     ): CustomerFnResult => runAsCallback("wrapOperationAttemptFn", info, fn),
     onOperationAttemptEnd: (info: AttemptEndInfo): Promise<void> =>
       fireAndForget("onOperationAttemptEnd", info),
-    onOperationChange: (info: OperationChangeInfo): Promise<void> =>
-      fireAndForget("onOperationChange", info),
+    // Defined only when a plugin has the hook: the checkpoint manager builds a map of every
+    // operation for each call, so a runner that always defines it charges that cost to plugins
+    // that never use it.
+    ...(hasOnOperationChange && {
+      onOperationChange: (info: OperationChangeInfo): Promise<void> =>
+        fireAndForget("onOperationChange", info),
+    }),
     enrichLogContext: (): Record<string, string | number | boolean> => {
       const fields: Record<string, string | number | boolean> = {};
       for (const p of plugins) {

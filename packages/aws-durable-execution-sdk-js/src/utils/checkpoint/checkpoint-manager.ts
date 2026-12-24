@@ -104,6 +104,18 @@ export class CheckpointManager implements Checkpoint {
   // Reverse index: hashed step ID → original operations-map key. Keeps
   // resolveWaitingOperation O(1) instead of hashing every tracked operation.
   private hashedIdIndex = new Map<string, string>();
+  // shouldTerminate runs on every lifecycle change. COMPLETED entries stay in the map for their
+  // metadata, so scanning the map would cost O(N) per change and O(N^2) per invocation. These
+  // track the only states it reads.
+  private executingCount = 0;
+  private waitingOps = new Set<OperationInfo>();
+  // The cached stepData entry as it was when the RETRY request went out. A RETRY response
+  // can omit the step or put it on a later page, leaving the previous attempt's READY
+  // behind. Comparing identity tells that stale entry apart from one the response replaced.
+  private retryWaitBaselines = new WeakMap<
+    OperationInfo,
+    { stepData: Operation | undefined }
+  >();
 
   // Termination check scheduled for the next event-loop turn
   private terminationImmediate: NodeJS.Immediate | null = null;
@@ -561,6 +573,15 @@ export class CheckpointManager implements Checkpoint {
         return;
       }
 
+      // Terminated while this batch was in flight: leave its callers unresolved, as for new
+      // checkpoints. A batch carrying the execution's own terminal update is the exception.
+      if (
+        this.isTerminating &&
+        !batch.some((item) => item.data.Type === OperationType.EXECUTION)
+      ) {
+        return;
+      }
+
       batch.forEach((item) => {
         item.resolve();
       });
@@ -653,6 +674,18 @@ export class CheckpointManager implements Checkpoint {
         Type: u.Type,
       })),
     }));
+
+    // Capture the cache before this RETRY goes out. Its response may omit the step, so
+    // the entry seen at wait time may still describe the previous attempt.
+    for (const item of batch) {
+      if (item.data.Action !== OperationAction.RETRY) continue;
+      const op = this.operations.get(item.stepId);
+      if (op) {
+        this.retryWaitBaselines.set(op, {
+          stepData: this.stepData[hashId(item.stepId)],
+        });
+      }
+    }
 
     const response = await this.storage.checkpoint(checkpointData, this.logger);
 
@@ -777,9 +810,9 @@ export class CheckpointManager implements Checkpoint {
       });
     }
 
-    log("✅", "StepData update completed:", {
+    log("✅", "StepData update completed:", () => ({
       totalStepDataEntries: Object.keys(this.stepData).length,
-    });
+    }));
   }
   private resolveWaitingOperation(hashedStepId: string): void {
     // O(1) lookup via reverse index instead of hashing every tracked operation
@@ -789,6 +822,15 @@ export class CheckpointManager implements Checkpoint {
     }
     const op = this.operations.get(stepId);
     if (op?.resolver) {
+      // PENDING is not a retry result. A stale READY can be replaced by PENDING when
+      // the RETRY response omitted the step and a later refresh supplies it.
+      if (
+        op.state === OperationLifecycleState.RETRY_WAITING &&
+        this.stepData[hashedStepId]?.Status === OperationStatus.PENDING
+      ) {
+        log("⏳", `Retry for ${stepId} is still PENDING`);
+        return;
+      }
       log("✅", `Resolving waiting operation ${stepId} due to status change`);
       op.resolver();
       op.resolver = undefined;
@@ -834,9 +876,12 @@ export class CheckpointManager implements Checkpoint {
       };
       this.operations.set(stepId, op);
       this.hashedIdIndex.set(hashId(stepId), stepId);
+      this.countState(op, 1);
     } else {
       // Update existing operation
+      this.countState(op, -1);
       op.state = state;
+      this.countState(op, 1);
       if (options?.endTimestamp !== undefined) {
         op.endTimestamp = options.endTimestamp;
       }
@@ -854,6 +899,16 @@ export class CheckpointManager implements Checkpoint {
     }
   }
 
+  /** Adds (`1`) or removes (`-1`) the operation's current state from the counters. */
+  private countState(op: OperationInfo, delta: 1 | -1): void {
+    if (op.state === OperationLifecycleState.EXECUTING) {
+      this.executingCount += delta;
+    } else if (isWaitingState(op.state)) {
+      if (delta === 1) this.waitingOps.add(op);
+      else this.waitingOps.delete(op);
+    }
+  }
+
   waitForRetryTimer(stepId: string): Promise<void> {
     const op = this.operations.get(stepId);
     if (!op) {
@@ -866,9 +921,18 @@ export class CheckpointManager implements Checkpoint {
       );
     }
 
-    // Resolve immediately if the step was completed already
+    // Resolve at once if the step already completed. A READY left by the previous
+    // attempt is different: the RETRY response may have omitted this step or put it on a
+    // later page. Only a READY that replaced the pre-RETRY entry belongs to this wait.
     const stepData = this.stepData[hashId(stepId)];
     if (stepData?.Status && TERMINAL_STATUSES.includes(stepData.Status)) {
+      return Promise.resolve();
+    }
+
+    const retryBaseline = this.retryWaitBaselines.get(op);
+    const stepDataIsFresh =
+      retryBaseline === undefined || retryBaseline.stepData !== stepData;
+    if (stepData?.Status === OperationStatus.READY && stepDataIsFresh) {
       return Promise.resolve();
     }
 
@@ -915,7 +979,8 @@ export class CheckpointManager implements Checkpoint {
       return;
     }
 
-    // Transition IDLE_NOT_AWAITED → IDLE_AWAITED
+    // Transition IDLE_NOT_AWAITED → IDLE_AWAITED. Both are waiting states, so the counter
+    // set already contains the operation.
     if (op.state === OperationLifecycleState.IDLE_NOT_AWAITED) {
       op.state = OperationLifecycleState.IDLE_AWAITED;
       log("📍", `Operation marked as awaited: ${stepId}`);
@@ -1028,51 +1093,33 @@ export class CheckpointManager implements Checkpoint {
       return undefined;
     }
 
-    const allOps = Array.from(this.operations.values());
-
     // Rule 4: Can't terminate if any operation is EXECUTING
-    const hasExecuting = allOps.some(
-      (op) => op.state === OperationLifecycleState.EXECUTING,
-    );
-
-    if (hasExecuting) {
+    if (this.executingCount > 0) {
       return undefined;
     }
 
-    // Rule 5: Clean up operations whose ancestors are complete or pending completion
-    for (const op of allOps) {
-      if (
-        op.state === OperationLifecycleState.RETRY_WAITING ||
-        op.state === OperationLifecycleState.IDLE_NOT_AWAITED ||
-        op.state === OperationLifecycleState.IDLE_AWAITED
-      ) {
-        // Use the original stepId from metadata, not the potentially hashed op.stepId
-        const originalStepId = op.metadata.stepId;
-        if (this.hasFinishedAncestor(originalStepId)) {
-          log(
-            "🧹",
-            `Cleaning up operation with completed ancestor: ${originalStepId}`,
-          );
-          this.cleanupOperation(op.stepId);
-          this.operations.delete(op.stepId);
-          this.hashedIdIndex.delete(hashId(op.stepId));
-        }
+    // Rule 5: Clean up waiting operations whose ancestors are complete or pending completion
+    const waitingOps: OperationInfo[] = [];
+    for (const op of this.waitingOps) {
+      // Use the original stepId from metadata, not the potentially hashed op.stepId
+      const originalStepId = op.metadata.stepId;
+      if (this.hasFinishedAncestor(originalStepId)) {
+        log(
+          "🧹",
+          `Cleaning up operation with completed ancestor: ${originalStepId}`,
+        );
+        this.cleanupOperation(op.stepId);
+        this.operations.delete(op.stepId);
+        this.hashedIdIndex.delete(hashId(op.stepId));
+        this.waitingOps.delete(op);
+      } else {
+        waitingOps.push(op);
       }
     }
 
-    // Re-check operations after cleanup
-    const remainingOps = Array.from(this.operations.values());
-
     // Determine if we should terminate
-    const hasWaiting = remainingOps.some(
-      (op) =>
-        op.state === OperationLifecycleState.RETRY_WAITING ||
-        op.state === OperationLifecycleState.IDLE_NOT_AWAITED ||
-        op.state === OperationLifecycleState.IDLE_AWAITED,
-    );
-
-    if (hasWaiting) {
-      return this.determineTerminationReason(remainingOps);
+    if (waitingOps.length > 0) {
+      return this.determineTerminationReason(waitingOps);
     }
 
     return undefined;
@@ -1220,8 +1267,9 @@ export class CheckpointManager implements Checkpoint {
       return;
     }
 
-    // Initialize poll count for this operation (drives the backoff below)
-    op.pollCount ??= 0;
+    // Each wait starts its own poll loop. The same operation record is reused by every retry
+    // of a step, so a count left over from an earlier wait would delay this one.
+    op.pollCount = 0;
 
     op.timer = setTimeout(() => {
       // forceCheckpoint does not reject, so this timer callback does not reject.
@@ -1256,18 +1304,37 @@ export class CheckpointManager implements Checkpoint {
     }
 
     // Get old status before refresh
-    const oldStatus = this.stepData[hashId(stepId)]?.Status;
+    const oldStepData = this.stepData[hashId(stepId)];
+    const oldStatus = oldStepData?.Status;
 
     // Force checkpoint to refresh state from backend
     await this.forceCheckpoint();
 
     // Get new status after refresh
-    const newStatus = this.stepData[hashId(stepId)]?.Status;
+    const newStepData = this.stepData[hashId(stepId)];
+    const newStatus = newStepData?.Status;
 
-    // Check if status changed
-    if (newStatus !== oldStatus) {
-      // Status changed, resolve the waiting promise
-      log("✅", `Status changed for ${stepId}: ${oldStatus} → ${newStatus}`);
+    // A retry wait must not finish while the service still says PENDING. A stale READY
+    // can change to PENDING after the RETRY response omitted the step. The response can
+    // also return a READY that was already cached. Any entry that replaced the pre-RETRY
+    // entry is fresh, even when it arrived before this poll.
+    const isRetryWait = op.state === OperationLifecycleState.RETRY_WAITING;
+    const retryStillPending =
+      isRetryWait && newStatus === OperationStatus.PENDING;
+    const retryBaseline = this.retryWaitBaselines.get(op);
+    const freshReady =
+      isRetryWait &&
+      newStatus === OperationStatus.READY &&
+      (retryBaseline === undefined
+        ? newStepData !== oldStepData
+        : newStepData !== retryBaseline.stepData);
+
+    if (!retryStillPending && (newStatus !== oldStatus || freshReady)) {
+      if (newStatus !== oldStatus) {
+        log("✅", `Status changed for ${stepId}: ${oldStatus} → ${newStatus}`);
+      } else {
+        log("✅", `Received a fresh READY status for ${stepId}`);
+      }
       op.resolver?.();
       op.resolver = undefined;
 
@@ -1296,4 +1363,12 @@ export class CheckpointManager implements Checkpoint {
       }, nextDelay);
     }
   }
+}
+
+function isWaitingState(state: OperationLifecycleState): boolean {
+  return (
+    state === OperationLifecycleState.RETRY_WAITING ||
+    state === OperationLifecycleState.IDLE_NOT_AWAITED ||
+    state === OperationLifecycleState.IDLE_AWAITED
+  );
 }
