@@ -198,8 +198,16 @@ describe("CheckpointManager Termination Behavior", () => {
         checkpointHandler.setTerminating();
       }, 50);
 
-      // Original checkpoint should still complete
-      await expect(checkpointPromise).resolves.toBeUndefined();
+      // The batch is still sent, but its caller is not resumed after the termination.
+      let originalResolved = false;
+      void checkpointPromise.then(() => {
+        originalResolved = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(
+        mockContext.durableExecutionClient.checkpoint as Mock,
+      ).toHaveBeenCalledTimes(1);
+      expect(originalResolved).toBe(false);
 
       // New checkpoints should not resolve
       const newCheckpoint = checkpointHandler.checkpoint("new-step", {
