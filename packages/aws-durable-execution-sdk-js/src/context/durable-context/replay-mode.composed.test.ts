@@ -306,7 +306,7 @@ describe("root logs on replay", () => {
     expect(lines).toEqual(["x", "y"]);
   });
 
-  it("ends replay at the await of a wait that finished between invocations", async () => {
+  it("ends replay at the creation of a wait that finished between invocations", async () => {
     // Invocation 1: the wait was pending, the step ran, "x" was logged, and
     // the invocation stopped at `await wait`. So "y" and "z" are new.
     const lines = await replayRoot(
@@ -333,7 +333,9 @@ describe("root logs on replay", () => {
       ["1"],
     );
 
-    expect(lines).toEqual(["y", "z"]);
+    // The wait finished between invocations, so replay ends at its creation.
+    // "x" repeats; no line is lost.
+    expect(lines).toEqual(["x", "y", "z"]);
   });
 
   it("writes every line when a wait finished inside the earlier invocation", async () => {
@@ -391,7 +393,7 @@ describe("root logs on replay", () => {
       ["1"],
     );
 
-    expect(lines).toEqual(["final: decision received"]);
+    expect(lines).toEqual(["approval requested", "final: decision received"]);
   });
 
   it("writes the line after a wait awaited after a replayed step", async () => {
@@ -417,7 +419,7 @@ describe("root logs on replay", () => {
       ["1"],
     );
 
-    expect(lines).toEqual(["final"]);
+    expect(lines).toEqual(["work done", "final"]);
   });
 });
 
@@ -1756,5 +1758,72 @@ describe("round-2 review regressions", () => {
     // Without the update signal, a STOPPED invoke is treated as unfinished, as
     // on main, so replay ends at creation and no line is lost.
     expect(lines).toEqual(["caught", "A", "B"]);
+  });
+});
+
+describe("round-3 review regressions", () => {
+  it.each([[OperationStatus.TIMED_OUT], [OperationStatus.SUCCEEDED]])(
+    "writes a line after a non-durable await when a listed callback is %s and a later step has a record",
+    async (status) => {
+      const lines = await replayRoot(
+        [
+          op("1", OperationType.CALLBACK, status, {
+            SubType: "Callback",
+            Name: "cb",
+            CallbackDetails: { CallbackId: "cb-1", Result: '"ok"' },
+          }),
+          op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
+            SubType: "Step",
+            Name: "s",
+            StepDetails: { Result: "1" },
+          }),
+        ],
+        async (context) => {
+          const [p] = await context.createCallback<string>("cb");
+          const s = context.step("s", async () => 1);
+          await new Promise((resolve) => setTimeout(resolve, 1));
+          context.logger.info("A");
+          try {
+            await p;
+          } catch {
+            // The outcome does not matter here.
+          }
+          await s;
+          context.logger.info("B");
+        },
+        ["1"],
+      );
+
+      // The callback is listed, so replay ends at its creation. "A" is new.
+      expect(lines).toEqual(["A", "B"]);
+    },
+  );
+
+  it("writes a parent line between a virtual child's creation and its await", async () => {
+    const lines = await replayRoot(
+      [
+        op("1-1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "w",
+        }),
+      ],
+      async (context) => {
+        const child = context.runInChildContext(
+          "v",
+          async (v) => {
+            await v.wait("w", { seconds: 60 });
+          },
+          { virtualContext: true },
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        context.logger.info("A");
+        await child;
+        context.logger.info("B");
+      },
+      ["1-1"],
+    );
+
+    // Replay ends when the virtual child is created, so "A" is written.
+    expect(lines).toEqual(["A", "B"]);
   });
 });

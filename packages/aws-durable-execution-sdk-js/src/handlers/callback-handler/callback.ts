@@ -36,7 +36,7 @@ export const createCallback = (
   context: ExecutionContext,
   checkpoint: Checkpoint,
   createStepId: () => string,
-  checkAndUpdateReplayMode: (forceExecution?: boolean) => void,
+  checkAndUpdateReplayMode: () => void,
   parentId?: string,
 
   getDefaultCallbackDeserializer?: () => AnySerdesDeserializer,
@@ -79,16 +79,6 @@ export const createCallback = (
 
     // Phase 1: Setup and checkpoint
     let isCompleted = false;
-
-    // Replay can end at the await of a callback that finished between
-    // invocations. The earlier invocation stopped there, so the lines after
-    // it are new. When the update signal does not list the callback, the
-    // creation check already decided.
-    const checkReplayAtAwait = (): void => {
-      if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
-        checkAndUpdateReplayMode(true);
-      }
-    };
 
     const phase1Promise = (async (): Promise<void> => {
       log("📞", "Callback phase 1:", { stepId, name });
@@ -257,10 +247,9 @@ export const createCallback = (
               ),
           );
 
-          const resolvedPromise = new DurablePromise(async (): Promise<T> => {
-            checkReplayAtAwait();
-            return deserializedResult as T;
-          });
+          const resolvedPromise = new DurablePromise(
+            async (): Promise<T> => deserializedResult as T,
+          );
 
           return [resolvedPromise, callbackData.CallbackId];
         }
@@ -295,7 +284,6 @@ export const createCallback = (
             : new CallbackExternalError("Callback failed");
 
         const rejectedPromise = new DurablePromise(async (): Promise<T> => {
-          checkReplayAtAwait();
           throw callbackError;
         });
         return [rejectedPromise, callbackData.CallbackId];

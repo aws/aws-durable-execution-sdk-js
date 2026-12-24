@@ -59,7 +59,7 @@ export const createInvokeHandler = (
   checkpoint: Checkpoint,
   createStepId: () => string,
   parentId?: string,
-  checkAndUpdateReplayMode?: (forceExecution?: boolean) => void,
+  checkAndUpdateReplayMode?: () => void,
 
   getDefaultSerdes?: () => AnySerdes,
   plugin: DurableInstrumentationPlugin = {},
@@ -115,16 +115,6 @@ export const createInvokeHandler = (
 
     // Phase 1: Start invoke operation
     let isCompleted = false;
-
-    // Replay can end at the await of an invoke that finished between
-    // invocations. The earlier invocation stopped there, so the lines after
-    // it are new. When the update signal does not list the invoke, the
-    // creation check already decided.
-    const checkReplayAtAwait = (): void => {
-      if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
-        checkAndUpdateReplayMode?.(true);
-      }
-    };
 
     const phase1Promise = (async (): Promise<void> => {
       log("🔗", "Invoke phase 1:", { stepId, name: name || funcId });
@@ -284,7 +274,6 @@ export const createInvokeHandler = (
       await phase1Promise;
 
       if (isCompleted) {
-        checkReplayAtAwait();
         const stepData = context.getStepData(stepId);
 
         if (stepData?.Status === OperationStatus.SUCCEEDED) {

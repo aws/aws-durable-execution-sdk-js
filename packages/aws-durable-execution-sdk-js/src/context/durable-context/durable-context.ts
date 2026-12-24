@@ -108,20 +108,18 @@ const isTerminal = (stepData: Operation | undefined): boolean => {
 };
 
 /**
- * Whether an operation counts as finished for the replay-mode decision.
+ * Whether replay can stay on past this operation's creation.
  *
- * A wait, callback or invoke can also finish between invocations as TIMED_OUT,
- * STOPPED or CANCELLED. Without the update signal, main's rule is safer: treat
- * those records as unfinished so replay ends at creation. A repeated line is
- * acceptable; a lost line is not.
+ * Main's rule: only a SUCCEEDED or FAILED record that finished inside the
+ * earlier invocation keeps replay on. A record listed in UpdatedOperationIds
+ * finished between invocations, so the earlier invocation stopped somewhere
+ * after its creation, possibly before lines it never wrote. Replay ends at
+ * its creation. Lines between creation and the await may repeat; none is lost.
  */
-const isFinishedForReplay = (
-  stepData: Operation,
-  isUpdatedBetweenInvocations: boolean,
-): boolean =>
-  stepData.Status === OperationStatus.SUCCEEDED ||
-  stepData.Status === OperationStatus.FAILED ||
-  (isUpdatedBetweenInvocations && isTerminal(stepData));
+const keepsReplay = (stepData: Operation, isUpdated: boolean): boolean =>
+  !isUpdated &&
+  (stepData.Status === OperationStatus.SUCCEEDED ||
+    stepData.Status === OperationStatus.FAILED);
 
 export const DURABLE_CONTEXT_BRAND = Symbol.for(
   "@aws/durable-execution-sdk-js/durable-context",
@@ -386,23 +384,10 @@ export class DurableContextImpl<Logger extends DurableLogger>
    * explicit-ID call passes its ID as an argument, so the callback does not
    * read shared state. A normal call reads the next counter ID.
    */
-  private replayModeChecker(
-    explicitId: string | undefined,
-  ): (forceExecution?: boolean) => void {
-    return (forceExecution = false): void => {
-      // An operation that finished between invocations can be awaited after
-      // lines that the earlier invocation never wrote. End replay at that
-      // await. Repeating a line is safe; dropping one is not.
-      if (forceExecution) {
-        this.endReplay();
-        return;
-      }
-      if (explicitId === undefined) {
-        this.checkAndUpdateReplayMode();
-      } else {
-        this.checkAndUpdateReplayMode(explicitId);
-      }
-    };
+  private replayModeChecker(explicitId: string | undefined): () => void {
+    return explicitId === undefined
+      ? this.checkAndUpdateReplayMode.bind(this)
+      : () => this.checkAndUpdateReplayMode(explicitId);
   }
 
   /**
@@ -492,8 +477,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
       this._executionContext.isOperationUpdatedBetweenInvocation(
         hashId(pendingStepId),
       );
-    const wasNotFinished =
-      !!stepData && !isFinishedForReplay(stepData, isUpdated);
+    const wasNotFinished = !!stepData && !keepsReplay(stepData, isUpdated);
     return wasInReplayMode && wasNotFinished;
   }
 
@@ -783,21 +767,15 @@ export class DurableContextImpl<Logger extends DurableLogger>
       maybeOptions,
       skipChildOperationsDepth,
     );
-    if (!isVirtualChild) {
-      return childPromise;
+    // A virtual child has no record, so a record of its first operation can
+    // keep this context in replay at its creation. The earlier invocation may
+    // have stopped inside the child or between its creation and its await,
+    // before lines it never wrote. So end replay here at creation. Repeating
+    // a line is safe; dropping one is not.
+    if (isVirtualChild) {
+      this.endReplay();
     }
-    // A virtual child has no record, so its creation cannot end this
-    // context's replay. When it settles, end replay here. The child ran in
-    // execution mode, so a line after it can be new even when a concurrent
-    // branch recorded the next operation. Repeating a line is safe; dropping
-    // one is not.
-    return new DurablePromise(async () => {
-      try {
-        return await childPromise;
-      } finally {
-        this.endReplay();
-      }
-    });
+    return childPromise;
   }
 
   private runChildWithModeManagement<T>(

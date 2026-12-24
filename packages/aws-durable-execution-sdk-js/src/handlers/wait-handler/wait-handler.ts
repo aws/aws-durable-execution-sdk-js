@@ -26,7 +26,7 @@ export const createWaitHandler = (
   checkpoint: Checkpoint,
   createStepId: () => string,
   parentId?: string,
-  checkAndUpdateReplayMode?: (forceExecution?: boolean) => void,
+  checkAndUpdateReplayMode?: () => void,
   plugin: DurableInstrumentationPlugin = {},
 ): {
   (name: string, duration: Duration): DurablePromise<void>;
@@ -56,16 +56,6 @@ export const createWaitHandler = (
     // Phase 1: Start wait operation
     let isCompleted = false;
 
-    // Replay can end at the await of a wait that finished between
-    // invocations. The earlier invocation stopped there, so the lines after
-    // it are new. When the update signal does not list the wait, the creation
-    // check already decided.
-    const checkReplayAtAwait = (): void => {
-      if (context.isOperationUpdatedBetweenInvocation(opInfo.id)) {
-        checkAndUpdateReplayMode?.(true);
-      }
-    };
-
     const phase1Promise = (async (): Promise<void> => {
       log("⏲️", "Wait phase 1:", {
         stepId,
@@ -93,10 +83,6 @@ export const createWaitHandler = (
         stepData?.Status === OperationStatus.CANCELLED
       ) {
         log("⏭️", "Wait already completed:", { stepId });
-
-        // Main's creation check decides whether the lines between creation and
-        // the await ran in the earlier invocation. The await check runs too
-        // when the wait finished between invocations.
         checkAndUpdateReplayMode?.();
 
         // Mark as completed
@@ -180,9 +166,8 @@ export const createWaitHandler = (
       // Wait for phase 1
       await phase1Promise;
 
-      // If already completed in phase 1, skip phase 2.
+      // If already completed in phase 1, skip phase 2
       if (isCompleted) {
-        checkReplayAtAwait();
         return;
       }
 
