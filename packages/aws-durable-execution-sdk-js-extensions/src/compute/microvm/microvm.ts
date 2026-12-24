@@ -13,6 +13,7 @@ import {
   type OperationScope,
   terminate,
   validateBaseConfig,
+  validateHeartbeatTimeout,
   validateJobInput,
   validateRequest,
   validateSuspendAfter,
@@ -88,8 +89,10 @@ import type { MicrovmConfig, MicrovmRunHookPayload } from "./types";
  * A `request` with `suspendAfter` set is invalid, because only a session job
  * can suspend its MicroVM after the job.
  * @throws \{RangeError\} When `timeout` is not between 1 second and 8 hours,
- * `request.retryWindow` is not between 1 second and 10 minutes, or the JSON
- * form of `input` has more than {@link MAX_JOB_INPUT_BYTES} UTF-8 bytes.
+ * `heartbeatTimeout` is set and is not a finite duration of at least 1
+ * second, `request.retryWindow` is not between 1 second and 10 minutes, or
+ * the JSON form of `input` has more than {@link MAX_JOB_INPUT_BYTES} UTF-8
+ * bytes.
  * @throws \{MicrovmLaunchError\} When `RunMicrovm` fails after all retries.
  * An empty `imageIdentifier` or `executionRoleArn` fails this way, because
  * `RunMicrovm` rejects it with `ValidationException`.
@@ -115,6 +118,7 @@ export function microvm<TOutput = unknown, TInput = unknown>(
   let inputJson: string | undefined;
   try {
     timeoutSeconds = validateBaseConfig(name, config);
+    validateHeartbeatTimeout(name, config.heartbeatTimeout);
     if (config.request !== undefined) {
       validateRequest(name, config.request);
     }
