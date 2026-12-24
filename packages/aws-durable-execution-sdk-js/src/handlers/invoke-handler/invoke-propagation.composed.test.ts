@@ -470,7 +470,7 @@ describe("invoke serdes through the public SDK", () => {
       data === undefined ? undefined : JSON.parse(data).wrapped,
   };
 
-  it("sends plain JSON and reads a plain JSON result when the context sets defaultSerdes", async () => {
+  it("uses the context defaultSerdes for invoke payload and result", async () => {
     const service = new InvokeService();
     const result = await service.run(
       async (_: unknown, ctx: DurableContext) => {
@@ -479,7 +479,7 @@ describe("invoke serdes through the public SDK", () => {
       },
     );
     expect(service.starts).toHaveLength(1);
-    expect(service.starts[0].Payload).toBe('{"input":"original"}');
+    expect(service.starts[0].Payload).toBe('{"wrapped":{"input":"original"}}');
     expect(result).toMatchObject({
       Status: "SUCCEEDED",
       Result: '{"input":"original"}',

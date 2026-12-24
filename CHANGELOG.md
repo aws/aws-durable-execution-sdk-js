@@ -67,14 +67,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the MicroVM runs, for example a worker that takes more than 10 seconds to listen. Before,
   such a job logged a warning and succeeded.
 
-- **Breaking.** `context.invoke` no longer uses the `defaultSerdes` set with
-  `configureSerdes`. The invoked function reads its event and writes its result as plain JSON. So
-  invoke now uses JSON for its payload and result unless the call sets `payloadSerdes` or
-  `resultSerdes`. Callbacks already worked this way. Code that relied on `defaultSerdes` for
-  invoke must pass `payloadSerdes` and `resultSerdes` on the call. On replay, a result that an
-  earlier version saved is read with JSON. So a custom default serdes that decoded it, such as a
-  class serdes, no longer applies. Pass `resultSerdes` to keep it.
-
 - **Breaking.** `createClassSerdes` and `createClassSerdesWithDates` return `null`
   when the saved value is `null`, instead of a `new cls()` instance.
   `createClassSerdesWithDates` also converts a nested date path such as

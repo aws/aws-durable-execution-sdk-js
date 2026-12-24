@@ -13,17 +13,10 @@ import {
 import { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
 import { InvokeError } from "../../errors/durable-error/durable-error";
 
-// A fake Serdes. invoke uses the module's defaultSerdes when no per-call
-// serdes is set, so the mock swaps it for this fake. The handler passes it to
-// the real safeSerialize and safeDeserialize, so the tests stub and assert on
-// its methods.
+// A fake Serdes. The handler passes it to the real safeSerialize and
+// safeDeserialize, so the tests stub and assert on its methods.
 let fakeSerdes: { serialize: Mock; deserialize: Mock };
-vi.mock("../../utils/serdes/serdes", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../utils/serdes/serdes")>()),
-  get defaultSerdes() {
-    return fakeSerdes;
-  },
-}));
+const getFakeSerdes = () => fakeSerdes;
 
 describe("InvokeHandler", () => {
   let mockContext: ExecutionContext;
@@ -76,6 +69,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         undefined,
         checkAndUpdateReplayMode,
+        getFakeSerdes,
       );
 
       const result = await invokeHandler("test-function", { test: "data" });
@@ -100,6 +94,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         undefined,
         checkAndUpdateReplayMode,
+        getFakeSerdes,
       );
 
       await expect(
@@ -136,6 +131,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         undefined,
         undefined,
+        getFakeSerdes,
       );
 
       const result = await invokeHandler("test-invoke", "test-function", {
@@ -165,6 +161,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         undefined,
         undefined,
+        getFakeSerdes,
       );
 
       const result = await invokeHandler("test-function", { test: "data" });
@@ -197,6 +194,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         undefined,
         undefined,
+        getFakeSerdes,
       );
 
       await expect(
@@ -241,6 +239,7 @@ describe("InvokeHandler", () => {
           mockCreateStepId,
           undefined,
           undefined,
+          getFakeSerdes,
         );
 
         const caught = await invokeHandler("test-function", {}).catch(
@@ -273,6 +272,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         undefined,
         undefined,
+        getFakeSerdes,
       );
       const caught = await invokeHandler("test-function", {}).catch(
         (e: unknown) => e,
@@ -292,6 +292,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         undefined,
         undefined,
+        getFakeSerdes,
       );
       const caught = await invokeHandler("test-function", {}).catch(
         (e: unknown) => e,
@@ -319,6 +320,7 @@ describe("InvokeHandler", () => {
           mockCreateStepId,
           undefined,
           undefined,
+          getFakeSerdes,
         );
 
         await expect(
@@ -350,6 +352,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         undefined,
         undefined,
+        getFakeSerdes,
       );
 
       const result = await invokeHandler("test-function", { test: "data" });
@@ -389,6 +392,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         undefined,
         undefined,
+        getFakeSerdes,
       );
 
       await invokeHandler("test-function", { test: "data" });
@@ -425,6 +429,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         undefined,
         undefined,
+        getFakeSerdes,
       );
 
       await invokeHandler("test-function", { test: "data" }, { payloadSerdes });
@@ -469,6 +474,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         "parent-123",
         undefined,
+        getFakeSerdes,
       );
 
       const result = await invokeHandler("test-function");
@@ -509,6 +515,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         "parent-123",
         undefined,
+        getFakeSerdes,
       );
 
       const result = await invokeHandler("test-name", "test-function");
@@ -549,6 +556,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         "parent-123",
         undefined,
+        getFakeSerdes,
       );
 
       const result = await invokeHandler("test-function", { test: "data" });
@@ -589,6 +597,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         "parent-123",
         undefined,
+        getFakeSerdes,
       );
 
       const result = await invokeHandler("my-invoke", "test-function", {
@@ -626,6 +635,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         "parent-123",
         undefined,
+        getFakeSerdes,
       );
 
       const result = await invokeHandler(
@@ -666,6 +676,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         "parent-123",
         undefined,
+        getFakeSerdes,
       );
 
       await invokeHandler("test-function", { test: "data" });
@@ -696,6 +707,7 @@ describe("InvokeHandler", () => {
         mockCreateStepId,
         "parent-123",
         undefined,
+        getFakeSerdes,
       );
 
       const config = {

@@ -15,10 +15,7 @@ import {
 import { log } from "../../utils/logger/logger";
 import type { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
 import { completeAfter } from "../../utils/checkpoint/complete-after";
-// invoke does not use the context's defaultSerdes. The invoked function reads
-// its event and writes its result as plain JSON, so the payload and result use
-// JSON unless payloadSerdes or resultSerdes is set, as callbacks do.
-import { defaultSerdes } from "../../utils/serdes/serdes";
+import { defaultSerdes, type AnySerdes } from "../../utils/serdes/serdes";
 import {
   safeSerialize,
   safeDeserialize,
@@ -63,6 +60,7 @@ export const createInvokeHandler = (
   createStepId: () => string,
   parentId?: string,
   checkAndUpdateReplayMode?: () => void,
+  getDefaultSerdes?: () => AnySerdes,
   plugin: DurableInstrumentationPlugin = {},
 ): {
   <I, O>(
@@ -221,7 +219,8 @@ export const createInvokeHandler = (
         );
         try {
           const serializedPayload = await safeSerialize(
-            config?.payloadSerdes || defaultSerdes,
+            config?.payloadSerdes ||
+              (getDefaultSerdes ? getDefaultSerdes() : defaultSerdes),
             input,
             stepId,
             name,
@@ -311,7 +310,8 @@ export const createInvokeHandler = (
           // while the replayed result is deserialized.
           return await completeAfter(checkpoint, stepId, () =>
             safeDeserialize(
-              config?.resultSerdes || defaultSerdes,
+              config?.resultSerdes ||
+                (getDefaultSerdes ? getDefaultSerdes() : defaultSerdes),
               invokeDetails?.Result,
               stepId,
               name,
@@ -345,7 +345,8 @@ export const createInvokeHandler = (
 
           const invokeDetails = stepData.ChainedInvokeDetails;
           return await safeDeserialize(
-            config?.resultSerdes || defaultSerdes,
+            config?.resultSerdes ||
+              (getDefaultSerdes ? getDefaultSerdes() : defaultSerdes),
             invokeDetails?.Result,
             stepId,
             name,
