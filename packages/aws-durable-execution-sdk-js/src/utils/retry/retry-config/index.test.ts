@@ -360,6 +360,77 @@ describe("RetryStrategy", () => {
     });
   });
 
+  describe("explicit undefined config values", () => {
+    const error = new Error("Test error");
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("keeps the default maxAttempts", () => {
+      const strategy = createRetryStrategy({
+        maxAttempts: undefined,
+        jitter: JitterStrategy.NONE,
+      });
+
+      expect(strategy(error, 2).shouldRetry).toBe(true);
+      expect(strategy(error, 3)).toEqual({ shouldRetry: false });
+    });
+
+    it("keeps the default backoffRate", () => {
+      const strategy = createRetryStrategy({
+        initialDelay: { seconds: 2 },
+        backoffRate: undefined,
+        jitter: JitterStrategy.NONE,
+      });
+
+      expect(strategy(error, 2)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 4 },
+      });
+    });
+
+    it("keeps the default jitter", () => {
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      const strategy = createRetryStrategy({
+        initialDelay: { seconds: 10 },
+        jitter: undefined,
+      });
+
+      expect(strategy(error, 1)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 1 },
+      });
+    });
+
+    it("keeps the default initialDelay", () => {
+      const strategy = createRetryStrategy({
+        initialDelay: undefined,
+        jitter: JitterStrategy.NONE,
+      });
+
+      expect(strategy(error, 1)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 5 },
+      });
+    });
+
+    it("keeps the default maxDelay", () => {
+      const strategy = createRetryStrategy({
+        initialDelay: { seconds: 100 },
+        maxDelay: undefined,
+        backoffRate: 4,
+        jitter: JitterStrategy.NONE,
+      });
+
+      // 100 * 4 = 400 seconds, capped at the 300 second default maxDelay.
+      expect(strategy(error, 2)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 300 },
+      });
+    });
+  });
+
   describe("pauseEvery", () => {
     const error = new Error("Test error");
     const pausing = () =>

@@ -16,6 +16,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking.** `ctx.promise.all`, `allSettled`, `any` and `race` now claim
+  their operation ID when they are called, and they checkpoint only their own
+  outcome. `all` and `allSettled` checkpoint a completion marker. `race` and
+  `any` checkpoint an object that names the winner index. The checkpoint no
+  longer holds member values; each member replays through its own checkpoint,
+  so class instances and `BatchResult` methods survive.
+  - Await a combinator where you create it. A combinator created before other
+    operations but awaited later now takes the earlier ID, so an execution in
+    flight during the upgrade can replay with different IDs for the operations
+    between the call and the await, and can fail with
+    `NonDeterministicExecutionError`.
+  - A member that is a plain promise instead of a durable operation is created
+    again on replay. Its value can then differ from the first run. Use durable
+    operations when the value must be stable.
+  - Code that reads `getContextDetails().result` for a combinator sees an
+    object with the winner index for `race` and `any`, or `true` for `all` and
+    `allSettled`.
+  - New combinator checkpoints are written and read as JSON, even when the
+    context sets a custom default serdes. A `race` or `any` checkpoint written
+    by an older SDK holds the winner's value, and the new code reads it back
+    through the context's default serdes. This does not apply to a checkpoint
+    marked `ReplayChildren` (for example by `childOperationsDepth` or a large
+    result): replay re-runs the combinator and ignores the stored value. Drain
+    executions that have such a checkpoint before upgrading.
+  - Downgrading to the previous SDK while executions that ran a combinator are
+    in flight is unsafe. The previous SDK cannot read the new checkpoint
+    shapes. On replay it returns the wrong value (`true` or the
+    winner-index object) or fails with a serdes error. Drain those executions
+    before you roll back.
+  - A `race` or `any` checkpoint that names a winner outside the member list
+    fails the execution with `NonDeterministicExecutionError`.
+
 - **Breaking (experimental).** `@aws/durable-execution-sdk-js-extras` is renamed to
   `@aws/durable-execution-sdk-js-extensions`. Change `from "@aws/durable-execution-sdk-js-extras/..."`
   to `from "@aws/durable-execution-sdk-js-extensions/..."`. The subpaths and the exported names do
