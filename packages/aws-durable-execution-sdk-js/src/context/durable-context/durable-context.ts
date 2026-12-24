@@ -781,6 +781,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
       nameOrFn,
       fnOrOptions,
       maybeOptions,
+      skipChildOperationsDepth,
     );
     if (!isVirtualChild) {
       return childPromise;
@@ -805,6 +806,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
     nameOrFn: string | undefined | ChildFunc<T, Logger>,
     fnOrOptions?: ChildFunc<T, Logger> | ChildConfig<T>,
     maybeOptions?: ChildConfig<T>,
+    skipChildOperationsDepth: boolean = false,
   ): DurablePromise<T> {
     return this.withDurableModeManagement(
       () => {

@@ -2,6 +2,7 @@ import {
   type CheckpointDurableExecutionRequest,
   type OperationUpdate,
   type Operation,
+  OperationStatus,
   OperationType,
   OperationAction,
 } from "../../types/wire";
