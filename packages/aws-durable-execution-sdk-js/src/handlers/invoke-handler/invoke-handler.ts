@@ -204,60 +204,74 @@ export const createInvokeHandler = (
 
       // Start invoke if not already started
       if (!stepData) {
+        const operationMetadata = {
+          stepId,
+          name,
+          type: OperationType.CHAINED_INVOKE,
+          subType: OperationSubType.CHAINED_INVOKE,
+          parentId,
+        };
         // The invoke counts as EXECUTING while its payload is serialized and
         // START is sent, as a step does. Otherwise an async payload serdes
         // lets the invocation suspend before START is queued.
         checkpoint.markOperationState(
           stepId,
           OperationLifecycleState.EXECUTING,
-          {
-            metadata: {
-              stepId,
-              name,
-              type: OperationType.CHAINED_INVOKE,
-              subType: OperationSubType.CHAINED_INVOKE,
-              parentId,
+          { metadata: operationMetadata },
+        );
+        try {
+          const serializedPayload = await safeSerialize(
+            config?.payloadSerdes || defaultSerdes,
+            input,
+            stepId,
+            name,
+            context.terminationManager,
+            context.durableExecutionArn,
+          );
+
+          // Collect only for a new START. A persisted START keeps its original
+          // propagation context on replay; an uncommitted attempt may recompute.
+          const metadata = plugin.providePropagationMetadata?.({
+            executionArn: context.durableExecutionArn,
+            operationId: opInfo.id,
+            parentOperationId: opInfo.parentId,
+            targetFunctionName: funcId,
+          });
+
+          await checkpoint.checkpoint(stepId, {
+            Id: stepId,
+            ParentId: parentId,
+            Action: OperationAction.START,
+            SubType: OperationSubType.CHAINED_INVOKE,
+            Type: OperationType.CHAINED_INVOKE,
+            Name: name,
+            Payload: serializedPayload,
+            ChainedInvokeOptions: {
+              FunctionName: funcId,
+              ...(config?.tenantId && { TenantId: config.tenantId }),
+              ...(metadata?.xAmznTraceId !== undefined && {
+                XAmznTraceId: metadata.xAmznTraceId,
+              }),
             },
-          },
-        );
-        const serializedPayload = await safeSerialize(
-          config?.payloadSerdes || defaultSerdes,
-          input,
-          stepId,
-          name,
-          context.terminationManager,
-          context.durableExecutionArn,
-        );
-
-        // Collect only for a new START. A persisted START keeps its original
-        // propagation context on replay; an uncommitted attempt may recompute.
-        const metadata = plugin.providePropagationMetadata?.({
-          executionArn: context.durableExecutionArn,
-          operationId: opInfo.id,
-          parentOperationId: opInfo.parentId,
-          targetFunctionName: funcId,
-        });
-
-        await checkpoint.checkpoint(stepId, {
-          Id: stepId,
-          ParentId: parentId,
-          Action: OperationAction.START,
-          SubType: OperationSubType.CHAINED_INVOKE,
-          Type: OperationType.CHAINED_INVOKE,
-          Name: name,
-          Payload: serializedPayload,
-          ChainedInvokeOptions: {
-            FunctionName: funcId,
-            ...(config?.tenantId && { TenantId: config.tenantId }),
-            ...(metadata?.xAmznTraceId !== undefined && {
-              XAmznTraceId: metadata.xAmznTraceId,
-            }),
-          },
-        });
-        stepData = context.getStepData(stepId);
-        const operationInfo = toOperationInfo(stepData);
-        backfillOperationInfo(operationInfo, opInfo);
-        await plugin.onOperationStart?.({ ...operationInfo, isReplay: false });
+          });
+          stepData = context.getStepData(stepId);
+          const operationInfo = toOperationInfo(stepData);
+          backfillOperationInfo(operationInfo, opInfo);
+          await plugin.onOperationStart?.({
+            ...operationInfo,
+            isReplay: false,
+          });
+        } catch (error) {
+          // A failed START must not leave the invoke EXECUTING. The caller
+          // catches this error, and rule 4 would block every suspension for
+          // the rest of the invocation while the invoke stays EXECUTING.
+          checkpoint.markOperationState(
+            stepId,
+            OperationLifecycleState.COMPLETED,
+            { metadata: operationMetadata },
+          );
+          throw error;
+        }
       } else {
         const operationInfo = toOperationInfo(stepData);
         backfillOperationInfo(operationInfo, opInfo);
