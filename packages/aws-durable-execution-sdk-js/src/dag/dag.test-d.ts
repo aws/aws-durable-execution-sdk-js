@@ -140,9 +140,10 @@ expectTypeOf<
 declare const result: DagResult<{
   typedFetch: TaskHandle<"fetch", number>;
 }>;
-expectTypeOf(result.tasks.typedFetch?.result).toEqualTypeOf<
+expectTypeOf(result.tasks.typedFetch.result).toEqualTypeOf<
   number | undefined
 >();
+expectTypeOf(result.tasks.typedFetch.status).toEqualTypeOf<TaskStatus>();
 expectTypeOf(result.tasks.other?.result).toEqualTypeOf<unknown>();
 
 // A separately typed registration callback may return `void` or

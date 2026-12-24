@@ -208,7 +208,7 @@ export interface DagResult<
   THandles extends Record<string, AnyTaskHandle> = Record<never, never>,
 > {
   readonly tasks: {
-    readonly [TName in keyof THandles]?: TaskExecution<
+    readonly [TName in keyof THandles]: TaskExecution<
       ResultOf<THandles[TName]>
     >;
   } & Readonly<Record<string, TaskExecution<unknown> | undefined>>;
