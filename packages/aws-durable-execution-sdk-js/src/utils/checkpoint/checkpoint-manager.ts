@@ -900,13 +900,14 @@ export class CheckpointManager implements Checkpoint {
     // re-check; an unawaited invoke or wait must not suspend user code.
     const heldBackByExecuting =
       wasExecuting &&
-      Array.from(this.operations.values()).some(
+      // waitingOps is the set countState keeps, so this does not walk every
+      // operation. Rule 5 is about to delete entries whose ancestor finished.
+      // They must not trigger the re-check that an unawaited invoke then
+      // turns into a suspension.
+      Array.from(this.waitingOps).some(
         (other) =>
           (other.state === OperationLifecycleState.IDLE_AWAITED ||
             other.state === OperationLifecycleState.RETRY_WAITING) &&
-          // Rule 5 is about to delete operations whose ancestor finished.
-          // They must not trigger the re-check that an unawaited invoke then
-          // turns into a suspension.
           !this.hasFinishedAncestor(other.metadata.stepId),
       );
     if (
