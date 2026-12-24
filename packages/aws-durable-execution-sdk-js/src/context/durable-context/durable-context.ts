@@ -92,8 +92,8 @@ export interface DurableExecution {
  * only SUCCEEDED and FAILED count as finished, and a record with any other
  * status is parked.
  */
-const isTerminal = (stepData: Operation | undefined): boolean => {
-  if (stepData?.Status === undefined) return false;
+const isTerminal = (stepData: Operation): boolean => {
+  if (stepData.Status === undefined) return false;
   if (
     stepData.Status === OperationStatus.SUCCEEDED ||
     stepData.Status === OperationStatus.FAILED
@@ -279,8 +279,6 @@ export class DurableContextImpl<Logger extends DurableLogger>
       return true;
     }
 
-    // This context's own mode changes when its replay ends. The mode that
-    // the active context recorded when it started does not.
     if (activeContext.contextId === "root") {
       return this.durableExecutionMode === DurableExecutionMode.ExecutionMode;
     }
@@ -760,34 +758,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
       maybeOptions,
     );
     const isVirtualChild = childOptions?.virtualContext === true;
-    const childPromise = this.runChildWithModeManagement<T>(
-      explicitId,
-      isVirtualChild,
-      nameOrFn,
-      fnOrOptions,
-      maybeOptions,
-      skipChildOperationsDepth,
-    );
-    // A virtual child has no record, so a record of its first operation can
-    // keep this context in replay at its creation. The earlier invocation may
-    // have stopped inside the child or between its creation and its await,
-    // before lines it never wrote. So end replay here at creation. Repeating
-    // a line is safe; dropping one is not.
-    if (isVirtualChild) {
-      this.endReplay();
-    }
-    return childPromise;
-  }
-
-  private runChildWithModeManagement<T>(
-    explicitId: string | undefined,
-    isVirtualChild: boolean,
-    nameOrFn: string | undefined | ChildFunc<T, Logger>,
-    fnOrOptions?: ChildFunc<T, Logger> | ChildConfig<T>,
-    maybeOptions?: ChildConfig<T>,
-    skipChildOperationsDepth: boolean = false,
-  ): DurablePromise<T> {
-    return this.withDurableModeManagement(
+    const childPromise = this.withDurableModeManagement(
       () => {
         // Budget handed to the child context we're about to run: one level less
         // than ours (Infinity stays Infinity, and it never goes below 0). This
@@ -863,6 +834,15 @@ export class DurableContextImpl<Logger extends DurableLogger>
       explicitId,
       isVirtualChild,
     );
+    // A virtual child has no record, so a record of its first operation can
+    // keep this context in replay at its creation. The earlier invocation may
+    // have stopped inside the child or between its creation and its await,
+    // before lines it never wrote. So end replay here at creation. Repeating
+    // a line is safe; dropping one is not.
+    if (isVirtualChild) {
+      this.endReplay();
+    }
+    return childPromise;
   }
 
   wait(

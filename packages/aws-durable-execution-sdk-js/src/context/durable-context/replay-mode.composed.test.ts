@@ -83,6 +83,22 @@ const settleOrPending = async (promise: Promise<unknown>): Promise<string> =>
   ]);
 
 describe("replay of a succeeded context that replays its children", () => {
+  it("replays a cancelled wait instead of waiting forever", async () => {
+    const { context } = createTestDurableContext({
+      durableExecutionMode: DurableExecutionMode.ReplaySucceededContext,
+      existingOperations: [
+        op("1", OperationType.WAIT, OperationStatus.CANCELLED, {
+          SubType: "Wait",
+          Name: "hold",
+        }),
+      ] as never,
+    });
+
+    expect(await settleOrPending(context.wait("hold", { seconds: 1 }))).toBe(
+      "resolved",
+    );
+  });
+
   it("replays a timed-out callback instead of waiting forever", async () => {
     const { context } = createTestDurableContext({
       durableExecutionMode: DurableExecutionMode.ReplaySucceededContext,
