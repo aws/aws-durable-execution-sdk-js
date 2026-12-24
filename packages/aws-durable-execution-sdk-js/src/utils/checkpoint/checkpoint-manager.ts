@@ -857,8 +857,12 @@ export class CheckpointManager implements Checkpoint {
       wasExecuting &&
       Array.from(this.operations.values()).some(
         (other) =>
-          other.state === OperationLifecycleState.IDLE_AWAITED ||
-          other.state === OperationLifecycleState.RETRY_WAITING,
+          (other.state === OperationLifecycleState.IDLE_AWAITED ||
+            other.state === OperationLifecycleState.RETRY_WAITING) &&
+          // Rule 5 is about to delete operations whose ancestor finished.
+          // They must not trigger the re-check that an unawaited invoke then
+          // turns into a suspension.
+          !this.hasFinishedAncestor(other.metadata.stepId),
       );
     if (
       state !== OperationLifecycleState.IDLE_NOT_AWAITED ||

@@ -159,6 +159,52 @@ describe("invoke START propagation through the public SDK", () => {
     expect(result).toMatchObject({ Status: "SUCCEEDED", Result: '"done"' });
   });
 
+  it("does not suspend for an unawaited invoke after an early-complete map", async () => {
+    const service = new InvokeService();
+    // The callee is still running when the handler returns.
+    service.pending = true;
+    let releaseInvoke: () => void = () => {};
+    const invokeGate = new Promise<void>((resolve) => {
+      releaseInvoke = resolve;
+    });
+    const gatedSerdes = {
+      serialize: async (value: unknown) => {
+        await invokeGate;
+        return value === undefined ? undefined : JSON.stringify(value);
+      },
+      deserialize: async (data: string | undefined) =>
+        data === undefined ? undefined : JSON.parse(data),
+    };
+
+    const result = await service.run(async (_event, ctx) => {
+      void ctx.invoke(
+        "call",
+        "callee:1",
+        { input: "original" },
+        { payloadSerdes: gatedSerdes },
+      );
+      await ctx.map(
+        "m",
+        [1, 2],
+        async (child, item) => {
+          if (item === 1) {
+            return child.step("fast", async () => "fast");
+          }
+          await child.wait("slow-wait", { seconds: 60 });
+          return "slow";
+        },
+        { completionConfig: { minSuccessful: 1 } },
+      );
+      // The map finished first. Let the unawaited invoke leave EXECUTING while
+      // user code runs, then keep running for a while.
+      releaseInvoke();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return "done";
+    });
+
+    expect(result).toMatchObject({ Status: "SUCCEEDED", Result: '"done"' });
+  });
+
   it("collects the stable identity before serializing the START and preserves the request", async () => {
     const service = new InvokeService();
     const provide = vi.fn((_input: PropagationInput) => ({
