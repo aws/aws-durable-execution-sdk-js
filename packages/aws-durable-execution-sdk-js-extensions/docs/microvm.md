@@ -67,7 +67,7 @@ vm.invoke<TOutput, TInput>(context, name, input, options: MicrovmInvokeOptions);
 | Option | Required | Default | Meaning |
 |---|---|---|---|
 | `timeout` | Yes | None | Maximum time to wait for the result, from 1 second to 8 hours. |
-| `heartbeatTimeout` | No | No heartbeat timeout | Maximum time between heartbeats. The first period starts before launch, so it must cover launch, retries, and boot. |
+| `heartbeatTimeout` | No | No heartbeat timeout | Maximum time between heartbeats. The first period starts before launch, so it must cover launch, retries, and boot. At least 1 second; a shorter or non-finite value throws `RangeError`. |
 | `request` | No | Automatic delivery | HTTP delivery settings. The operation selects `run` hook or HTTP delivery from the input size and `request.path`. |
 
 `request` is a `MicrovmRequestConfig`:
@@ -96,7 +96,7 @@ Each `vm.invoke` takes the `MicrovmRequestConfig` options plus:
 | Option | Required | Default | Meaning |
 |---|---|---|---|
 | `timeout` | Yes | None | Maximum time to wait for this job, at most 8 hours. It starts before delivery and includes a resume. |
-| `heartbeatTimeout` | No | No heartbeat timeout | Maximum time between heartbeats for this job. Set it on every job. |
+| `heartbeatTimeout` | No | No heartbeat timeout | Maximum time between heartbeats for this job. Set it on every job. At least 1 second; a shorter or non-finite value throws `RangeError`. |
 | `suspendAfter` | No | `false` | Whether the durable function suspends the MicroVM after this job's result arrives. Use it only on the job before a long wait. |
 
 ### Examples

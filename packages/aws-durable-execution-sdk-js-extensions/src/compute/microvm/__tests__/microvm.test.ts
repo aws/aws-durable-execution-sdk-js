@@ -353,7 +353,9 @@ describe("microvm", () => {
 
       expect(execution.getStatus()).toBe("FAILED");
       expect(execution.getError()?.errorMessage).toContain(
-        `MicroVM "build": ${field} must be between 1 second and 28800 seconds`,
+        field === "timeout"
+          ? 'MicroVM "build": timeout must be between 1 second and 28800 seconds'
+          : 'MicroVM "build": heartbeatTimeout must be at least 1 second',
       );
       expect(execution.getOperations()).toHaveLength(0);
       expect(client.runInputs).toHaveLength(0);
@@ -385,6 +387,41 @@ describe("microvm", () => {
     expect(client.runInputs[0].maximumDurationInSeconds).toBe(1_801 + 300);
     expect(client.payload().job?.heartbeatTimeoutSeconds).toBe(2);
   });
+
+  it.each<[string, MicrovmConfig["timeout"], MicrovmConfig["timeout"], number]>(
+    [
+      ["of exactly 1 second", { seconds: 1 }, { seconds: 1 }, 1],
+      ["over 8 hours", { minutes: 30 }, { hours: 9 }, 32_400],
+    ],
+  )(
+    "accepts a heartbeatTimeout %s",
+    async (_label, timeout, heartbeatTimeout, heartbeatSeconds) => {
+      const client = new FakeMicrovmsClient();
+      const handler = withDurableExecution(
+        async (event: { repo: string }, context: DurableContext) =>
+          microvm(context, "build", event, {
+            ...baseConfig(client),
+            timeout: timeout!,
+            heartbeatTimeout,
+          }),
+      );
+      const runner = new LocalDurableTestRunner({ handlerFunction: handler });
+
+      const executionPromise = runner.run({ payload: { repo: "org/app" } });
+      const callback = runner.getOperation("build.callback");
+      await callback.waitForData(WaitingOperationStatus.STARTED);
+      await runner
+        .getOperation("build.launch")
+        .waitForData(WaitingOperationStatus.COMPLETED);
+      await callback.sendCallbackSuccess(JSON.stringify({ passed: true }));
+      const execution = await executionPromise;
+
+      expect(execution.getStatus()).toBe("SUCCEEDED");
+      expect(client.payload().job?.heartbeatTimeoutSeconds).toBe(
+        heartbeatSeconds,
+      );
+    },
+  );
 
   it.each<[string, unknown]>([
     ["undefined", undefined],

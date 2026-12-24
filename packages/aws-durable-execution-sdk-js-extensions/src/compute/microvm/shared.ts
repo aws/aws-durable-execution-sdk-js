@@ -447,14 +447,21 @@ export function validateTimeout(
 /**
  * The worker refuses a heartbeat timeout under 1 second, but only after the
  * job's callback exists. So the operation checks it before any durable
- * operation. No heartbeat timeout is allowed.
+ * operation. No heartbeat timeout is allowed. A heartbeat timeout has no
+ * upper limit, because `timeout` already ends the job.
  */
 export function validateHeartbeatTimeout(
   name: string,
   heartbeatTimeout: Duration | undefined,
 ): void {
-  if (heartbeatTimeout !== undefined) {
-    validateTimeout(name, "heartbeatTimeout", heartbeatTimeout);
+  if (heartbeatTimeout === undefined) {
+    return;
+  }
+  const seconds = exactSeconds(heartbeatTimeout);
+  if (!Number.isFinite(seconds) || seconds < 1) {
+    throw new RangeError(
+      `MicroVM "${name}": heartbeatTimeout must be at least 1 second. Got ${seconds} seconds.`,
+    );
   }
 }
 

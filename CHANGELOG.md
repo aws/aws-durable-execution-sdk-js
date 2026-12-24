@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (experimental).** `microvm`, `microvmSession` and `vm.invoke` in
+  `@aws/durable-execution-sdk-js-extensions` now check the exact duration of `timeout`, and they
+  check `heartbeatTimeout`. These values now throw a `RangeError` before any durable operation:
+  - A `timeout` under 1 second, for example `{ seconds: 0.5 }`. Before, it was rounded up to 1
+    second.
+  - A `heartbeatTimeout` of `microvm` or `vm.invoke` that is under 1 second, `NaN` or infinite.
+
+  An execution in flight that uses such a value fails when it replays on the new code.
+
 - **Breaking (experimental).** `@aws/durable-execution-sdk-js-extras` is renamed to
   `@aws/durable-execution-sdk-js-extensions`. Change `from "@aws/durable-execution-sdk-js-extras/..."`
   to `from "@aws/durable-execution-sdk-js-extensions/..."`. The subpaths and the exported names do
