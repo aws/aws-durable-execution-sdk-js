@@ -76,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by an earlier version can deserialize to a different value after the upgrade.
   If the code branches on that value, replay can take a different path.
 
+- `buildPreview` now reads values the way `JSON.stringify` does: it applies
+  `toJSON` and includes the result. A `Date` or another value whose `toJSON`
+  returns a primitive now appears in the preview where it was omitted before.
+  Review the `exclude` and `mask` lists of `INCLUDE_ALL` previews so these fields
+  do not reach checkpoint state.
+
 ## [3.2.0] - 2026-11-26
 
 ### Deprecated
