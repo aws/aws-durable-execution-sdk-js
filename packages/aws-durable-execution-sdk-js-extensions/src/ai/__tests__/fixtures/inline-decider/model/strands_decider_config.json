@@ -1,0 +1,8 @@
+{
+  "contract_version": "1.0.0",
+  "prompt_revision": "08f91a1e96655a08a782e462254ca4a3b87976ac",
+  "head_type": "pointer",
+  "onnx_file": "pointer-fp32.onnx",
+  "max_length": 2048,
+  "ordinal_smoothing": 0.1
+}

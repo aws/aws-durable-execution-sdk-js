@@ -28,6 +28,7 @@ The package needs `@aws/durable-execution-sdk-js` 2.6.0 or later. Install the op
 | AgentCore Runtime | `@aws-sdk/client-bedrock-agentcore` | `bedrock-agentcore:InvokeAgentRuntime` and `bedrock-agentcore:StopRuntimeSession`. See the [AgentCore permissions](docs/agentcore.md#permissions). |
 | `llm()` with `bedrockTransport()` | `@aws-sdk/client-bedrock-runtime` | `bedrock:InvokeModel`, and `bedrock:ApplyGuardrail` with a guardrail. See the [AI permissions](docs/ai.md#permissions). |
 | `decider()` with an AWS transport | `@aws-sdk/client-sagemaker-runtime`, `@aws-sdk/client-lambda`, or `@aws-sdk/client-bedrock-agentcore` | The permission of the transport that you use. See the [`decider()` hosts](docs/ai.md#decider). |
+| `decider()` with `inlineTransport()` | `onnxruntime-node`, `tokenizers` | None. The model runs in the function. See [bundling](docs/ai.md#bundling-for-lambda). |
 
 The code in a MicroVM or an agent runtime uses [`@aws/durable-execution-sdk-js-compute-worker`](../aws-durable-execution-sdk-js-compute-worker). Install it in that image or deployment package.
 
@@ -143,7 +144,7 @@ export const handler = withDurableExecution(async (ticket, context) => {
 });
 ```
 
-The decision model can run on any HTTP server, SageMaker, Lambda, or AgentCore Runtime. `llm()` uses Amazon Bedrock by default and accepts a custom transport for any other model host.
+The decision model can run on any HTTP server, SageMaker, Lambda, AgentCore Runtime, or in the function itself through `inlineTransport({ modelDir })`. `llm()` uses Amazon Bedrock by default and accepts a custom transport for any other model host.
 
 The [AI operations guide](docs/ai.md) covers every operation, host, config option, transport, limit, error, permission, and testing approach.
 

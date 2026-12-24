@@ -180,7 +180,17 @@ export interface SendJobOptions {
    */
   remainingTimeMs?: () => number | undefined;
   log: (message: string, data: Record<string, unknown>) => void;
-  sleep?: (ms: number) => Promise<void>;
+  /**
+   * Waits `ms` milliseconds, and rejects with the reason of `options.signal`
+   * when it aborts. The default does both.
+   */
+  sleep?: (ms: number, options?: { signal?: AbortSignal }) => Promise<void>;
+  /**
+   * The signal of the step that runs the call. When it aborts, the step's
+   * result is no longer used. So the in-flight request and the backoff stop,
+   * and the call throws the signal's reason, with no further request.
+   */
+  signal?: AbortSignal;
   /**
    * Checks the MicroVM state once. It throws for a MicroVM that has ended,
    * and returns the current endpoint.
@@ -277,10 +287,7 @@ export interface SendJobOptions {
  */
 export async function sendJob(options: SendJobOptions): Promise<number> {
   assertTimeToDeliver(options.remainingTimeMs);
-  const sleep =
-    options.sleep ??
-    ((ms: number): Promise<void> =>
-      new Promise((resolve) => setTimeout(resolve, ms)));
+  const sleep = options.sleep ?? abortableSleep;
   const started = Date.now();
   const deadline = (): number => {
     const byWindow = started + options.retryWindowMs;
@@ -302,6 +309,7 @@ export async function sendJob(options: SendJobOptions): Promise<number> {
       (sendOptions) => createAuthToken(options, sendOptions),
       reserveStartsAt(options.remainingTimeMs),
       unavailable,
+      options.signal,
     );
 
   let endpoint = options.endpoint;
@@ -312,6 +320,7 @@ export async function sendJob(options: SendJobOptions): Promise<number> {
   let lastStateCheck: number | undefined;
 
   for (attempt = 1; ; attempt++) {
+    options.signal?.throwIfAborted();
     // The request must end before the reserve, like every call in the tier.
     const timeoutMs = callBudgetMs(
       reserveStartsAt(options.remainingTimeMs),
@@ -334,7 +343,9 @@ export async function sendJob(options: SendJobOptions): Promise<number> {
         },
         body: options.body,
         redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: options.signal
+          ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs),
       });
       status = response.status;
       hasLocation = Boolean(response.headers.get("location"));
@@ -347,6 +358,10 @@ export async function sendJob(options: SendJobOptions): Promise<number> {
     } catch (error) {
       lastFailure = `${(error as Error).name}: ${(error as Error).message}`;
     }
+
+    // An aborted request is not a failure of the endpoint. So it ends the
+    // call before the checks below, and before any state check or backoff.
+    options.signal?.throwIfAborted();
 
     if (status !== undefined && followed) {
       // A custom fetch that does not pass `redirect` on followed a redirect.
@@ -427,9 +442,31 @@ export async function sendJob(options: SendJobOptions): Promise<number> {
       throw unavailable();
     }
     options.log("job not accepted yet", { attempt, failure: lastFailure });
-    await sleep(delay);
+    await sleep(delay, { signal: options.signal });
     delay = Math.min(delay * 2, MAX_DELAY_MS);
   }
+}
+
+/** Waits `ms` milliseconds. Rejects with the reason of `signal` when it aborts. */
+function abortableSleep(
+  ms: number,
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /**

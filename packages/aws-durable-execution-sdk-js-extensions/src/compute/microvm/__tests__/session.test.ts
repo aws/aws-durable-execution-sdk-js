@@ -339,6 +339,53 @@ describe("microvmSession", () => {
     expect(client.terminateInputs).toEqual([{ microvmIdentifier: "mvm-1" }]);
   });
 
+  it("accepts an invoke job name of 247 characters", async () => {
+    const client = new FakeMicrovmsClient();
+    const endpoint = new FakeEndpoint();
+    const jobName = "b".repeat(247);
+    const runner = runnerFor(client, endpoint, async (vm, ctx) =>
+      vm.invoke(ctx, jobName, null, job("/job")),
+    );
+
+    const executionPromise = runner.run({ payload: {} });
+    await complete(runner, jobName, { result: "built" });
+    const execution = await executionPromise;
+
+    expect(execution.getStatus()).toBe("SUCCEEDED");
+    expect(execution.getResult()).toBe("built");
+  });
+
+  it("rejects an invoke job name of 248 characters before any job durable operation", async () => {
+    const client = new FakeMicrovmsClient();
+    const endpoint = new FakeEndpoint();
+    const jobName = "b".repeat(248);
+    const runner = runnerFor(client, endpoint, async (vm, ctx) => {
+      try {
+        await vm.invoke(ctx, jobName, null, job("/job"));
+        return "unexpected";
+      } catch (error) {
+        return {
+          typeError: error instanceof TypeError,
+          message: (error as Error).message,
+        };
+      }
+    });
+
+    const execution = await runner.run({ payload: {} });
+
+    expect(execution.getResult()).toEqual({
+      typeError: true,
+      message: expect.stringContaining("at most 247 characters"),
+    });
+    const operationNames = execution
+      .getOperations()
+      .map((operation) => operation.getName());
+    expect(operationNames.some((name) => (name ?? "").includes(jobName))).toBe(
+      false,
+    );
+    expect(endpoint.requests).toHaveLength(0);
+  });
+
   it("lets the handler catch a failed job and continue on the same MicroVM", async () => {
     const client = new FakeMicrovmsClient();
     const endpoint = new FakeEndpoint();

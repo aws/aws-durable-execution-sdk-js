@@ -62,8 +62,8 @@ export interface DeciderRequest {
 
 /**
  * Sends one request to a decision model and returns its JSON reply.
- * `agentCoreTransport`, `sageMakerTransport`, and `lambdaTransport` return
- * one. Write your own to reach a model another way.
+ * `agentCoreTransport`, `sageMakerTransport`, `lambdaTransport`, and
+ * `inlineTransport` return one. Write your own to reach a model another way.
  *
  * @remarks
  * `abortSignal` is the step's `signal`, when the core SDK provides one. The
@@ -142,6 +142,22 @@ export interface LambdaConfig {
 }
 
 /**
+ * A Strands Decider that runs in this process, from a local model folder.
+ *
+ * @public
+ *
+ * @experimental This interface is experimental and may be changed or removed in future releases.
+ */
+export interface InlineConfig {
+  /**
+   * The model folder. It holds `strands_decider_config.json`,
+   * `tokenizer.json`, `calibration.json`, and the ONNX file that
+   * `strands_decider_config.json` names.
+   */
+  modelDir: string;
+}
+
+/**
  * The configuration of {@link decider}.
  *
  * @public
@@ -165,8 +181,9 @@ export interface DeciderConfig {
   model?: string;
   /**
    * The function that sends the request, such as one that
-   * `agentCoreTransport`, `sageMakerTransport`, or `lambdaTransport` returns.
-   * When it is set, `endpoint` and `headers` are not used.
+   * `agentCoreTransport`, `sageMakerTransport`, `lambdaTransport`, or
+   * `inlineTransport` returns. When it is set, `endpoint` and `headers` are
+   * not used.
    */
   transport?: DeciderTransport;
   /**

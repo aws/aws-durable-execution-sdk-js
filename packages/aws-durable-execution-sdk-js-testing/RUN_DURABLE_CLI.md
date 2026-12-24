@@ -5,8 +5,11 @@ A command-line tool to quickly run and test durable functions locally without wr
 ## Usage
 
 ```bash
-npx run-durable [options] <file>
+npx --package=@aws/durable-execution-sdk-js-testing run-durable [options] <file>
 ```
+
+The `--package` option makes npx run the AWS-published testing SDK. Without it, npx can
+resolve the unscoped `run-durable` package when the testing SDK is not installed locally.
 
 ### Arguments
 
@@ -31,42 +34,42 @@ npx run-durable [options] <file>
 
 ```bash
 # Run with default settings (no skip time, no verbose, no history)
-npx run-durable hello-world.js
+npx --package=@aws/durable-execution-sdk-js-testing run-durable hello-world.js
 ```
 
 ### With Time Skipping Enabled
 
 ```bash
 # Skip time - waits complete instantly
-npx run-durable test-wait-simple.js
+npx --package=@aws/durable-execution-sdk-js-testing run-durable test-wait-simple.js
 ```
 
 ### With Verbose Logging
 
 ```bash
 # See detailed execution logs
-npx run-durable -v step-basic.js
+npx --package=@aws/durable-execution-sdk-js-testing run-durable -v step-basic.js
 ```
 
 ### With History Display
 
 ```bash
 # Show history events table
-npx run-durable --show-history step-basic.js
+npx --package=@aws/durable-execution-sdk-js-testing run-durable --show-history step-basic.js
 ```
 
 ### Custom Handler Export
 
 ```bash
 # Use a custom export name instead of "handler"
-npx run-durable --handler-export my-function.js
+npx --package=@aws/durable-execution-sdk-js-testing run-durable --handler-export my-function.js
 ```
 
 ### All Options Combined
 
 ```bash
 # Skip time + verbose logging + show history
-npx run-durable --skip-time --verbose --show-history comprehensive-operations.js
+npx --package=@aws/durable-execution-sdk-js-testing run-durable --skip-time --verbose --show-history comprehensive-operations.js
 ```
 
 ## Output
@@ -130,13 +133,13 @@ The CLI accepts both absolute and relative file paths, making it easy to run fro
 ### From any directory with relative paths:
 
 ```bash
-npx run-durable ./src/examples/hello-world.js
+npx --package=@aws/durable-execution-sdk-js-testing run-durable ./src/examples/hello-world.js
 ```
 
 ### With absolute paths:
 
 ```bash
-npx run-durable /full/path/to/your/durable-function.js
+npx --package=@aws/durable-execution-sdk-js-testing run-durable /full/path/to/your/durable-function.js
 ```
 
 ## Troubleshooting

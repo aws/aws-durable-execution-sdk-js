@@ -3,17 +3,26 @@ import { DurableExecutionMode } from "../../../types/core";
 
 export class ModeManagement {
   constructor(
-    private captureExecutionState: () => boolean,
-    private checkAndUpdateReplayMode: () => void,
-    private checkForNonResolvingPromise: () => Promise<never> | null,
+    private captureExecutionState: (explicitId?: string) => boolean,
+    private checkAndUpdateReplayMode: (
+      explicitId?: string,
+      allowChildProbe?: boolean,
+    ) => void,
+    private checkForNonResolvingPromise: (
+      explicitId?: string,
+    ) => Promise<never> | null,
     private setDurableExecutionMode: (mode: DurableExecutionMode) => void,
   ) {}
 
-  withModeManagement<T>(operation: () => Promise<T>): Promise<T> {
-    const shouldSwitchToExecutionMode = this.captureExecutionState();
+  withModeManagement<T>(
+    operation: () => Promise<T>,
+    explicitId?: string,
+    allowChildProbe = false,
+  ): Promise<T> {
+    const shouldSwitchToExecutionMode = this.captureExecutionState(explicitId);
 
-    this.checkAndUpdateReplayMode();
-    const nonResolvingPromise = this.checkForNonResolvingPromise();
+    this.checkAndUpdateReplayMode(explicitId, allowChildProbe);
+    const nonResolvingPromise = this.checkForNonResolvingPromise(explicitId);
     if (nonResolvingPromise !== null) return nonResolvingPromise;
 
     try {
@@ -27,11 +36,13 @@ export class ModeManagement {
 
   withDurableModeManagement<T>(
     operation: () => DurablePromise<T>,
+    explicitId?: string,
+    allowChildProbe = false,
   ): DurablePromise<T> {
-    const shouldSwitchToExecutionMode = this.captureExecutionState();
+    const shouldSwitchToExecutionMode = this.captureExecutionState(explicitId);
 
-    this.checkAndUpdateReplayMode();
-    const nonResolvingPromise = this.checkForNonResolvingPromise();
+    this.checkAndUpdateReplayMode(explicitId, allowChildProbe);
+    const nonResolvingPromise = this.checkForNonResolvingPromise(explicitId);
     if (nonResolvingPromise !== null) {
       return new DurablePromise(async () => {
         await nonResolvingPromise;

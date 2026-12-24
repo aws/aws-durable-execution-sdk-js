@@ -351,6 +351,18 @@ function decideOnOriginalMessage(strategy: RetryStrategy): RetryStrategy {
   };
 }
 
+/** The service accepts operation names of 1 to 256 characters. */
+const MAX_OPERATION_NAME_LENGTH = 256;
+/** The longest suffix that an operation adds to its name, for example `<name>.terminate`. */
+const LONGEST_SUFFIX = ".terminate";
+/** The longest `name` that `microvm` and `microvmSession` accept: 246. */
+const MAX_BASE_NAME_LENGTH = MAX_OPERATION_NAME_LENGTH - LONGEST_SUFFIX.length;
+/** The longest suffix that a session job adds to its job name, for example `<jobName>.callback`. */
+const LONGEST_JOB_NAME_SUFFIX = ".callback";
+/** The longest job name that `MicrovmSession.invoke` accepts: 247. */
+const MAX_JOB_NAME_LENGTH =
+  MAX_OPERATION_NAME_LENGTH - LONGEST_JOB_NAME_SUFFIX.length;
+
 /**
  * Validates the fields that both operations share.
  *
@@ -359,6 +371,10 @@ function decideOnOriginalMessage(strategy: RetryStrategy): RetryStrategy {
  * callback APIs, and those calls need the role. So a MicroVM without a role
  * cannot complete the job. So this function throws a `TypeError` when
  * `executionRoleArn` is not a string.
+ *
+ * The operations add a suffix to `name`, up to `.terminate`, and the service
+ * accepts operation names of at most 256 characters. So this function throws
+ * a `TypeError` when `name` has more than 246 characters.
  *
  * The RunMicrovm model requires `imageIdentifier`. So RunMicrovm rejects a
  * launch without it, and this function does not check it.
@@ -377,10 +393,32 @@ export function validateBaseConfig(
   if (typeof name !== "string" || name.length === 0) {
     throw new TypeError("a MicroVM operation requires a non-empty name");
   }
+  if (name.length > MAX_BASE_NAME_LENGTH) {
+    throw new TypeError(
+      `a MicroVM operation name must have at most ${MAX_BASE_NAME_LENGTH} characters, because the operation adds a suffix of up to ${LONGEST_SUFFIX.length} characters (${LONGEST_SUFFIX}) and an operation name has at most ${MAX_OPERATION_NAME_LENGTH}. Got ${name.length}.`,
+    );
+  }
   if (typeof config?.executionRoleArn !== "string") {
     throw new TypeError(`MicroVM "${name}": executionRoleArn is required`);
   }
   return validateTimeout(name, "timeout", config.timeout);
+}
+
+/**
+ * Validates the job name of one `vm.invoke` call.
+ *
+ * A session job creates a child context named `jobName`, a callback
+ * `<jobName>.callback`, and a request step `<jobName>.request`. The service
+ * accepts operation names of at most 256 characters, and `.callback` is the
+ * longest suffix. So this function throws a `TypeError` when `jobName` has
+ * more than 247 characters.
+ */
+export function validateJobName(sessionName: string, jobName: string): void {
+  if (jobName.length > MAX_JOB_NAME_LENGTH) {
+    throw new TypeError(
+      `MicroVM session "${sessionName}": an invoke job name must have at most ${MAX_JOB_NAME_LENGTH} characters, because the job adds a suffix of up to ${LONGEST_JOB_NAME_SUFFIX.length} characters (${LONGEST_JOB_NAME_SUFFIX}) and an operation name has at most ${MAX_OPERATION_NAME_LENGTH}. Got ${jobName.length}.`,
+    );
+  }
 }
 
 /**
@@ -718,6 +756,7 @@ export async function deliverJob(
             client,
             microvmId: launched.microvmId,
             remainingTimeMs: remainingTime(child),
+            signal: stepContext.signal,
           });
         } catch (error) {
           if (!(error instanceof MicrovmStateCheckError)) {
@@ -754,6 +793,9 @@ export async function deliverJob(
         remainingTimeMs: remainingTime(child),
         log,
         stateCheck,
+        // An older core SDK has no StepContext.signal. The call then runs
+        // without a signal.
+        signal: stepContext.signal,
       });
     },
     {
