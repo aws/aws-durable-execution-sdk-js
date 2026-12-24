@@ -75,6 +75,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   earlier version saved is read with JSON. So a custom default serdes that decoded it, such as a
   class serdes, no longer applies. Pass `resultSerdes` to keep it.
 
+- **Breaking.** `createClassSerdes` and `createClassSerdesWithDates` return `null`
+  when the saved value is `null`, instead of a `new cls()` instance.
+  `createClassSerdesWithDates` also converts a nested date path such as
+  `metadata.publishedAt` only when the whole path exists. A same-named field
+  higher in the object is no longer converted to an `Invalid Date`. Both changes
+  affect replays of executions that were already in flight: a step result saved
+  by an earlier version can deserialize to a different value after the upgrade.
+  If the code branches on that value, replay can take a different path.
+
 ## [3.2.0] - 2026-11-26
 
 ### Deprecated
