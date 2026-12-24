@@ -37,10 +37,18 @@ export function reserveStartsAt(
     : Date.now() + remaining - INVOCATION_RESERVE_MS;
 }
 
+/** The longest delay that `AbortSignal.timeout` and Node timers accept. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 /**
  * Returns how long the next call may run: at most `capMs`, and never past
  * `hardDeadline`. Throws the result of `onExpired` when less than
  * {@link MIN_CALL_MS} remains before `hardDeadline`.
+ *
+ * The result is a whole number of milliseconds that `AbortSignal.timeout`
+ * accepts. `AbortSignal.timeout` throws for a fractional delay, and Node turns
+ * a delay of 2^31 ms or more into 1 ms. A compute can report either as its
+ * remaining time. So the result is rounded down and capped at 2^31 - 1 ms.
  */
 export function callBudgetMs(
   hardDeadline: number | undefined,
@@ -48,13 +56,17 @@ export function callBudgetMs(
   onExpired: () => Error,
 ): number {
   if (hardDeadline === undefined) {
-    return capMs;
+    return timerDelay(capMs);
   }
   const left = hardDeadline - Date.now();
   if (left < MIN_CALL_MS) {
     throw onExpired();
   }
-  return Math.min(capMs, left);
+  return timerDelay(Math.min(capMs, left));
+}
+
+function timerDelay(ms: number): number {
+  return Math.max(0, Math.min(Math.floor(ms), MAX_TIMER_MS));
 }
 
 /**
@@ -92,9 +104,12 @@ export function tooLittleTimeMessage(
  * 1. Without a deadline, the call runs with the client's own settings.
  * 2. With a deadline, the call gets an abort signal that fires at the
  *    deadline. The signal also stops the AWS SDK's own retries of the call.
- * 3. An aborted call throws the result of `onExpired`. That error is
- *    retryable, so the step retries in a later invocation. The AWS SDK's
- *    `AbortError` is not retryable, so it is not rethrown.
+ * 3. With `signal`, the call gets that signal too. It stops when the caller
+ *    no longer needs the result, for example when a `map` completes early.
+ * 4. A call that the deadline aborted throws the result of `onExpired`. That
+ *    error is retryable, so the step retries in a later invocation. The AWS
+ *    SDK's `AbortError` is not retryable, so it is not rethrown. A call that
+ *    `signal` aborted throws the reason of `signal`.
  *
  * @internal
  */
@@ -102,17 +117,30 @@ export async function callBeforeDeadline<T>(
   call: (options: { abortSignal?: AbortSignal }) => Promise<T>,
   hardDeadline: number | undefined,
   onExpired: () => Error,
+  signal?: AbortSignal,
 ): Promise<T> {
-  if (hardDeadline === undefined) {
+  const timeout =
+    hardDeadline === undefined
+      ? undefined
+      : AbortSignal.timeout(
+          callBudgetMs(hardDeadline, Number.MAX_SAFE_INTEGER, onExpired),
+        );
+  const combined =
+    timeout === undefined
+      ? signal
+      : signal === undefined
+        ? timeout
+        : AbortSignal.any([timeout, signal]);
+  if (combined === undefined) {
     return call({});
   }
-  const signal = AbortSignal.timeout(
-    callBudgetMs(hardDeadline, Number.MAX_SAFE_INTEGER, onExpired),
-  );
   try {
-    return await call({ abortSignal: signal });
+    return await call({ abortSignal: combined });
   } catch (error) {
-    if (signal.aborted) {
+    if (signal?.aborted) {
+      signal.throwIfAborted();
+    }
+    if (timeout?.aborted) {
       throw onExpired();
     }
     throw error;

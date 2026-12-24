@@ -102,7 +102,9 @@ export class InvocationOtelPlugin implements DurableInstrumentationPlugin {
   // Per-invocation state
   private invocationClock: InvocationClock | undefined;
   private readonly spanMap: Map<string, Span> = new Map();
-  private spanStack: Span[] = [];
+  // Open operation spans in start order. A Set removes an ended span in O(1);
+  // an array's indexOf+splice made N concurrent completions O(N^2).
+  private readonly openSpans: Set<Span> = new Set();
   private invocationSpan: Span | undefined;
   // workflowSpan is a NON-RECORDING context carrying the deterministic Workflow
   // identity for links; the one real recording span is created and ended only at
@@ -500,8 +502,10 @@ export class InvocationOtelPlugin implements DurableInstrumentationPlugin {
   }
 
   private endOpenSpans(endTime: HrTime): void {
-    while (this.spanStack.length > 0) {
-      const span = this.spanStack.pop()!;
+    // Reverse start order matches the LIFO cleanup the array provided.
+    const toEnd = [...this.openSpans].reverse();
+    this.openSpans.clear();
+    for (const span of toEnd) {
       this.endOperationSpan(span, endTime);
       this.endedOperationSpans.add(span);
     }
@@ -673,10 +677,10 @@ export class InvocationOtelPlugin implements DurableInstrumentationPlugin {
       );
     }
 
-    // Push to map and stack
+    // Add to map and open-span set
     if (span != null) {
       this.spanMap.set(info.id, span);
-      this.spanStack.push(span);
+      this.openSpans.add(span);
     }
   }
 
@@ -755,11 +759,8 @@ export class InvocationOtelPlugin implements DurableInstrumentationPlugin {
       // Remove from map
       this.spanMap.delete(info.id);
 
-      // Remove from stack (find by reference)
-      const stackIndex = this.spanStack.indexOf(span);
-      if (stackIndex !== -1) {
-        this.spanStack.splice(stackIndex, 1);
-      }
+      // Remove from the open-span set (O(1) by reference)
+      this.openSpans.delete(span);
     } else if (
       !info.isReplay ||
       this.externalCompletions.pending.has(info.id)
