@@ -51,6 +51,7 @@ import type { Operation } from "../../types/wire";
 import { ModeManagement } from "./mode-management/mode-management";
 import {
   getActiveContext,
+  registerContextModeState,
   validateContextUsage,
 } from "../../utils/context-tracker/context-tracker";
 import type {
@@ -186,6 +187,15 @@ export class DurableContextImpl<Logger extends DurableLogger>
         this.durableExecutionMode = mode;
       },
     );
+
+    registerContextModeState(this, {
+      getDurableExecutionMode: () => this.durableExecutionMode,
+      leaveReplayMode: () => {
+        if (this.durableExecutionMode === DurableExecutionMode.ReplayMode) {
+          this.durableExecutionMode = DurableExecutionMode.ExecutionMode;
+        }
+      },
+    });
   }
 
   getDurableLoggingContext(): DurableLoggingContext {
@@ -253,13 +263,16 @@ export class DurableContextImpl<Logger extends DurableLogger>
       return true;
     }
 
-    if (activeContext.contextId === "root") {
-      return this.durableExecutionMode === DurableExecutionMode.ExecutionMode;
-    }
-
-    return (
-      activeContext.durableExecutionMode === DurableExecutionMode.ExecutionMode
-    );
+    // Read the mode of the active context, whichever logger is called: a
+    // durable context's mode as it is now, or the mode a step or a
+    // waitForCondition check records. Without a registered mode state, this
+    // context reads its own mode while it is the active one.
+    const mode = activeContext.modeState
+      ? activeContext.modeState.getDurableExecutionMode()
+      : activeContext.contextId === (this._stepPrefix ?? "root")
+        ? this.durableExecutionMode
+        : activeContext.durableExecutionMode;
+    return mode === DurableExecutionMode.ExecutionMode;
   }
 
   private createModeAwareLogger(logger: Logger): DurableContextLogger<Logger> {
