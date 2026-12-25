@@ -99,6 +99,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the MicroVM runs, for example a worker that takes more than 10 seconds to listen. Before,
   such a job logged a warning and succeeded.
 
+- **Breaking.** `createClassSerdes` and `createClassSerdesWithDates` return `null`
+  when the saved value is `null`, instead of a `new cls()` instance.
+  `createClassSerdesWithDates` also converts a nested date path such as
+  `metadata.publishedAt` only when the whole path exists. A same-named field
+  higher in the object is no longer converted to an `Invalid Date`. Both changes
+  affect replays of executions that were already in flight: a step result saved
+  by an earlier version can deserialize to a different value after the upgrade.
+  If the code branches on that value, replay can take a different path.
+
+- `buildPreview` now reads values the way `JSON.stringify` does: it applies
+  `toJSON` and includes the result. A `Date` or another value whose `toJSON`
+  returns a primitive now appears in the preview where it was omitted before.
+  Review the `exclude` and `mask` lists of `INCLUDE_ALL` previews so these fields
+  do not reach checkpoint state.
+
 ## [3.2.0] - 2026-11-26
 
 ### Deprecated

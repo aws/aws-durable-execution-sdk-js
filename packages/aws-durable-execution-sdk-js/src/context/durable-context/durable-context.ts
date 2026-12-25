@@ -727,7 +727,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
       maybeOptions,
     );
     const isVirtualChild = childOptions?.virtualContext === true;
-    const childPromise = this.withDurableModeManagement(
+    return this.withDurableModeManagement(
       () => {
         // Budget handed to the child context we're about to run: one level less
         // than ours (Infinity stays Infinity, and it never goes below 0). This
@@ -803,7 +803,6 @@ export class DurableContextImpl<Logger extends DurableLogger>
       explicitId,
       isVirtualChild,
     );
-    return childPromise;
   }
 
   wait(
