@@ -47,6 +47,7 @@ import { createParallelHandler } from "../../handlers/parallel-handler/parallel-
 import { createPromiseHandler } from "../../handlers/promise-handler/promise-handler";
 import { createConcurrentExecutionHandler } from "../../handlers/concurrent-execution-handler/concurrent-execution-handler";
 import { OperationStatus } from "../../types/wire";
+import type { Operation } from "../../types/wire";
 import { ModeManagement } from "./mode-management/mode-management";
 import {
   getActiveContext,
@@ -80,6 +81,20 @@ export interface DurableExecution {
     | ((error: Error, attemptCount: number) => RetryDecision)
     | undefined;
 }
+
+/**
+ * Whether replay can stay on past this operation's creation.
+ *
+ * Replay stays on only for a SUCCEEDED or FAILED record that is not listed
+ * in UpdatedOperationIds. A listed record finished between invocations, so
+ * the earlier invocation stopped somewhere after its creation, possibly
+ * before lines it never wrote. Replay ends at its creation. Lines between
+ * creation and the await may repeat; none is lost.
+ */
+const keepsReplay = (stepData: Operation, isUpdated: boolean): boolean =>
+  !isUpdated &&
+  (stepData.Status === OperationStatus.SUCCEEDED ||
+    stepData.Status === OperationStatus.FAILED);
 
 export const DURABLE_CONTEXT_BRAND = Symbol.for(
   "@aws/durable-execution-sdk-js/durable-context",
@@ -424,11 +439,11 @@ export class DurableContextImpl<Logger extends DurableLogger>
     // checkpoint instead of peeking the counter.
     const pendingStepId = explicitId ?? this.peekStepId();
     const stepData = this._executionContext.getStepData(pendingStepId);
-    const wasNotFinished = !!(
-      stepData &&
-      stepData.Status !== OperationStatus.SUCCEEDED &&
-      stepData.Status !== OperationStatus.FAILED
-    );
+    const isUpdated =
+      this._executionContext.isOperationUpdatedBetweenInvocation(
+        hashId(pendingStepId),
+      );
+    const wasNotFinished = !!stepData && !keepsReplay(stepData, isUpdated);
     return wasInReplayMode && wasNotFinished;
   }
 
