@@ -138,12 +138,71 @@ const invoke = async (_: unknown, ctx: DurableContext) =>
   ctx.invoke("call", "callee:1", { input: "original" }, { tenantId: "tenant" });
 
 describe("invoke START propagation through the public SDK", () => {
-  let warn: MockInstance;
+  // The SDK logger writes warnings to stderr; capture them there.
+  let stderr: MockInstance;
   beforeEach(() => {
-    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   });
   afterEach(() => {
-    warn.mockRestore();
+    stderr.mockRestore();
+  });
+
+  it("does not suspend while user code continues after an unawaited invoke", async () => {
+    const service = new InvokeService();
+    // The callee is still running when the handler returns.
+    service.pending = true;
+    const result = await service.run(async (_event, ctx) => {
+      void ctx.invoke("call", "callee:1", { input: "original" });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return "done";
+    });
+    expect(result).toMatchObject({ Status: "SUCCEEDED", Result: '"done"' });
+  });
+
+  it("does not suspend for an unawaited invoke after an early-complete map", async () => {
+    const service = new InvokeService();
+    // The callee is still running when the handler returns.
+    service.pending = true;
+    let releaseInvoke: () => void = () => {};
+    const invokeGate = new Promise<void>((resolve) => {
+      releaseInvoke = resolve;
+    });
+    const gatedSerdes = {
+      serialize: async (value: unknown) => {
+        await invokeGate;
+        return value === undefined ? undefined : JSON.stringify(value);
+      },
+      deserialize: async (data: string | undefined) =>
+        data === undefined ? undefined : JSON.parse(data),
+    };
+
+    const result = await service.run(async (_event, ctx) => {
+      void ctx.invoke(
+        "call",
+        "callee:1",
+        { input: "original" },
+        { payloadSerdes: gatedSerdes },
+      );
+      await ctx.map(
+        "m",
+        [1, 2],
+        async (child, item) => {
+          if (item === 1) {
+            return child.step("fast", async () => "fast");
+          }
+          await child.wait("slow-wait", { seconds: 60 });
+          return "slow";
+        },
+        { completionConfig: { minSuccessful: 1 } },
+      );
+      // The map finished first. Let the unawaited invoke leave EXECUTING while
+      // user code runs, then keep running for a while.
+      releaseInvoke();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return "done";
+    });
+
+    expect(result).toMatchObject({ Status: "SUCCEEDED", Result: '"done"' });
   });
 
   it("collects the stable identity before serializing the START and preserves the request", async () => {
@@ -268,7 +327,9 @@ describe("invoke START propagation through the public SDK", () => {
       { providePropagationMetadata: () => ({ xAmznTraceId: "later" }) },
     ]);
     expect(service.starts[0].ChainedInvokeOptions?.XAmznTraceId).toBe(header);
-    expect(warn).toHaveBeenCalled();
+    expect(stderr.mock.calls.map((call) => String(call[0])).join("")).toContain(
+      "Ignoring invalid propagation metadata from plugin",
+    );
   });
 
   it("uses the hashed child identity and keeps distinct metadata in one batch", async () => {
@@ -397,5 +458,48 @@ describe("invoke START propagation through the public SDK", () => {
     expect(provide.mock.calls[0]).toEqual(provide.mock.calls[1]);
     expect(service.starts).toHaveLength(2);
     expect(service.starts[0]).toEqual(service.starts[1]);
+  });
+});
+
+describe("invoke serdes through the public SDK", () => {
+  // A context default that wraps every value, as createFileSystemSerdes does.
+  const wrappingSerdes = {
+    serialize: async (value: unknown) =>
+      value === undefined ? undefined : JSON.stringify({ wrapped: value }),
+    deserialize: async (data: string | undefined) =>
+      data === undefined ? undefined : JSON.parse(data).wrapped,
+  };
+
+  it("uses the context defaultSerdes for invoke payload and result", async () => {
+    const service = new InvokeService();
+    const result = await service.run(
+      async (_: unknown, ctx: DurableContext) => {
+        ctx.configureSerdes({ defaultSerdes: wrappingSerdes });
+        return ctx.invoke("call", "callee:1", { input: "original" });
+      },
+    );
+    expect(service.starts).toHaveLength(1);
+    expect(service.starts[0].Payload).toBe('{"wrapped":{"input":"original"}}');
+    expect(result).toMatchObject({
+      Status: "SUCCEEDED",
+      Result: '{"input":"original"}',
+    });
+  });
+
+  it("still uses per-call payloadSerdes and resultSerdes", async () => {
+    const service = new InvokeService();
+    const result = await service.run(async (_: unknown, ctx: DurableContext) =>
+      ctx.invoke(
+        "call",
+        "callee:1",
+        { input: "original" },
+        { payloadSerdes: wrappingSerdes, resultSerdes: wrappingSerdes },
+      ),
+    );
+    expect(service.starts[0].Payload).toBe('{"wrapped":{"input":"original"}}');
+    expect(result).toMatchObject({
+      Status: "SUCCEEDED",
+      Result: '{"input":"original"}',
+    });
   });
 });

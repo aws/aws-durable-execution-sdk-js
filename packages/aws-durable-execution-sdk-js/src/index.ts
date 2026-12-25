@@ -46,6 +46,7 @@ export type {
   CompletionItemStatus,
   CompletionDecision,
   RetryDecision,
+  StepPauseInfo,
 } from "./types";
 export { DurablePromise } from "./types/durable-promise";
 // Wire protocol shapes. These are referenced by the public handler, client and error
@@ -81,6 +82,7 @@ export type {
   CheckpointDurableExecutionResponse,
   GetDurableExecutionStateRequest,
   GetDurableExecutionStateResponse,
+  PauseDurableExecutionRequest,
 } from "./types/wire";
 /**
  * The package version, suffixed with `-bundled` when the SDK is running from inside the

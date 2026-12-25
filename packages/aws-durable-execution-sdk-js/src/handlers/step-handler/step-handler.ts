@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import {
   type ExecutionContext,
   type StepFunc,
@@ -8,6 +9,7 @@ import {
   DurablePromise,
   DurableExecutionMode,
   OperationLifecycleState,
+  type RetryDecision,
 } from "../../types";
 import { durationToSeconds } from "../../utils/duration/duration";
 import { terminateForUnrecoverableError } from "../../utils/termination-helper/termination-helper";
@@ -49,6 +51,7 @@ import {
   toOperationInfo,
 } from "../../utils/operation/operation";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
+import { TerminationReason } from "../../termination-manager/types";
 
 export const createStepHandler = <Logger extends DurableLogger>(
   context: ExecutionContext,
@@ -63,6 +66,10 @@ export const createStepHandler = <Logger extends DurableLogger>(
   pluginOperationName?: string,
   // Passed to the step function as StepContext.signal.
   signal: AbortSignal = new AbortController().signal,
+  // From DurableExecutionConfig.defaultStepSemantics. Used when the step sets no semantics.
+  defaultSemantics: StepSemantics = StepSemantics.AtLeastOnce,
+  // From DurableExecutionConfig.defaultRetryStrategy. Used when the step sets no retry strategy.
+  defaultRetryStrategy?: (error: Error, attemptCount: number) => RetryDecision,
 ) => {
   return <T>(
     nameOrFn: string | undefined | StepFunc<T, Logger>,
@@ -83,7 +90,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
     }
 
     const stepId = createStepId();
-    const semantics = options?.semantics || StepSemantics.AtLeastOncePerRetry;
+    const semantics = options?.semantics || defaultSemantics;
     // A custom subtype labels steps of a custom operation. It is typed as
     // OperationSubType, like ChildConfig.subType in the child context handler.
     const subType =
@@ -91,6 +98,9 @@ export const createStepHandler = <Logger extends DurableLogger>(
     const serdes =
       options?.serdes ||
       (getDefaultSerdes ? getDefaultSerdes() : defaultSerdes);
+    const decideRetry = (error: Error, attemptCount: number): RetryDecision =>
+      (options?.retryStrategy ?? defaultRetryStrategy)?.(error, attemptCount) ??
+      retryPresets.default(error, attemptCount);
 
     // Phase 1: Execute step
     const phase1Promise = (async (): Promise<T> => {
@@ -181,13 +191,11 @@ export const createStepHandler = <Logger extends DurableLogger>(
       // Check for interrupted step with AT_MOST_ONCE_PER_RETRY
       if (
         stepData?.Status === OperationStatus.STARTED &&
-        semantics === StepSemantics.AtMostOncePerRetry
+        semantics === StepSemantics.AtMostOnce
       ) {
         const error = new StepInterruptedError(stepId, name);
         const currentAttempt = (stepData.StepDetails?.Attempt || 0) + 1;
-        const retryDecision =
-          options?.retryStrategy?.(error, currentAttempt) ??
-          retryPresets.default(error, currentAttempt);
+        const retryDecision = decideRetry(error, currentAttempt);
 
         if (!retryDecision.shouldRetry) {
           await checkpoint.checkpoint(stepId, {
@@ -260,7 +268,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
       async function executeStepLogic(): Promise<T> {
         stepData = context.getStepData(stepId);
         if (stepData?.Status !== OperationStatus.STARTED) {
-          if (semantics === StepSemantics.AtMostOncePerRetry) {
+          if (semantics === StepSemantics.AtMostOnce) {
             await checkpoint.checkpoint(stepId, {
               Id: stepId,
               ParentId: parentId,
@@ -352,7 +360,8 @@ export const createStepHandler = <Logger extends DurableLogger>(
             context.durableExecutionArn,
           );
 
-          await checkpoint.checkpoint(stepId, {
+          const isAsync = semantics === StepSemantics.AtLeastOnceAsync;
+          const succeedUpdate = {
             Id: stepId,
             ParentId: parentId,
             Action: OperationAction.SUCCEED,
@@ -360,7 +369,20 @@ export const createStepHandler = <Logger extends DurableLogger>(
             Type: OperationType.STEP,
             Payload: serializedResult,
             Name: name,
-          });
+          };
+          // An async step keeps running after a dropped SUCCEED, so it stays EXECUTING
+          // until completeAfter marks it COMPLETED (ADR 0002).
+          const succeedCheckpoint = isAsync
+            ? checkpoint.checkpoint(stepId, succeedUpdate, { awaited: false })
+            : checkpoint.checkpoint(stepId, succeedUpdate);
+          if (isAsync) {
+            // Not awaited on purpose. checkpoint() does not reject: a failed batch terminates the
+            // invocation. Every exit drains the queue, so the result is saved before the
+            // invocation ends.
+            void succeedCheckpoint;
+          } else {
+            await succeedCheckpoint;
+          }
           stepData = context.getStepData(stepId);
           const attemptEndInfo = toAttemptEndInfo(
             stepData,
@@ -369,6 +391,13 @@ export const createStepHandler = <Logger extends DurableLogger>(
               attempt: currentAttempt,
             },
           );
+          if (isAsync) {
+            // The service has not answered yet, so stepData still shows the attempt as STARTED.
+            attemptEndInfo.status = PluginOperationStatus.SUCCEEDED;
+            attemptEndInfo.result = serializedResult;
+            attemptEndInfo.startTimestamp ??= attemptInfo.startTimestamp;
+            attemptEndInfo.endTimestamp = new Date();
+          }
           backfillOperationInfo(attemptEndInfo, opInfo);
           await plugin.onOperationAttemptEnd?.(attemptEndInfo);
           await plugin.onOperationEnd?.({ ...attemptEndInfo, isReplay: false });
@@ -395,15 +424,10 @@ export const createStepHandler = <Logger extends DurableLogger>(
 
           stepData = context.getStepData(stepId);
           const currentAttempt = (stepData?.StepDetails?.Attempt || 0) + 1;
-          const retryDecision =
-            options?.retryStrategy?.(
-              error instanceof Error ? error : new Error("Unknown Error"),
-              currentAttempt,
-            ) ??
-            retryPresets.default(
-              error instanceof Error ? error : new Error("Unknown Error"),
-              currentAttempt,
-            );
+          const retryDecision = decideRetry(
+            error instanceof Error ? error : new Error("Unknown Error"),
+            currentAttempt,
+          );
 
           if (!retryDecision.shouldRetry) {
             await checkpoint.checkpoint(stepId, {
@@ -444,6 +468,10 @@ export const createStepHandler = <Logger extends DurableLogger>(
           const nextAttemptDelaySeconds = retryDecision.delay
             ? durationToSeconds(retryDecision.delay)
             : 1;
+          // The RETRY checkpoint is awaited before the pause call. The queue sends START
+          // no later than RETRY, so both are saved before the pause can take effect. If
+          // the service answers RETRY without a token, or drops it for a finished
+          // ancestor, this await never resolves and no pause is requested.
           await checkpoint.checkpoint(stepId, {
             Id: stepId,
             ParentId: parentId,
@@ -467,6 +495,16 @@ export const createStepHandler = <Logger extends DurableLogger>(
           );
           backfillOperationInfo(attemptEndInfo, opInfo);
           await plugin.onOperationAttemptEnd?.(attemptEndInfo);
+          // Requested while the step is still EXECUTING, so the invocation cannot
+          // suspend during the call.
+          const paused =
+            retryDecision.pause === true &&
+            (await requestPause(currentAttempt));
+          // Runs while the step is still EXECUTING, so the invocation cannot suspend
+          // before the hook finishes.
+          if (paused && options?.onPause) {
+            await runOnPause(options.onPause, currentAttempt, error);
+          }
           checkpoint.markOperationState(
             stepId,
             OperationLifecycleState.RETRY_WAITING,
@@ -483,8 +521,82 @@ export const createStepHandler = <Logger extends DurableLogger>(
             },
           );
 
+          if (paused) {
+            context.terminationManager.terminate({
+              reason: TerminationReason.EXECUTION_PAUSED,
+              message: `Execution paused after step ${name ?? hashId(stepId)} failed attempt ${currentAttempt}`,
+            });
+            return new Promise<T>(() => {});
+          }
+
           await checkpoint.waitForRetryTimer(stepId);
           return await executeStepLogic();
+        }
+
+        /**
+         * Asks the service to pause the execution. Returns whether the request succeeded.
+         * A missing client method or a failed request leaves the normal retry in place.
+         */
+        async function requestPause(attempt: number): Promise<boolean> {
+          const client = context.durableExecutionClient;
+          if (!client.pauseExecution) {
+            return false;
+          }
+          const hashedId = hashId(stepId);
+          try {
+            await client.pauseExecution({
+              DurableExecutionArn: context.durableExecutionArn,
+              // Stable across a re-run of this attempt, so the service can drop a repeat. The
+              // execution ARN keeps it unique across executions. 64 hex characters.
+              ClientToken: createHash("sha256")
+                .update(
+                  `pause:${context.durableExecutionArn}:${hashedId}:${attempt}`,
+                )
+                .digest("hex"),
+              Reason: `Step "${name ?? hashedId}" failed attempt ${attempt}`,
+            });
+            return true;
+          } catch (error) {
+            const errorName = error instanceof Error ? error.name : undefined;
+            const errorText =
+              error instanceof Error
+                ? `${error.name}: ${error.message}`
+                : String(error);
+            const cause =
+              errorName === "ResourceConflictException"
+                ? "The execution has closed (for example, stopped) or is already paused."
+                : "One possible cause is that the execution role does not allow lambda:PauseDurableExecution. Another is an @aws-sdk/client-lambda older than 3.1171.0 in the bundle.";
+            logger.warn(
+              `Could not pause the execution after step "${name ?? hashedId}" failed attempt ${attempt}: ${errorText}. The step retries as usual. ${cause}`,
+              error,
+            );
+            return false;
+          }
+        }
+
+        /**
+         * Runs the onPause hook. A hook error is logged and leaves the execution paused.
+         */
+        async function runOnPause(
+          onPause: NonNullable<StepConfig<T>["onPause"]>,
+          attempt: number,
+          error: unknown,
+        ): Promise<void> {
+          const hashedId = hashId(stepId);
+          try {
+            await onPause({
+              durableExecutionArn: context.durableExecutionArn,
+              stepName: name,
+              stepId: hashedId,
+              attempt,
+              error: error instanceof Error ? error : new Error(String(error)),
+            });
+          } catch (hookError) {
+            logger.warn(
+              `The onPause hook of step "${name ?? hashedId}" failed after attempt ${attempt}. The execution stays paused.`,
+              hookError,
+            );
+          }
         }
       }
     })();

@@ -45,7 +45,7 @@ export const HOOK_PATH_PREFIX = "/aws/lambda-microvms/runtime/v1/";
  * `microvm` sends a job here when the job is too large for the `run` hook.
  * `vm.invoke` sends a job here when it has no `path`. So `handler` receives
  * every job that names no route, whatever its size. The value must equal
- * `DEFAULT_MICROVM_JOB_PATH` in `@aws/durable-execution-sdk-js-extras`.
+ * `DEFAULT_MICROVM_JOB_PATH` in `@aws/durable-execution-sdk-js-extensions`.
  *
  * @experimental This constant is experimental and may be changed or removed in future releases.
  */
@@ -296,7 +296,7 @@ export interface MicrovmWorkerOptions<TInput = unknown, TOutput = unknown> {
    *
    * An explicit value must be a positive integer of at most 15 minutes.
    * Either way, a job's interval is at most a third of its heartbeat
-   * timeout. Each heartbeat call gets half the interval, so an explicit
+   * timeout. Each heartbeat call gets a third of the interval, so an explicit
    * value under a few seconds suits tests only: a real call can take longer
    * than that, and every heartbeat would then time out.
    */

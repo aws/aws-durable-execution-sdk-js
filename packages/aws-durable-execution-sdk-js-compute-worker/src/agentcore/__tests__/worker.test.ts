@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { Server, ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type LambdaClient,
   SendDurableExecutionCallbackFailureCommand,
@@ -133,6 +136,38 @@ describe("startAgentcoreWorker", () => {
     expect(await ping()).toMatchObject({ status: "Healthy" });
   });
 
+  it("answers ping with HealthyBusy until the last of two parallel jobs ends", async () => {
+    const gates = new Map([
+      ["cb-1", gate()],
+      ["cb-2", gate()],
+    ]);
+    const started: string[] = [];
+    const { client } = await start(async (_input, { callbackId }) => {
+      started.push(callbackId);
+      await gates.get(callbackId)?.promise;
+    });
+
+    await invoke(job("cb-1"));
+    await invoke(job("cb-2"));
+    // Both handlers run at the same time.
+    await expect.poll(() => started).toEqual(["cb-1", "cb-2"]);
+    expect(await ping()).toMatchObject({ status: "HealthyBusy" });
+
+    // The job that started last ends first. The other job still runs, so
+    // the worker stays busy. The job promise settles a few microtasks after
+    // the report, so the short wait lets it settle.
+    gates.get("cb-2")?.open();
+    await expect.poll(() => client.named(SUCCESS)).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await ping()).toMatchObject({ status: "HealthyBusy" });
+
+    // The last job ends.
+    gates.get("cb-1")?.open();
+    await worker?.idle();
+    expect(client.named(SUCCESS)).toHaveLength(2);
+    expect(await ping()).toMatchObject({ status: "Healthy" });
+  });
+
   it("sets time_of_last_update at start and at each status change only", async () => {
     // Only Date is faked, so the server and the requests still run.
     vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000_000_000 });
@@ -214,6 +249,44 @@ describe("startAgentcoreWorker", () => {
       '{"approved":true}',
     );
     expect(client.named(FAILURE)).toEqual([]);
+  });
+
+  it("runs three jobs in a row in one process, and job 2 reads the file that job 1 wrote", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentcore-worker-"));
+    const file = join(dir, "notes.txt");
+    try {
+      const { client } = await start(async (input) => {
+        const step = (input as { step: number }).step;
+        if (step === 1) {
+          await writeFile(file, "from job 1");
+          return "wrote";
+        }
+        if (step === 2) {
+          return readFile(file, "utf8");
+        }
+        return "done";
+      });
+
+      // Each job ends before the next one arrives.
+      for (const step of [1, 2, 3]) {
+        await invoke(job(`cb-${step}`, { input: { step } }));
+        await worker?.idle();
+      }
+
+      expect(
+        client.named(SUCCESS).map((success) => ({
+          callbackId: success.CallbackId,
+          result: Buffer.from(success.Result as Uint8Array).toString("utf8"),
+        })),
+      ).toEqual([
+        { callbackId: "cb-1", result: '"wrote"' },
+        { callbackId: "cb-2", result: '"from job 1"' },
+        { callbackId: "cb-3", result: '"done"' },
+      ]);
+      expect(client.named(FAILURE)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("reports the handler's error as a callback failure", async () => {
@@ -566,6 +639,7 @@ describe("startAgentcoreWorker", () => {
         level: "INFO",
         message: "job started",
         callbackId: "cb-1",
+        jobCount: 1,
       });
       expect(JSON.parse(warn.mock.calls[0][0] as string)).toMatchObject({
         level: "WARN",
@@ -736,18 +810,41 @@ describe("startAgentcoreWorker session ID", () => {
       await worker?.idle();
 
       expect(seen).toEqual(["session-1"]);
-      for (const message of [
-        "job started",
-        "job succeeded",
-        "job already accepted",
-      ]) {
+      for (const message of ["job started", "job succeeded"]) {
         expect(lines.find((line) => line.message === message)?.data).toEqual({
           callbackId: "cb-1",
           runtimeSessionId: "session-1",
+          jobCount: 1,
         });
       }
+      expect(
+        lines.find((line) => line.message === "job already accepted")?.data,
+      ).toEqual({ callbackId: "cb-1", runtimeSessionId: "session-1" });
     },
   );
+
+  it("logs the session ID and the job count on each job started line", async () => {
+    const { logger, lines } = dataLogger();
+    await start(
+      async () => "ok",
+      new FakeLambdaClient(),
+      logger as RecordingLogger,
+    );
+
+    await invokeWith({ [SESSION_HEADER]: "session-1" }, job("cb-1"));
+    await invokeWith({ [SESSION_HEADER]: "session-1" }, job("cb-1"));
+    await invokeWith({ [SESSION_HEADER]: "session-1" }, job("cb-2"));
+    await worker?.idle();
+
+    expect(
+      lines
+        .filter((line) => line.message === "job started")
+        .map((line) => line.data),
+    ).toEqual([
+      { callbackId: "cb-1", runtimeSessionId: "session-1", jobCount: 1 },
+      { callbackId: "cb-2", runtimeSessionId: "session-1", jobCount: 2 },
+    ]);
+  });
 
   it("leaves the session ID undefined without the header", async () => {
     const seen: unknown[] = [];

@@ -5,7 +5,7 @@
  * The SDK used to await every plugin hook. A slow hook then delayed the next operation. Worse,
  * a hook awaited while no operation was EXECUTING let the invocation suspend before the
  * caller's next line ran, when another operation was waiting. These tests run the real engine
- * with a plugin whose hooks are slower than the termination cooldown.
+ * with a plugin whose hooks are slower than one event-loop turn.
  *
  * CONTRACT TEST. These cases guard invariants listed in
  * packages/aws-durable-execution-sdk-js/AGENTS.md and docs/adr/0001-operation-tracking-and-plugin-hooks.md.
@@ -31,10 +31,9 @@ import {
   WireOperation,
 } from "../../types/wire";
 import { DurableInstrumentationPlugin } from "../../types/plugin";
-import { CHECKPOINT_TERMINATION_COOLDOWN_MS } from "../constants/constants";
 import { Context } from "aws-lambda";
 
-const HOOK_DELAY_MS = CHECKPOINT_TERMINATION_COOLDOWN_MS * 3 + 30;
+const HOOK_DELAY_MS = 30;
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));

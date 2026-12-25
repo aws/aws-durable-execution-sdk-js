@@ -1,0 +1,7 @@
+{
+  "max_length": 2048,
+  "temperature": 1.0,
+  "temperature_by_kind": {},
+  "ordinal_smoothing": 0.1,
+  "force_bos": true
+}

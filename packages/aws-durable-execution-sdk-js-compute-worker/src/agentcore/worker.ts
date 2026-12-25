@@ -47,7 +47,7 @@ const MAX_REMEMBERED_JOBS = 1_000;
  *
  * @remarks
  * The same type is declared in
- * `@aws/durable-execution-sdk-js-extras/compute/agentcore`. The two
+ * `@aws/durable-execution-sdk-js-extensions/compute/agentcore`. The two
  * packages do not depend on each other, because one runs in the function
  * and the other in the agent runtime. So a change to one declaration must be
  * made in the other too.
@@ -152,6 +152,16 @@ export interface AgentcoreWorkerOptions<TInput = unknown, TOutput = unknown> {
    * Defaults to single-line JSON on stdout and stderr. The worker drops an
    * error that a logger method throws, and a rejection of a promise that it
    * returns.
+   *
+   * The worker's own job lines have the fields `callbackId`,
+   * `runtimeSessionId` and `jobCount`: "job started", "job succeeded",
+   * "job failed", and the worker's errors and warnings for the job.
+   * `jobCount` is the number of jobs this worker has started, this job
+   * included. The "job already accepted" line of a repeated delivery has
+   * `callbackId` and `runtimeSessionId`, but no `jobCount`. Heartbeat
+   * lines, warnings of the callback reporter, and the handler's
+   * `context.logger` calls do not get these fields. The handler can add
+   * `callbackId` and `runtimeSessionId` from its context.
    */
   logger?: AgentcoreWorkerLogger;
 }
@@ -181,7 +191,8 @@ export interface AgentcoreWorker {
  *
  * - `GET /ping` answers `{"status": "HealthyBusy", "time_of_last_update":
  *   <seconds>}` while a job runs, and `"Healthy"` otherwise. AgentCore
- *   Runtime keeps a busy session alive past its idle timeout.
+ *   Runtime keeps the instance of a busy session alive past its idle
+ *   timeout.
  *   `time_of_last_update` is the Unix time, in seconds, of the last status
  *   change. The worker sets it when it starts and when the status changes
  *   between `Healthy` and `HealthyBusy`. It does not set it to the current
@@ -241,11 +252,16 @@ export async function startAgentcoreWorker<TInput = unknown, TOutput = unknown>(
   // Every callback ID that the worker accepted, oldest first. A Set keeps
   // insertion order.
   const accepted = new Set<string>();
+  // The number of jobs this worker has started. A session can send several
+  // jobs to one process, so the log fields show where a job is in that
+  // sequence.
+  let jobCount = 0;
   // The Unix time, in seconds, of the last status change. A public report
-  // states that the service ends a HealthyBusy session at its idle timeout
-  // when the ping answer has no time_of_last_update. The documentation makes
-  // the field optional and asks to set it only when the status changes. So
-  // the worker sets it at start, and when the status flips.
+  // states that the service ends the instance of a HealthyBusy session at
+  // its idle timeout when the ping answer has no time_of_last_update. The
+  // documentation makes the field optional and asks to set it only when the
+  // status changes. So the worker sets it at start, and when the status
+  // flips.
   let lastStatusChange = nowSeconds();
   const status = (): "Healthy" | "HealthyBusy" =>
     running.size > 0 ? "HealthyBusy" : "Healthy";
@@ -301,9 +317,10 @@ export async function startAgentcoreWorker<TInput = unknown, TOutput = unknown>(
     if (accepted.size > MAX_REMEMBERED_JOBS) {
       accepted.delete(accepted.values().next().value as string);
     }
+    jobCount += 1;
     // runJob catches the failures of the job. The last catch is a guard: an
     // unhandled rejection would end the process.
-    const run: Promise<void> = runJob(options, logger, job, sessionId)
+    const run: Promise<void> = runJob(options, logger, job, sessionId, jobCount)
       .finally(() => updateRunning(() => running.delete(run)))
       .catch(() => undefined);
     updateRunning(() => running.add(run));
@@ -349,11 +366,13 @@ async function runJob<TInput, TOutput>(
   logger: AgentcoreWorkerLogger,
   job: AgentcoreJobDocument<TInput>,
   sessionId: string | undefined,
+  jobCount: number,
 ): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve));
   const { callbackId, region } = job;
-  // The fields of every log line of the job.
-  const fields = { callbackId, runtimeSessionId: sessionId };
+  // The fields of every log line of the job. `jobCount` counts this job
+  // too, so the first job of a process logs 1.
+  const fields = { callbackId, runtimeSessionId: sessionId, jobCount };
   let reporter: CallbackReporter;
   try {
     reporter = new CallbackReporter({

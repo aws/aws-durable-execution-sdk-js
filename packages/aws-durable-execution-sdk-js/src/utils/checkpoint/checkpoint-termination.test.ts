@@ -13,7 +13,6 @@ import { EventEmitter } from "events";
 import { createDefaultLogger } from "../logger/default-logger";
 import { OperationType } from "../../types/wire";
 import { log } from "../logger/logger";
-import { CHECKPOINT_TERMINATION_COOLDOWN_MS } from "../constants/constants";
 
 vi.mock("../logger/logger", () => ({
   log: vi.fn(),
@@ -199,8 +198,16 @@ describe("CheckpointManager Termination Behavior", () => {
         checkpointHandler.setTerminating();
       }, 50);
 
-      // Original checkpoint should still complete
-      await expect(checkpointPromise).resolves.toBeUndefined();
+      // The batch is still sent, but its caller is not resumed after the termination.
+      let originalResolved = false;
+      void checkpointPromise.then(() => {
+        originalResolved = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(
+        mockContext.durableExecutionClient.checkpoint as Mock,
+      ).toHaveBeenCalledTimes(1);
+      expect(originalResolved).toBe(false);
 
       // New checkpoints should not resolve
       const newCheckpoint = checkpointHandler.checkpoint("new-step", {
@@ -217,7 +224,7 @@ describe("CheckpointManager Termination Behavior", () => {
       expect(resolved).toBe(false);
     });
 
-    it("should cancel termination when checkpoint processing starts during cooldown period", async () => {
+    it("should cancel termination when checkpoint processing starts before the scheduled check runs", async () => {
       vi.useFakeTimers();
 
       const mockTerminate = vi.fn();
@@ -250,7 +257,6 @@ describe("CheckpointManager Termination Behavior", () => {
         "Scheduling termination",
         expect.objectContaining({
           reason: "CALLBACK_PENDING",
-          cooldownMs: CHECKPOINT_TERMINATION_COOLDOWN_MS,
         }),
       );
 
@@ -261,13 +267,11 @@ describe("CheckpointManager Termination Behavior", () => {
         Type: "CHAINED_INVOKE",
       });
 
-      // Step 3: Advance time past the termination cooldown
-      await vi.advanceTimersByTimeAsync(
-        CHECKPOINT_TERMINATION_COOLDOWN_MS + 10,
-      );
+      // Step 3: Let the scheduled check run
+      await vi.advanceTimersByTimeAsync(0);
 
-      // At this point, the timer callback should execute and re-check shouldTerminate()
-      // It should find isProcessing=true and cancel termination
+      // The check re-runs shouldTerminate(). It finds isProcessing=true and cancels
+      // termination.
       expect(mockTerminate).not.toHaveBeenCalled();
 
       expect(log).toHaveBeenCalledWith(

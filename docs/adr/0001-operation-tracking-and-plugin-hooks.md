@@ -1,6 +1,6 @@
 # ADR 0001: Operations stay active until their result is ready, and plugin hooks never block operations
 
-Status: accepted.
+Status: accepted. Amended by [ADR 0003](./0003-remove-the-termination-cooldown.md).
 
 ## Definitions
 
@@ -10,9 +10,9 @@ Status: accepted.
   operation waits for something outside the invocation, such as a callback, a timer or a retry.
 - To suspend means to end the invocation with `PENDING`. The service starts a later invocation
   when a waiting operation can make progress.
-- The termination cooldown is `CHECKPOINT_TERMINATION_COOLDOWN_MS`. The checkpoint manager waits
-  this long after it finds no `EXECUTING` operation and at least one waiting operation. Then it
-  suspends the invocation.
+- The termination cooldown was `CHECKPOINT_TERMINATION_COOLDOWN_MS`. The checkpoint manager
+  waited this long after it found no `EXECUTING` operation and at least one waiting operation.
+  ADR 0003 removed it. The manager now schedules the check with `setImmediate`.
 
 ## Context
 

@@ -77,7 +77,6 @@ jobs:
     # 2. For PRs, run only same-repo branches from non-Dependabot actors; forked PRs or Dependabot should not access secrets.
     if: github.event_name != 'pull_request' || (github.actor != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)
     permissions:
-      actions: write
       contents: read
       id-token: write
     # This reusable workflow stays on main, not a SHA. It loads the conformance

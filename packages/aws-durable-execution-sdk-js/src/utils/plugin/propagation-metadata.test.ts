@@ -14,6 +14,12 @@ import type {
   PropagationMetadata,
 } from "../../types/plugin";
 
+// The plugin diagnostics go through the SDK logger; tests capture its warn here.
+const { loggerWarn } = vi.hoisted(() => ({ loggerWarn: vi.fn() }));
+vi.mock("../logger/default-logger", () => ({
+  createDefaultLogger: () => ({ warn: loggerWarn }),
+}));
+
 const input: PropagationInput = {
   executionArn: "arn:execution:one",
   operationId: "invoke-one",
@@ -24,7 +30,7 @@ const input: PropagationInput = {
 describe("propagation metadata collector", () => {
   let warning: MockInstance;
   beforeEach(() => {
-    warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    warning = loggerWarn.mockClear().mockImplementation(() => {});
   });
   afterEach(() => {
     warning.mockRestore();

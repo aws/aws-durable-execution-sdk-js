@@ -3,6 +3,12 @@ import type {
   DurableInstrumentationPluginFactory,
   InvocationInfo,
 } from "../../types/plugin";
+import {
+  describeThrown,
+  fallbackDiagnosticLogger,
+  pluginIdentity,
+  warn,
+} from "./plugin-diagnostic";
 import { createPluginRunner, type PluginRunnerOptions } from "./plugin-runner";
 
 /**
@@ -35,8 +41,9 @@ export function createInvocationPluginRunner(
   options: PluginRunnerOptions = {},
 ): DurableInstrumentationPlugin {
   const plugins: DurableInstrumentationPlugin[] = [];
+  const logger = options.logger ?? fallbackDiagnosticLogger();
 
-  for (const factory of factories) {
+  for (const [index, factory] of factories.entries()) {
     let plugin: DurableInstrumentationPlugin | null | undefined;
     try {
       plugin = factory.createPlugin(info);
@@ -45,13 +52,29 @@ export function createInvocationPluginRunner(
         typeof (plugin as { then?: unknown }).then === "function"
       ) {
         // Do not wait for or dispatch an async result: the factory contract is
-        // synchronous. Still observe failures from untyped JavaScript providers.
-        void Promise.resolve(plugin).catch(() => undefined);
+        // synchronous. A rejection from an untyped JavaScript provider is reported
+        // too, so it is never silent and never an unhandled rejection.
+        warn(
+          logger,
+          "Ignoring plugin: createPlugin returned a Promise. It must return the plugin synchronously.",
+          { factory: pluginIdentity(factory, index, "factories") },
+        );
+        void Promise.resolve(plugin).catch((error: unknown) =>
+          warn(logger, "Ignoring failure creating plugin.", {
+            factory: pluginIdentity(factory, index, "factories"),
+            error: describeThrown(error),
+          }),
+        );
         continue;
       }
-    } catch {
-      // Swallowed for the same reason hook errors are: instrumentation must not
-      // decide whether an execution runs.
+    } catch (error) {
+      // Contained for the same reason hook errors are: instrumentation must not
+      // decide whether an execution runs. It is reported, so the customer can
+      // tell that instrumentation failed.
+      warn(logger, "Ignoring failure creating plugin.", {
+        factory: pluginIdentity(factory, index, "factories"),
+        error: describeThrown(error),
+      });
       continue;
     }
 

@@ -1,5 +1,5 @@
 import type { Serdes } from "../utils/serdes/serdes";
-import type { RetryDecision } from "./step";
+import type { RetryDecision, StepPauseInfo } from "./step";
 import type { WaitForCallbackContext } from "./logger";
 import type { Duration } from "./core";
 import { DurablePromise } from "./durable-promise";
@@ -44,6 +44,17 @@ export interface WaitForCallbackConfig<TOutput = string> {
   heartbeatTimeout?: Duration;
   /** Strategy for retrying failed callback submissions */
   retryStrategy?: (error: Error, attemptCount: number) => RetryDecision;
+  /**
+   * Runs after the submitter step paused the execution, before the SDK ends the invocation.
+   *
+   * @remarks
+   * Works like `StepConfig.onPause` for the submitter step. The submitter step has no
+   * name, so `stepName` is undefined. Only a `retryStrategy` that returns `pause: true` can
+   * pause the submitter step.
+   *
+   * @experimental This option is experimental and may be changed or removed in future releases.
+   */
+  onPause?: ((info: StepPauseInfo) => Promise<void> | void) | undefined;
   /** Deserialization configuration for callback data */
   serdes?: Omit<Serdes<TOutput>, "serialize">;
 }

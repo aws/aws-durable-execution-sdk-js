@@ -45,3 +45,37 @@ describe("buildPreview - issue #621: PATH exclude should drop entire subtree", (
     expect(preview).toEqual({ public: "ok" });
   });
 });
+
+describe("buildPreview - JSON.stringify parity", () => {
+  it("does not copy function-valued properties into the preview", () => {
+    const value: Record<string, unknown> = {};
+    for (let i = 0; i < 10; i++) value[`fn${i}`] = () => i;
+    value.id = "x";
+
+    const preview = buildPreview(value, {
+      mode: PreviewMode.INCLUDE_ALL,
+      maxPreviewBytes: 40,
+    });
+
+    expect(preview).toEqual({ id: "x" });
+  });
+
+  it("does not copy a function-valued toJSON returned by toJSON", () => {
+    const value = {
+      payload: {
+        toJSON() {
+          return {
+            x: 1,
+            toJSON() {
+              throw new Error("the envelope must not call this");
+            },
+          };
+        },
+      },
+    };
+
+    const preview = buildPreview(value, { mode: PreviewMode.INCLUDE_ALL });
+
+    expect(preview).toEqual({ payload: { x: 1 } });
+  });
+});

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { createRetryStrategy, JitterStrategy } from ".";
 
 describe("RetryStrategy", () => {
@@ -357,6 +357,134 @@ describe("RetryStrategy", () => {
           expect(decision.delay!.seconds).toBeGreaterThanOrEqual(1);
         }
       }
+    });
+  });
+
+  describe("explicit undefined config values", () => {
+    const error = new Error("Test error");
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("keeps the default maxAttempts", () => {
+      const strategy = createRetryStrategy({
+        maxAttempts: undefined,
+        jitter: JitterStrategy.NONE,
+      });
+
+      expect(strategy(error, 2).shouldRetry).toBe(true);
+      expect(strategy(error, 3)).toEqual({ shouldRetry: false });
+    });
+
+    it("keeps the default backoffRate", () => {
+      const strategy = createRetryStrategy({
+        initialDelay: { seconds: 2 },
+        backoffRate: undefined,
+        jitter: JitterStrategy.NONE,
+      });
+
+      expect(strategy(error, 2)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 4 },
+      });
+    });
+
+    it("keeps the default jitter", () => {
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      const strategy = createRetryStrategy({
+        initialDelay: { seconds: 10 },
+        jitter: undefined,
+      });
+
+      expect(strategy(error, 1)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 1 },
+      });
+    });
+
+    it("keeps the default initialDelay", () => {
+      const strategy = createRetryStrategy({
+        initialDelay: undefined,
+        jitter: JitterStrategy.NONE,
+      });
+
+      expect(strategy(error, 1)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 5 },
+      });
+    });
+
+    it("keeps the default maxDelay", () => {
+      const strategy = createRetryStrategy({
+        initialDelay: { seconds: 100 },
+        maxDelay: undefined,
+        backoffRate: 4,
+        jitter: JitterStrategy.NONE,
+      });
+
+      // 100 * 4 = 400 seconds, capped at the 300 second default maxDelay.
+      expect(strategy(error, 2)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 300 },
+      });
+    });
+  });
+
+  describe("pauseEvery", () => {
+    const error = new Error("Test error");
+    const pausing = () =>
+      createRetryStrategy({
+        maxAttempts: 20,
+        initialDelay: { seconds: 30 },
+        backoffRate: 1,
+        jitter: JitterStrategy.FULL,
+        pauseEvery: 5,
+      });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("pauses only on multiples of pauseEvery", () => {
+      const strategy = pausing();
+
+      expect(strategy(error, 4).pause).toBeUndefined();
+      expect(strategy(error, 5).pause).toBe(true);
+      expect(strategy(error, 6).pause).toBeUndefined();
+      expect(strategy(error, 10).pause).toBe(true);
+    });
+
+    it("applies the configured jitter to the delay of a pausing attempt", () => {
+      // FULL jitter with Math.random() = 0 gives the minimum delay of 1 second.
+      vi.spyOn(Math, "random").mockReturnValue(0);
+
+      expect(pausing()(error, 5)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 1 },
+        pause: true,
+      });
+    });
+
+    it("applies jitter as usual to the other attempts", () => {
+      vi.spyOn(Math, "random").mockReturnValue(0);
+
+      expect(pausing()(error, 6)).toEqual({
+        shouldRetry: true,
+        delay: { seconds: 1 },
+      });
+    });
+
+    it("does not pause when the strategy stops retrying", () => {
+      const strategy = createRetryStrategy({ maxAttempts: 5, pauseEvery: 5 });
+
+      expect(strategy(error, 5)).toEqual({ shouldRetry: false });
+    });
+
+    it("does not pause without pauseEvery", () => {
+      const strategy = createRetryStrategy({ maxAttempts: 20 });
+
+      expect(strategy(error, 5).pause).toBeUndefined();
     });
   });
 });

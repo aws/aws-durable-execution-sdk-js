@@ -2,7 +2,7 @@
 
 > **Experimental.** Every API in this package is experimental. It may change or be removed in a future release, without a major version bump.
 
-Run job handlers inside an AWS Lambda MicroVM for the [`microvm` and `microvmSession` operations](../aws-durable-execution-sdk-js-extras). The worker receives each job, sends heartbeats while it runs, and reports its result to the durable function.
+Run job handlers inside an AWS Lambda MicroVM for the [`microvm` and `microvmSession` operations](../aws-durable-execution-sdk-js-extensions). The worker receives each job, sends heartbeats while it runs, and reports its result to the durable function.
 
 The package root exports the code that every compute type shares, such as `CallbackReporter`. The MicroVM worker is in the `@aws/durable-execution-sdk-js-compute-worker/microvm` subpath. The AgentCore Runtime worker is in the `@aws/durable-execution-sdk-js-compute-worker/agentcore` subpath. Both subpaths also export the shared code.
 
@@ -122,7 +122,7 @@ createServer(listener).listen(8080);
 
 ### Suspend when idle
 
-A session with `autoSuspendOnIdle: true` makes the worker suspend its own MicroVM after the idle time without a job. The worker never suspends during a job. The SDK never calls `ResumeMicrovm`. The service resumes the MicroVM on the next job request only when the session sets `idlePolicy.autoResumeEnabled`. See [Suspend a MicroVM between jobs](../aws-durable-execution-sdk-js-extras#suspend-a-microvm-between-jobs).
+A session with `autoSuspendOnIdle: true` makes the worker suspend its own MicroVM after the idle time without a job. The worker never suspends during a job. The SDK never calls `ResumeMicrovm`. The service resumes the MicroVM on the next job request only when the session sets `idlePolicy.autoResumeEnabled`. See [Suspend a MicroVM between jobs](../aws-durable-execution-sdk-js-extensions/docs/microvm.md#suspending-the-microvm-between-jobs).
 
 ### Permissions
 
@@ -134,12 +134,18 @@ A session with `autoSuspendOnIdle: true` also needs `lambda:SuspendMicrovm` on t
 
 > **Experimental.** The `agentcore` subpath is experimental, like `microvm`.
 
-The `@aws/durable-execution-sdk-js-compute-worker/agentcore` subpath runs the jobs of the [`agentcore` operation](../aws-durable-execution-sdk-js-extras#run-a-job-in-agentcore-runtime) inside an Amazon Bedrock AgentCore Runtime agent. It implements the AgentCore HTTP contract itself and adds no dependency.
+The `@aws/durable-execution-sdk-js-compute-worker/agentcore` subpath runs the jobs of the [`agentcore` operation](../aws-durable-execution-sdk-js-extensions/docs/agentcore.md) inside an Amazon Bedrock AgentCore Runtime agent. It implements the AgentCore HTTP contract itself and adds no dependency.
+
+This section uses three AgentCore terms:
+
+- **Agent runtime:** the agent you deploy. Its settings include the idle timeout (`idleRuntimeSessionTimeout`) and `maxLifetime`.
+- **Session:** the work under one runtime session ID. The session stays valid until the durable function stops it or the agent runtime is deleted.
+- **Instance:** the microVM that runs a session at a given time. The idle timeout and `maxLifetime` end the instance, not the session. The next request with the same session ID gets a new instance, without the memory and files of the old one.
 
 The durable function:
 
 ```typescript
-import { agentcore } from "@aws/durable-execution-sdk-js-extras/compute/agentcore";
+import { agentcore } from "@aws/durable-execution-sdk-js-extensions/compute/agentcore";
 
 const review = await agentcore<{ approved: boolean }>(context, "review", { pr: 7 }, {
   agentRuntimeArn: process.env.AGENT_RUNTIME_ARN!,
@@ -168,18 +174,28 @@ The worker listens on port 8080. AgentCore Runtime requires the agent to listen 
 
 The worker remembers the last 1,000 callback IDs in memory. So a retried delivery runs a job once, unless at least 1,000 other jobs arrived in between, or the worker process restarted.
 
-The handler's context has `sessionId`: the AgentCore runtime session ID from the `X-Amzn-Bedrock-AgentCore-Runtime-Session-Id` request header. It is `undefined` when the request has no such header. The worker's log lines for a job carry it as `runtimeSessionId`, next to `callbackId`.
+The handler's context has `sessionId`: the AgentCore runtime session ID from the `X-Amzn-Bedrock-AgentCore-Runtime-Session-Id` request header. It is `undefined` when the request has no such header. The worker's own job lines carry it as `runtimeSessionId`, next to `callbackId` and `jobCount`. These are "job started", "job succeeded", "job failed", and the worker's errors and warnings for the job. Heartbeat lines, warnings of the callback reporter, and the handler's `context.logger` calls do not get these fields. The handler can add `callbackId` and `runtimeSessionId` from its context.
 
 The worker sends heartbeats while the job runs, when the job has a `heartbeatTimeout`. It then completes the callback with the handler's result or error.
 
 The handler runs on the event loop that also answers `/ping` and sends heartbeats. Synchronous CPU work blocks both while it runs. So run CPU-bound work in a worker thread or a child process.
 
-After the agent runtime's idle timeout (`idleRuntimeSessionTimeout`), the same session ID silently gets a new microVM, and the memory and files of the old one are lost. The `agentcore` operation sends one job per session. So a new microVM cannot receive a later job of the same operation. The idle timeout matters only while the job runs, and the worker then reports `HealthyBusy`, which keeps the session alive.
+After the agent runtime's idle timeout (`idleRuntimeSessionTimeout`), the same session ID silently gets a new instance, and the memory and files of the old one are lost. The `agentcore` operation sends one job per session. So a new instance cannot receive a later job of the same operation. The idle timeout matters only while the job runs, and the worker then reports `HealthyBusy`, which keeps the session's instance alive.
 
 Permissions:
 
 - The function's execution role needs `bedrock-agentcore:InvokeAgentRuntime` and `bedrock-agentcore:StopRuntimeSession` on both the agent runtime ARN and `<runtime ARN>/runtime-endpoint/*`. Without the endpoint resource, the service denies the call on `<runtime ARN>/runtime-endpoint/DEFAULT`.
 - The agent runtime's execution role needs `lambda:SendDurableExecutionCallbackSuccess`, `lambda:SendDurableExecutionCallbackFailure`, and `lambda:SendDurableExecutionCallbackHeartbeat` on the function ARN (`arn:aws:lambda:<region>:<account>:function:<name>:*`).
+
+### State in a session
+
+AgentCore runs every request with the same runtime session ID in the same microVM and the same worker process. So a job can read the files and the memory, such as a module-level cache, that an earlier job of the session left. `context.sessionId` names the session of a job.
+
+The state lasts only as long as the runtime instance. The instance ends when the runtime's idle timeout (`idleRuntimeSessionTimeout`) passes with no running job, or when the runtime's `maxLifetime` ends. The next job of the same session ID then gets a new instance with no memory or files from the earlier jobs. The durable function stopping the session also ends the state. So the idle timeout must be longer than any wait between two jobs of one session.
+
+The worker starts each job when it arrives, also while another job of the session runs. The jobs then share the files and the memory. So keep shared state safe for parallel jobs, or send the jobs one at a time.
+
+See [Run a job in AgentCore Runtime](../aws-durable-execution-sdk-js-extensions/docs/agentcore.md) for the durable function side.
 
 ### Rules for AgentCore jobs
 
@@ -193,7 +209,7 @@ Permissions:
 ## Reference
 
 - [MicroVM worker reference](docs/worker.md): hook handling, heartbeats, result reporting, duplicate jobs, idle suspend, suspend and terminate hooks, and best practices.
-- [MicroVM operations reference](../aws-durable-execution-sdk-js-extras/docs/microvm.md): the contract between the operations and the worker.
+- [MicroVM operations reference](../aws-durable-execution-sdk-js-extensions/docs/microvm.md): the contract between the operations and the worker.
 - Lower-level exports: `parseRunHookRequest`, `parseJobRequest`, and `CallbackReporter`.
 - Source: [`src/microvm/worker.ts`](src/microvm/worker.ts), [`src/callback-reporter.ts`](src/callback-reporter.ts), and [`src/microvm/payload.ts`](src/microvm/payload.ts).
 - AgentCore worker source: [`src/agentcore/worker.ts`](src/agentcore/worker.ts).

@@ -8,7 +8,7 @@ import {
   type Mock,
 } from "vitest";
 import { createDurableContext } from "./durable-context";
-import { DurableExecutionMode, Duration } from "../../types";
+import { DurableExecutionMode, Duration, StepSemantics } from "../../types";
 import { DurablePromise } from "../../types/durable-promise";
 import { Context } from "aws-lambda";
 import { OperationStatus } from "../../types/wire";
@@ -176,6 +176,83 @@ describe("DurableContext", () => {
 
       const brand = Symbol.for("@aws/durable-execution-sdk-js/durable-context");
       expect((context as any)[brand]).toBe(true);
+    });
+  });
+
+  describe("defaultStepSemantics", () => {
+    it("passes the execution's default step semantics to the step handler", async () => {
+      const context = createDurableContext(
+        createMockExecutionContext(),
+        mockContext,
+        DurableExecutionMode.ExecutionMode,
+        mockLogger,
+        undefined,
+        {
+          ...mockDurableExecution,
+          defaultStepSemantics: StepSemantics.AtLeastOnceAsync,
+        },
+      );
+
+      await context.step(async (): Promise<string> => "result");
+
+      const createStepHandler = mod_step_handler.createStepHandler as Mock;
+      expect(createStepHandler.mock.calls[0][10]).toBe(
+        StepSemantics.AtLeastOnceAsync,
+      );
+    });
+  });
+
+  describe("defaultRetryStrategy", () => {
+    it("passes the execution's default retry strategy to the step handler", async () => {
+      const defaultRetryStrategy = () => ({ shouldRetry: false });
+      const context = createDurableContext(
+        createMockExecutionContext(),
+        mockContext,
+        DurableExecutionMode.ExecutionMode,
+        mockLogger,
+        undefined,
+        {
+          ...mockDurableExecution,
+          defaultRetryStrategy,
+        },
+      );
+
+      await context.step(async (): Promise<string> => "result");
+
+      const createStepHandler = mod_step_handler.createStepHandler as Mock;
+      expect(createStepHandler.mock.calls[0][11]).toBe(defaultRetryStrategy);
+    });
+
+    it("passes the default retry strategy to child contexts", async () => {
+      const defaultRetryStrategy = () => ({ shouldRetry: false });
+      const context = createDurableContext(
+        createMockExecutionContext(),
+        mockContext,
+        DurableExecutionMode.ExecutionMode,
+        mockLogger,
+        undefined,
+        {
+          ...mockDurableExecution,
+          defaultRetryStrategy,
+        },
+      );
+      const runInChildContext =
+        mod_run_in_child_context_handler.createRunInChildContextHandler as Mock;
+      runInChildContext.mockReturnValue(vi.fn());
+
+      await context.runInChildContext("child", async () => "result");
+
+      const createChildContext = runInChildContext.mock.calls[0][5];
+      const child = createChildContext(
+        createMockExecutionContext(),
+        mockContext,
+        DurableExecutionMode.ExecutionMode,
+        mockLogger,
+      );
+      await child.step(async (): Promise<string> => "result");
+
+      const createStepHandler = mod_step_handler.createStepHandler as Mock;
+      expect(createStepHandler.mock.calls[0][11]).toBe(defaultRetryStrategy);
     });
   });
 
@@ -934,6 +1011,38 @@ describe("DurableContext", () => {
 
       expect(context.promise.race).toBeDefined();
       expect(typeof context.promise.race).toBe("function");
+    });
+
+    it("reads an old race checkpoint through the context's default serdes", async () => {
+      const blockHandler = vi.fn().mockResolvedValue(0);
+      (
+        mod_run_in_child_context_handler.createRunInChildContextHandler as Mock
+      ).mockReturnValue(blockHandler);
+      const context = createDurableContext(
+        createMockExecutionContext(),
+        mockContext,
+        DurableExecutionMode.ExecutionMode,
+        mockLogger,
+        undefined,
+        mockDurableExecution,
+      );
+      context.configureSerdes({
+        defaultSerdes: {
+          serialize: async (value) => `enc:${JSON.stringify(value)}`,
+          deserialize: async (data) =>
+            data === undefined ? undefined : JSON.parse(data.slice(4)),
+        },
+      });
+
+      context.promise.race([new DurablePromise(() => Promise.resolve(1))]);
+
+      const { serdes } = blockHandler.mock.calls[0][2];
+      await expect(
+        serdes.deserialize('enc:"fast result"', {
+          entityId: "id",
+          durableExecutionArn: "arn",
+        }),
+      ).resolves.toBe("fast result");
     });
 
     it("should provide promise.any", () => {

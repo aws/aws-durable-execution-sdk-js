@@ -21,7 +21,7 @@ export const handler = withDurableExecution(
       async (childContext: DurableContext) =>
         await childContext.wait("wait-2-seconds", { seconds: 2 }),
       async (childContext: DurableContext) =>
-        await childContext.wait("wait-5-seconds", { seconds: 5 }),
+        await childContext.wait("wait-3-seconds", { seconds: 3 }),
     ]);
     log("After waits");
     return "Completed waits";

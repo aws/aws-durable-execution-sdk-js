@@ -54,8 +54,9 @@ import {
   PluginInvocationStatus,
 } from "./types/plugin";
 
-// Lambda response size limit is 6MB
-const LAMBDA_RESPONSE_SIZE_LIMIT = 6 * 1024 * 1024 - 50; // 6MB in bytes, minus 50 bytes for envelope
+// Lambda synchronous response size limit (6 MB). It is compared against the
+// whole serialized response envelope, so no envelope allowance is subtracted.
+const LAMBDA_RESPONSE_SIZE_LIMIT = 6 * 1024 * 1024;
 
 async function runHandler<
   Input,
@@ -128,7 +129,10 @@ async function runHandler<
   const plugin: DurableInstrumentationPlugin = createInvocationPluginRunner(
     pluginFactories,
     invocationInfo,
-    { getRemainingTimeMs: executionContext.getRemainingTimeMs },
+    {
+      getRemainingTimeMs: executionContext.getRemainingTimeMs,
+      logger: createDefaultLogger(executionContext),
+    },
   );
 
   // Create checkpoint manager and step data emitter
@@ -193,6 +197,8 @@ async function runHandler<
     stepDataEmitter,
     plugin,
     setTerminating: (): void => checkpointManager.setTerminating(),
+    defaultStepSemantics: config?.defaultStepSemantics,
+    defaultRetryStrategy: config?.defaultRetryStrategy,
   };
 
   // Config was validated above; map childOperationsDepth to the root budget.
@@ -257,10 +263,9 @@ async function runHandler<
       };
 
       try {
-        log(
-          "🎯",
-          `Starting handler execution, handler event: ${customerHandlerEvent}`,
-        );
+        log("🎯", "Starting handler execution", () => ({
+          handlerEvent: customerHandlerEvent,
+        }));
         let handlerPromiseResolved = false;
         let terminationPromiseResolved = false;
         /**
@@ -415,10 +420,16 @@ async function runHandler<
         }
 
         log("✅", "Returning normal completion response");
-        // Stringify the result once to avoid multiple JSON.stringify calls
+        // Stringify the result once to avoid multiple JSON.stringify calls.
+        // The runtime serializes the response envelope again, so measure that
+        // final envelope rather than the result string.
         const serializedResult = JSON.stringify(result);
+        const serializedResponse = JSON.stringify({
+          Status: InvocationStatus.SUCCEEDED,
+          Result: serializedResult,
+        });
         const serializedSize = new TextEncoder().encode(
-          serializedResult,
+          serializedResponse,
         ).length;
 
         // Check if the response size exceeds the Lambda limit
@@ -574,6 +585,36 @@ async function runHandler<
           // Continue anyway - the checkpoint will be retried on next invocation
         }
 
+        // The handler threw, but a checkpoint queued before the throw can fail while the
+        // queue drains, for example the SUCCEED of an AtLeastOnceAsync step. If the failure
+        // ends only this invocation, FAILED would end the execution without that update.
+        // Rethrowing the classified checkpoint error lets Lambda retry the invocation. A
+        // failure that ends the execution, such as a validation error, still answers FAILED.
+        if (
+          executionContext.terminationManager.isTerminationRequested() &&
+          !durableExecution.checkpointManager.isCheckpointTokenRevoked()
+        ) {
+          const lateTermination =
+            await executionContext.terminationManager.getTerminationPromise();
+          if (
+            lateTermination.reason === TerminationReason.CHECKPOINT_FAILED &&
+            isUnrecoverableInvocationError(lateTermination.error)
+          ) {
+            log("🛑", "Checkpoint failed after the handler threw");
+            // As on the invocation-error path above, plugins hear RETRYING once before the
+            // rethrow, so they drain their work and flush telemetry.
+            await plugin.onInvocationEnd?.({
+              ...invocationBaseInfo,
+              status: PluginInvocationStatus.RETRYING,
+              executionInput: customerHandlerEvent,
+              executionError: lateTermination.error,
+              executionResult: undefined,
+              operations: toOperationInfoMap(executionContext._stepData),
+            });
+            throw lateTermination.error;
+          }
+        }
+
         // The handler threw. A withdrawn token means the service records neither that error
         // nor anything else from this invocation, so the invocation suspends instead. The
         // error still reaches plugins.
@@ -658,6 +699,28 @@ function validateDurableExecutionEvent(event: unknown): void {
       "Unexpected payload provided to start the durable execution.\n" +
         "Check your resource configurations to confirm the durability is set.",
     );
+  }
+}
+
+/**
+ * Writes an ERROR diagnostic for a plugin loading failure. The invocation returns FAILED
+ * with the same error, so this only makes the failure visible in the function's logs. It uses
+ * the default logger, built from the event and context the same way initializeExecutionContext
+ * builds its init logger. Building or writing the diagnostic never changes the invocation result.
+ */
+function logPluginLoadFailure(
+  error: unknown,
+  event: DurableExecutionInvocationInput,
+  context: Context,
+): void {
+  try {
+    createDefaultLogger({
+      durableExecutionArn: event.DurableExecutionArn,
+      requestId: context.awsRequestId,
+      tenantId: context.tenantId,
+    }).error("Plugin loading failed; failing the invocation.", error);
+  } catch {
+    // A diagnostic failure must not replace the original durable failure.
   }
 }
 
@@ -777,6 +840,7 @@ export const withDurableExecution = <
       // the invocation is described.
       pluginFactories = await pluginFactoriesPromise;
     } catch (error) {
+      logPluginLoadFailure(error, event, context);
       return {
         Status: InvocationStatus.FAILED,
         Error: createErrorObjectFromError(error),

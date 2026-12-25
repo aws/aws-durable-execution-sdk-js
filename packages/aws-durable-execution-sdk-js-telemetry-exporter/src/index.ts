@@ -67,6 +67,9 @@ export type { RedshiftExporterConfig } from "./exporters/redshift-exporter";
 export { OpenSearchExporter } from "./exporters/opensearch-exporter";
 export type { OpenSearchExporterConfig } from "./exporters/opensearch-exporter";
 
+export { ElasticExporter } from "./exporters/elastic-exporter";
+export type { ElasticExporterConfig } from "./exporters/elastic-exporter";
+
 export { SQSExporter } from "./exporters/sqs-exporter";
 export type { SQSExporterConfig } from "./exporters/sqs-exporter";
 

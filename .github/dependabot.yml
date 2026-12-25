@@ -2,8 +2,7 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions"
-    # "/" covers .github/workflows. The composite action needs its own entry,
-    # or Dependabot never updates its SHA pins.
+    # "/" covers .github/workflows. Composite actions need their own entry.
     directories:
       - "/"
       - "/.github/actions/*"

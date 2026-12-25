@@ -82,6 +82,23 @@ export class WorkerServerApiHandler {
           this.executionManager,
         );
       case ApiType.CheckpointDurableExecutionState: {
+        if ((this.checkpointDelaySettings ?? 0) === 0) {
+          // `checkpointDelay` is documented as *added* delay, so an absent or
+          // zero delay means no timer at all. Returning a plain value lets
+          // `CheckpointWorker.handleMessage` take its synchronous branch and
+          // post the response before this message's callback returns.
+          //
+          // Messages on a single port are delivered in order, so the
+          // checkpoint response always precedes the response of any message
+          // that arrives after it. The old zero-delay timer deferred the
+          // response by at least one event-loop turn, letting a later message
+          // respond first.
+          return processCheckpointDurableExecution(
+            data.params.DurableExecutionArn,
+            data.params,
+            this.executionManager,
+          );
+        }
         return new Promise<CheckpointDurableExecutionResponse>(
           (resolve, reject) => {
             setTimeout(() => {

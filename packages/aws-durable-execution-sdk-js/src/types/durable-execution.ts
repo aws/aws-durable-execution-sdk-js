@@ -7,6 +7,7 @@ import type {
   CheckpointDurableExecutionResponse,
   GetDurableExecutionStateRequest,
   GetDurableExecutionStateResponse,
+  PauseDurableExecutionRequest,
 } from "./wire";
 import type { DurableContext } from "./durable-context";
 import type { DurableLogger } from "./durable-logger";
@@ -16,6 +17,7 @@ import type {
   DurableExecutionInvocationOutput,
 } from "./core";
 import type { DurableInstrumentationPluginFactory } from "./plugin";
+import type { RetryDecision, StepSemantics } from "./step";
 
 /**
  * A handler function type for a durable execution that provides automatic state persistence,
@@ -240,6 +242,11 @@ export interface DurableExecutionConfig {
      * their children re-parent onto the ancestor, so they are transparent to
      * this count (they don't consume a level).
      *
+     * Promise combinators (`ctx.promise.*`) are not preserved either. Their
+     * member operations belong to the context that created them, so a
+     * combinator has no child operations of its own and does not consume a
+     * level.
+     *
      * Applies to both **succeeded and failed** contexts (a failed branch's
      * children are often the most useful to inspect). A failed context still
      * throws its checkpointed error on replay and is never re-executed, so
@@ -261,6 +268,46 @@ export interface DurableExecutionConfig {
      */
     childOperationsDepth?: number;
   };
+
+  /**
+   * The semantics for every step that does not set `StepConfig.semantics`.
+   *
+   * @remarks
+   * Applies to the steps of every context in the execution, including child contexts,
+   * `map` items and `parallel` branches. It also applies to steps that SDK extensions create,
+   * unless the extension sets `semantics` itself. A step's own `semantics` wins over this value.
+   *
+   * Before you set `StepSemantics.AtLeastOnceAsync` here, read its remarks. A step whose
+   * result becomes an idempotency key for a later step needs its own `AtLeastOnce`.
+   *
+   * ```typescript
+   * export const handler = withDurableExecution(myHandler, {
+   *   defaultStepSemantics: StepSemantics.AtLeastOnceAsync,
+   * });
+   * ```
+   *
+   * @defaultValue `StepSemantics.AtLeastOnce`
+   */
+  defaultStepSemantics?: StepSemantics;
+
+  /**
+   * The retry strategy for every step that does not set `StepConfig.retryStrategy`.
+   *
+   * @remarks
+   * Applies to the steps of every context in the execution, including child contexts,
+   * `map` items and `parallel` branches. It also applies to steps that SDK extensions create,
+   * unless the extension sets `retryStrategy` itself. A step's own `retryStrategy` wins over
+   * this value.
+   *
+   * ```typescript
+   * export const handler = withDurableExecution(myHandler, {
+   *   defaultRetryStrategy: () => ({ shouldRetry: false }),
+   * });
+   * ```
+   *
+   * @defaultValue `retryPresets.default`
+   */
+  defaultRetryStrategy?: (error: Error, attemptCount: number) => RetryDecision;
 }
 
 /**
@@ -331,6 +378,24 @@ export interface DurableExecutionClient {
     params: CheckpointDurableExecutionRequest,
     logger?: DurableLogger,
   ): Promise<CheckpointDurableExecutionResponse>;
+
+  /**
+   * Asks the backend to pause the durable execution.
+   *
+   * The SDK calls this when a step's retry decision has `pause: true`.
+   * The method is optional. Without it, such a step retries as if `pause` were not set.
+   *
+   * A pause is asynchronous. The backend answers a later checkpoint without a
+   * `CheckpointToken` once the pause takes effect.
+   *
+   * @param params - Request parameters including the execution ARN and an idempotency token
+   *
+   * @throws Will throw an error if the backend rejects the request, for example because the
+   *         caller lacks permission to pause the execution
+   *
+   * @experimental This method is experimental and may be changed or removed in future releases.
+   */
+  pauseExecution?(params: PauseDurableExecutionRequest): Promise<void>;
 }
 
 /**

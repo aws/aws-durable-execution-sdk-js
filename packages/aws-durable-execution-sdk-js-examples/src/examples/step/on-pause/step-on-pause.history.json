@@ -1,0 +1,151 @@
+[
+  {
+    "EventType": "ExecutionStarted",
+    "EventId": 1,
+    "Id": "418a6f64-9580-43a6-95d1-c0af0f188b6a",
+    "EventTimestamp": "2026-12-02T16:34:24.754Z",
+    "ExecutionStartedDetails": {
+      "Input": {
+        "Payload": "{}"
+      }
+    }
+  },
+  {
+    "EventType": "StepStarted",
+    "SubType": "Step",
+    "EventId": 2,
+    "Id": "c4ca4238a0b92382",
+    "Name": "call-payment-service",
+    "EventTimestamp": "2026-12-02T16:34:25.440Z",
+    "StepStartedDetails": {}
+  },
+  {
+    "EventType": "StepFailed",
+    "SubType": "Step",
+    "EventId": 3,
+    "Id": "c4ca4238a0b92382",
+    "Name": "call-payment-service",
+    "EventTimestamp": "2026-12-02T16:34:25.443Z",
+    "StepFailedDetails": {
+      "Error": {
+        "Payload": {
+          "ErrorMessage": "Payment service unavailable (attempt 1)",
+          "ErrorType": "Error"
+        }
+      },
+      "RetryDetails": {
+        "NextAttemptDelaySeconds": 30,
+        "CurrentAttempt": 1
+      }
+    }
+  },
+  {
+    "EventType": "InvocationCompleted",
+    "EventId": 4,
+    "EventTimestamp": "2026-12-02T16:34:25.467Z",
+    "InvocationCompletedDetails": {
+      "StartTimestamp": "2026-12-02T16:34:24.747Z",
+      "EndTimestamp": "2026-12-02T16:34:25.467Z",
+      "Error": {},
+      "RequestId": "4434d285-cb36-43b4-b5ea-fd66704df785"
+    }
+  },
+  {
+    "EventType": "StepStarted",
+    "SubType": "Step",
+    "EventId": 5,
+    "Id": "c4ca4238a0b92382",
+    "Name": "call-payment-service",
+    "EventTimestamp": "2026-12-02T16:34:55.447Z",
+    "StepStartedDetails": {}
+  },
+  {
+    "EventType": "StepFailed",
+    "SubType": "Step",
+    "EventId": 6,
+    "Id": "c4ca4238a0b92382",
+    "Name": "call-payment-service",
+    "EventTimestamp": "2026-12-02T16:34:55.447Z",
+    "StepFailedDetails": {
+      "Error": {
+        "Payload": {
+          "ErrorMessage": "Payment service unavailable (attempt 2)",
+          "ErrorType": "Error"
+        }
+      },
+      "RetryDetails": {
+        "NextAttemptDelaySeconds": 30,
+        "CurrentAttempt": 1
+      }
+    }
+  },
+  {
+    "EventType": "InvocationCompleted",
+    "EventId": 7,
+    "EventTimestamp": "2026-12-02T16:34:55.448Z",
+    "InvocationCompletedDetails": {
+      "StartTimestamp": "2026-12-02T16:34:55.445Z",
+      "EndTimestamp": "2026-12-02T16:34:55.448Z",
+      "Error": {},
+      "RequestId": "8c077650-a0f2-4fdf-9283-b844bb378534"
+    }
+  },
+  {
+    "EventType": "InvocationCompleted",
+    "EventId": 8,
+    "EventTimestamp": "2026-12-02T16:34:55.474Z",
+    "InvocationCompletedDetails": {
+      "StartTimestamp": "2026-12-02T16:34:55.471Z",
+      "EndTimestamp": "2026-12-02T16:34:55.474Z",
+      "Error": {},
+      "RequestId": "b0ed7cbf-64e3-4e62-a806-e855227d86a1"
+    }
+  },
+  {
+    "EventType": "StepStarted",
+    "SubType": "Step",
+    "EventId": 9,
+    "Id": "c4ca4238a0b92382",
+    "Name": "call-payment-service",
+    "EventTimestamp": "2026-12-02T16:35:25.475Z",
+    "StepStartedDetails": {}
+  },
+  {
+    "EventType": "StepSucceeded",
+    "SubType": "Step",
+    "EventId": 10,
+    "Id": "c4ca4238a0b92382",
+    "Name": "call-payment-service",
+    "EventTimestamp": "2026-12-02T16:35:25.475Z",
+    "StepSucceededDetails": {
+      "Result": {
+        "Payload": "\"payment accepted\""
+      },
+      "RetryDetails": {
+        "CurrentAttempt": 2
+      }
+    }
+  },
+  {
+    "EventType": "InvocationCompleted",
+    "EventId": 11,
+    "EventTimestamp": "2026-12-02T16:35:25.476Z",
+    "InvocationCompletedDetails": {
+      "StartTimestamp": "2026-12-02T16:35:25.474Z",
+      "EndTimestamp": "2026-12-02T16:35:25.476Z",
+      "Error": {},
+      "RequestId": "2836a444-fce9-4514-bcbd-15009aa0d2d8"
+    }
+  },
+  {
+    "EventType": "ExecutionSucceeded",
+    "EventId": 12,
+    "Id": "418a6f64-9580-43a6-95d1-c0af0f188b6a",
+    "EventTimestamp": "2026-12-02T16:35:25.477Z",
+    "ExecutionSucceededDetails": {
+      "Result": {
+        "Payload": "\"payment accepted\""
+      }
+    }
+  }
+]

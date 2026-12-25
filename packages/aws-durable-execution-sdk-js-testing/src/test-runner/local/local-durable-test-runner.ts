@@ -27,6 +27,7 @@ import {
   SendDurableExecutionCallbackHeartbeatRequest,
 } from "@aws-sdk/client-lambda";
 import { CheckpointWorkerApiClient } from "./api-client/checkpoint-worker-api-client";
+import { realSetImmediate } from "./real-timers/real-timers";
 
 export type { LocalDurableTestRunnerParameters };
 
@@ -552,6 +553,7 @@ export class LocalDurableTestRunner<TResult = any>
       this.fakeClock = install({
         shouldAdvanceTime: true,
         shouldClearNativeTimers: true,
+        toNotFake: ["setImmediate", "clearImmediate"],
         now: Date.now(),
       });
     }
@@ -607,8 +609,21 @@ export class LocalDurableTestRunner<TResult = any>
    * @see {@link LocalDurableTestRunner.setupTestEnvironment} for initializing the test environment
    */
   static async teardownTestEnvironment() {
-    this.fakeClock?.uninstall();
-    this.fakeClock = undefined;
+    if (this.fakeClock) {
+      // `setImmediate` is left native (see `toNotFake` in setup), so immediates
+      // queued by the test are still pending here. Uninstalling the clock first
+      // would run them against the next test's environment. Yield twice to let
+      // a pending immediate run and to let one immediate it queues run too.
+      //
+      // Two levels is a deliberate bound, not a proof: immediates nested deeper
+      // than two still run after uninstall. Draining to exhaustion would hang on
+      // a self-requeueing immediate, so the bound stays small and the limit is
+      // asserted in native-immediate.integration.test.ts.
+      await new Promise<void>((resolve) => realSetImmediate(resolve));
+      await new Promise<void>((resolve) => realSetImmediate(resolve));
+      this.fakeClock.uninstall();
+      this.fakeClock = undefined;
+    }
     return CheckpointWorkerManager.getInstance().teardown();
   }
 }

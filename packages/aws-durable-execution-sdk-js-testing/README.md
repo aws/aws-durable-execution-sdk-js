@@ -136,8 +136,10 @@ The test needs AWS credentials that can invoke the function and read its history
 ### Run a function from the command line
 
 ```bash
-npx run-durable --skip-time path/to/handler.js
+npx --package=@aws/durable-execution-sdk-js-testing run-durable --skip-time path/to/handler.js
 ```
+
+The `--package` option makes npx use the AWS-published testing SDK.
 
 See the [run-durable CLI guide](./RUN_DURABLE_CLI.md).
 
@@ -145,6 +147,7 @@ See the [run-durable CLI guide](./RUN_DURABLE_CLI.md).
 
 - **Reuse a runner.** Call `runner.reset()` between tests that share one runner instance. It clears the data of the previous execution.
 - **Pause and resume.** `runner.pauseExecution()` ends the current invocation of a running local execution. No invocation starts until `runner.resumeExecution()`. Use them to test what replays after an interruption. Both methods are experimental.
+- **Steps that pause from the retry decision.** A step whose retry decision has `pause: true` pauses a local execution the same way. Call `runner.resumeExecution()` to run the next attempt. The step's `onPause` hook runs locally after the pause. Locally the hook always finishes, even when a checkpoint from another `parallel` or `map` branch ends the invocation first. In Lambda, that case can lose the hook's work.
 - **Mocks.** The handler runs in the test process. So `vi.mock` and other module mocks apply inside steps.
 - **Fake timers.** `skipTime: true` installs fake timers. Setup throws when fake timers are already installed, for example by `vi.useFakeTimers()`.
 - **Cloud runner options.** `CloudDurableTestRunner` accepts a `client` (a `LambdaClient`) and `config: { pollInterval, invocationType }`. `pollInterval` defaults to 1000 ms. `invocationType` defaults to `InvocationType.RequestResponse`. `waitForData` on a cloud operation needs `InvocationType.Event`.

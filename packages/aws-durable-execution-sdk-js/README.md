@@ -170,12 +170,112 @@ await context.step("call-api", async () => callApi(), {
 
 `retryStrategy` can also be a function `(error, attemptCount) => ({ shouldRetry, delay })`. `retryPresets` has ready-made strategies. A step that fails after its last attempt throws `StepError`.
 
+To set one default for every step, pass `defaultRetryStrategy` to `withDurableExecution`. This example makes retries opt-in. A step's own `retryStrategy` still wins:
+
+```typescript
+export const handler = withDurableExecution(myHandler, {
+  defaultRetryStrategy: retryPresets.noRetry,
+});
+```
+
+The default applies to steps in child contexts, `map` items, `parallel` branches, and SDK extensions unless those steps set their own strategy.
+
+### Pause after repeated failures
+
+A retry decision can ask to pause the execution (experimental). When the retry strategy returns `pause: true` together with `shouldRetry: true`, the SDK saves the retry and pauses the execution. An operator then checks the problem and resumes the execution with the Lambda `ResumeDurableExecution` API. After the resume, the next attempt runs.
+
+`createRetryStrategy` has a `pauseEvery` option. It returns `pause: true` on every `pauseEvery`-th failed attempt that it retries:
+
+```typescript
+await context.step("call-api", async () => callApi(), {
+  retryStrategy: createRetryStrategy({
+    maxAttempts: 20,
+    initialDelay: { seconds: 30 },
+    pauseEvery: 5, // pause after attempts 5, 10, 15, ...
+  }),
+});
+```
+
+A custom strategy sets `pause` itself:
+
+```typescript
+await context.step("call-api", async () => callApi(), {
+  retryStrategy: (error, attempt) => ({
+    shouldRetry: attempt < 20,
+    delay: { seconds: 30 },
+    pause: attempt === 5 && error instanceof PaymentServiceError,
+  }),
+});
+```
+
+The pause ends the invocation at once. With an `onPause` hook (see below), it ends when the hook returns or when another `parallel` or `map` branch next sends a checkpoint, whichever comes first. A step that is still running in another branch is then stopped. After the resume, an at-least-once step runs again, and an `AtMostOnce` step counts it as an interrupted attempt.
+
+- `pause` does not change how many attempts run. When `shouldRetry` is false, the SDK ignores `pause` and the step fails as usual.
+- The function's execution role needs `lambda:PauseDurableExecution` on the function's durable executions. You add that permission. If the function uses a customer managed AWS KMS key, the role also needs `kms:Decrypt` on the key. Without these permissions, the SDK logs a warning and the step retries as usual.
+- The pause applies only when the step function throws in the current invocation.
+- `withRetry` ignores `pause`.
+- A custom `DurableExecutionClient` without a `pauseExecution` method retries as usual.
+
+To act on a pause from code, set the `onPause` option (experimental). The SDK calls it after the pause call succeeded and ends the invocation after the hook returns. It receives the execution ARN, the step name and id, the attempt number and the error of the failed attempt. This example sends the execution ARN to an Amazon SQS queue:
+
+```typescript
+const sqs = new SQSClient({});
+
+await context.step("charge-card", chargeCard, {
+  retryStrategy: createRetryStrategy({ maxAttempts: 10, pauseEvery: 3 }),
+  onPause: async ({ durableExecutionArn }) => {
+    await sqs.send(
+      new SendMessageCommand({
+        QueueUrl: pausedQueueUrl,
+        MessageBody: JSON.stringify({ durableExecutionArn }),
+      }),
+    );
+  },
+});
+```
+
+A consumer of the queue resumes the execution later:
+
+```typescript
+const lambda = new LambdaClient({});
+
+export const resumeHandler = async (event: SQSEvent) => {
+  for (const record of event.Records) {
+    const { durableExecutionArn } = JSON.parse(record.body);
+    await lambda.send(
+      new ResumeDurableExecutionCommand({ DurableExecutionArn: durableExecutionArn }),
+    );
+  }
+};
+```
+
+- The hook runs at most once per pause. It is not checkpointed and does not run on replay. If the invocation times out or crashes while the hook runs, its work can be lost. As a backup signal, use the Amazon EventBridge `Durable Execution Status Change` event with the status `PAUSED`.
+- If the hook throws, the SDK logs a warning and the execution stays paused.
+- In a `parallel` or `map`, other branches keep running while the hook runs. Once the pause takes effect, the service answers checkpoints without a token. So the next checkpoint from another branch can end the invocation before the hook returns, and the hook's work can be lost. For the same reason, do not call `DurableContext` operations in the hook.
+- The hook does not run when the pause call fails, when the client has no `pauseExecution` method, or when `shouldRetry` is false.
+- The time the hook takes counts toward the function timeout.
+- The execution role needs permission for what the hook calls, for example `sqs:SendMessage` on the queue. The consumer's role needs `lambda:ResumeDurableExecution`.
+- `waitForCallback` takes the same `onPause` option for its submitter step.
+
+See [Pausing and resuming durable executions](https://docs.aws.amazon.com/lambda/latest/dg/durable-pause-resume.html).
+
 ### Step semantics
 
 `semantics` sets what happens when an invocation ends while the step runs:
 
-- `StepSemantics.AtLeastOncePerRetry` (default): the step runs again on replay. So it can run more than once per attempt.
-- `StepSemantics.AtMostOncePerRetry`: the SDK checkpoints the start before the step runs. On replay, the SDK does not run that attempt again.
+- `StepSemantics.AtLeastOnce` (default): the step runs again on replay. So it can run more than once per attempt.
+- `StepSemantics.AtMostOnce`: the SDK checkpoints the start before the step runs. On replay, the SDK does not run that attempt again.
+- `StepSemantics.AtLeastOnceAsync` (experimental): like `AtLeastOnce`, but the step does not wait for the service to save its result. So the step has lower latency. If the invocation ends before the save, the step runs again on replay. Later steps then run again too, and the step can return a different value. So do not use it for a step whose result becomes an idempotency key for a later step.
+
+To change the default for every step in the execution, set `defaultStepSemantics`. A step's own `semantics` still wins:
+
+```typescript
+export const handler = withDurableExecution(myHandler, {
+  defaultStepSemantics: StepSemantics.AtLeastOnceAsync,
+});
+```
+
+`StepSemantics.AtLeastOncePerRetry` and `StepSemantics.AtMostOncePerRetry` are deprecated. Use `AtLeastOnce` and `AtMostOnce` instead. They have the same values, so existing code keeps working.
 
 Both apply per retry attempt. So for a step that must run at most once in total, also disable retries:
 
@@ -183,7 +283,7 @@ Both apply per retry attempt. So for a step that must run at most once in total,
 import { StepSemantics } from "@aws/durable-execution-sdk-js";
 
 await context.step("charge-once", async () => chargeCard(order), {
-  semantics: StepSemantics.AtMostOncePerRetry,
+  semantics: StepSemantics.AtMostOnce,
   retryStrategy: () => ({ shouldRetry: false }),
 });
 ```

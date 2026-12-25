@@ -52,8 +52,8 @@ describe("validateCheckpointUpdates", () => {
   describe("error size validation", () => {
     it("should throw exception when error is too large", () => {
       const largeError: ErrorObject = {
-        ErrorType: "a".repeat(140000),
-        StackTrace: ["b".repeat(140000)],
+        ErrorType: "a".repeat(600000),
+        StackTrace: ["b".repeat(600000)],
       };
       const update = {
         Id: "op1",
@@ -68,7 +68,7 @@ describe("validateCheckpointUpdates", () => {
       expect(() => {
         validateCheckpointUpdates([update], mockOperations);
       }).toThrow(
-        "Error object size must be less than or equal to 262144 bytes.",
+        "Error object size must be less than or equal to 1048576 bytes.",
       );
     });
 
@@ -80,17 +80,17 @@ describe("validateCheckpointUpdates", () => {
         Error: { ErrorMessage: "" },
       };
       const overhead = Buffer.byteLength(JSON.stringify(update));
-      update.Error = { ErrorMessage: "a".repeat(262144 - overhead) };
+      update.Error = { ErrorMessage: "a".repeat(1048576 - overhead) };
 
       expect(() => {
         validateCheckpointUpdates([update], mockOperations);
       }).not.toThrow();
 
-      update.Error = { ErrorMessage: "a".repeat(262144 - overhead + 1) };
+      update.Error = { ErrorMessage: "a".repeat(1048576 - overhead + 1) };
       expect(() => {
         validateCheckpointUpdates([update], mockOperations);
       }).toThrow(
-        "Error object size must be less than or equal to 262144 bytes.",
+        "Error object size must be less than or equal to 1048576 bytes.",
       );
     });
   });
@@ -130,13 +130,13 @@ describe("validateCheckpointUpdates", () => {
       [
         OperationType.STEP,
         OperationAction.SUCCEED,
-        262144,
+        1048576,
         "STEP output payload",
       ],
       [
         OperationType.CONTEXT,
         OperationAction.SUCCEED,
-        262144,
+        1048576,
         "CONTEXT output payload",
       ],
       [
@@ -186,12 +186,12 @@ describe("validateCheckpointUpdates", () => {
     );
 
     it("should count the UTF-8 bytes of the payload", () => {
-      // "é" is 2 bytes in UTF-8, so this payload is 262146 bytes.
+      // "é" is 2 bytes in UTF-8, so this payload is 1048578 bytes.
       const update: OperationUpdate = {
         Id: "op1",
         Type: OperationType.STEP,
         Action: OperationAction.SUCCEED,
-        Payload: "é".repeat(131073),
+        Payload: "é".repeat(524289),
       };
 
       expect(() => {
@@ -204,7 +204,7 @@ describe("validateCheckpointUpdates", () => {
         Id: "op1",
         Type: OperationType.WAIT,
         Action: OperationAction.START,
-        Payload: "a".repeat(262145),
+        Payload: "a".repeat(1048577),
         WaitOptions: { WaitSeconds: 1 },
       };
 

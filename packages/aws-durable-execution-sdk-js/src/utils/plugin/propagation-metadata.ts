@@ -3,31 +3,14 @@ import type {
   PropagationInput,
   PropagationMetadata,
 } from "../../types/plugin";
-
-function pluginIdentity(
-  plugin: DurableInstrumentationPlugin,
-  index: number,
-): string {
-  try {
-    return `${plugin.constructor.name || "Plugin"} (plugins[${index}])`;
-  } catch {
-    return `plugins[${index}]`;
-  }
-}
-
-function warn(message: string, details: Record<string, string | number>): void {
-  try {
-    // biome-ignore lint/suspicious/noConsole: this diagnostic is for the developer and has no logger here.
-    console.warn(message, details);
-  } catch {
-    // A diagnostic failure must not change the invocation outcome.
-  }
-}
+import type { DurableLogger } from "../../types/durable-logger";
+import { pluginIdentity, warn } from "./plugin-diagnostic";
 
 /** Collects synchronous SDK-owned metadata without altering an invoke request. */
 export function collectPropagationMetadata(
   plugins: readonly DurableInstrumentationPlugin[],
   input: PropagationInput,
+  logger: Pick<DurableLogger, "warn">,
 ): PropagationMetadata {
   const snapshot: PropagationInput = Object.freeze({
     executionArn: input.executionArn,
@@ -68,15 +51,19 @@ export function collectPropagationMetadata(
         xAmznTraceId = value;
         firstPlugin = identity;
       } else if (value !== xAmznTraceId) {
-        warn("Conflicting propagation metadata; keeping the first value.", {
-          field: "xAmznTraceId",
-          firstPlugin,
-          laterPlugin: identity,
-          conflictCount: ++conflictCount,
-        });
+        warn(
+          logger,
+          "Conflicting propagation metadata; keeping the first value.",
+          {
+            field: "xAmznTraceId",
+            firstPlugin,
+            laterPlugin: identity,
+            conflictCount: ++conflictCount,
+          },
+        );
       }
     } catch {
-      warn("Ignoring invalid propagation metadata from plugin.", {
+      warn(logger, "Ignoring invalid propagation metadata from plugin.", {
         plugin: identity,
       });
     }

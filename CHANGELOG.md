@@ -16,10 +16,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Telemetry MCP 1.1.0.** `test_destination` and blocked data-tool results no longer return a
-  `writeAccess` field. The server no longer checks the credentials. It asks you to confirm, once
-  per session, that giving it read-only credentials is your responsibility. See the
-  [release notes](release-notes/telemetry-mcp-1.1.0.md).
+- **Breaking.** `ctx.promise.all`, `allSettled`, `any` and `race` now claim
+  their operation ID when they are called, and they checkpoint only their own
+  outcome. `all` and `allSettled` checkpoint a completion marker. `race` and
+  `any` checkpoint an object that names the winner index. The checkpoint no
+  longer holds member values; each member replays through its own checkpoint,
+  so class instances and `BatchResult` methods survive.
+  - Await a combinator where you create it. A combinator created before other
+    operations but awaited later now takes the earlier ID, so an execution in
+    flight during the upgrade can replay with different IDs for the operations
+    between the call and the await, and can fail with
+    `NonDeterministicExecutionError`.
+  - A member that is a plain promise instead of a durable operation is created
+    again on replay. Its value can then differ from the first run. Use durable
+    operations when the value must be stable.
+  - Code that reads `getContextDetails().result` for a combinator sees an
+    object with the winner index for `race` and `any`, or `true` for `all` and
+    `allSettled`.
+  - New combinator checkpoints are written and read as JSON, even when the
+    context sets a custom default serdes. A `race` or `any` checkpoint written
+    by an older SDK holds the winner's value, and the new code reads it back
+    through the context's default serdes. This does not apply to a checkpoint
+    marked `ReplayChildren` (for example by `childOperationsDepth` or a large
+    result): replay re-runs the combinator and ignores the stored value. Drain
+    executions that have such a checkpoint before upgrading.
+  - Downgrading to the previous SDK while executions that ran a combinator are
+    in flight is unsafe. The previous SDK cannot read the new checkpoint
+    shapes. On replay it returns the wrong value (`true` or the
+    winner-index object) or fails with a serdes error. Drain those executions
+    before you roll back.
+  - A `race` or `any` checkpoint that names a winner outside the member list
+    fails the execution with `NonDeterministicExecutionError`.
+
+- **Breaking (experimental).** `@aws/durable-execution-sdk-js-extras` is renamed to
+  `@aws/durable-execution-sdk-js-extensions`. Change `from "@aws/durable-execution-sdk-js-extras/..."`
+  to `from "@aws/durable-execution-sdk-js-extensions/..."`. The subpaths and the exported names do
+  not change.
 
 - **Breaking (experimental).** `@aws/durable-execution-sdk-js-microvm-worker` is renamed to
   `@aws/durable-execution-sdk-js-compute-worker`. The MicroVM worker is in the `./microvm`
@@ -28,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The package root exports only `CallbackReporter` and the other names that every compute type
   shares.
 
-- **Breaking (experimental).** The MicroVM operations in `@aws/durable-execution-sdk-js-extras`
+- **Breaking (experimental).** The MicroVM operations in `@aws/durable-execution-sdk-js-extensions`
   no longer resume a suspended MicroVM. To suspend a MicroVM, set `idlePolicy` with
   `autoResumeEnabled: true`. The SDK does not resume a MicroVM; the service resumes it on the
   next request. This applies to `autoSuspendOnIdle` and to `suspendAfter`.
@@ -61,17 +93,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The warning after a failed GetMicrovm now reads: `GetMicrovm failed, so the operation could
     not check whether the MicroVM has ended. The request step keeps sending the job.`
 
-- `microvm` in `@aws/durable-execution-sdk-js-extras` now requires `lambda:GetMicrovm` for HTTP
+- `microvm` in `@aws/durable-execution-sdk-js-extensions` now requires `lambda:GetMicrovm` for HTTP
   delivery.
   A role without `lambda:GetMicrovm` now fails a job whose request gets no answer, even when
   the MicroVM runs, for example a worker that takes more than 10 seconds to listen. Before,
   such a job logged a warning and succeeded.
+
+- **Breaking.** `createClassSerdes` and `createClassSerdesWithDates` return `null`
+  when the saved value is `null`, instead of a `new cls()` instance.
+  `createClassSerdesWithDates` also converts a nested date path such as
+  `metadata.publishedAt` only when the whole path exists. A same-named field
+  higher in the object is no longer converted to an `Invalid Date`. Both changes
+  affect replays of executions that were already in flight: a step result saved
+  by an earlier version can deserialize to a different value after the upgrade.
+  If the code branches on that value, replay can take a different path.
+
+- `buildPreview` now reads values the way `JSON.stringify` does: it applies
+  `toJSON` and includes the result. A `Date` or another value whose `toJSON`
+  returns a primitive now appears in the preview where it was omitted before.
+  Review the `exclude` and `mask` lists of `INCLUDE_ALL` previews so these fields
+  do not reach checkpoint state.
+
+## [3.2.0] - 2026-11-26
+
+### Deprecated
+
+- `StepSemantics.AtLeastOncePerRetry` and `StepSemantics.AtMostOncePerRetry` in
+  `@aws/durable-execution-sdk-js`. Use `StepSemantics.AtLeastOnce` and `StepSemantics.AtMostOnce`.
+  They have the same values, so code that uses the old names keeps working.
+
+## [3.1.0] - 2026-11-18
 
 ### Deprecated
 
 - `WaitStrategyConfig.timeoutSeconds` in `@aws/durable-execution-sdk-js`. The wait
   strategy never read it. Limit the total wait with `maxAttempts`, `initialDelay`,
   `maxDelay` and `backoffRate`.
+
+## [eslint-plugin 2.0.0] - 2026-11-18
+
+### Changed
+
+- **Breaking.** **eslint-plugin** (`2.0.0`): `recommended` and `flat/recommended` turn on the
+  new rule `valid-operation-identifiers` as an error. It reports an operation name that is not 1 to 256
+  printable ASCII characters, and a nonempty `subType` that is not 1 to 32 characters from
+  `[a-zA-Z0-9-_]`. It checks only string and template literals. The service rejects these values
+  at the first checkpoint and fails the execution. So the lint of an existing project can fail
+  after the upgrade, but only on a call that already fails whenever it runs.
+
+## [telemetry-mcp 1.1.0] - 2026-11-04
+
+### Changed
+
+- **Telemetry MCP 1.1.0.** `test_destination` and blocked data-tool results no longer return a
+  `writeAccess` field. The server no longer checks the credentials. It asks you to confirm, once
+  per session, that giving it read-only credentials is your responsibility. See the
+  [release notes](release-notes/telemetry-mcp-1.1.0.md).
 
 ## [3.0.0] - 2026-10-26
 
@@ -299,7 +376,11 @@ if you use a serdes whose `deserialize(serialize(x))` differs from `x`.
 Only relevant if you adopted `createFileSystemSerdes` during the `2.0.0-alpha`
 line; `1.x` users are unaffected.
 
-[Unreleased]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.0.0...HEAD
+[Unreleased]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.3.0...HEAD
+[3.2.0]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.1.0...sdk-3.2.0
+[3.1.0]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.0.0...sdk-3.1.0
+[eslint-plugin 2.0.0]: https://github.com/aws/aws-durable-execution-sdk-js/releases/tag/sdk-3.1.0
+[telemetry-mcp 1.1.0]: https://github.com/aws/aws-durable-execution-sdk-js/blob/main/release-notes/telemetry-mcp-1.1.0.md
 [3.0.0]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-2.7.1...sdk-3.0.0
 [2.7.1]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-2.7.0...sdk-2.7.1
 [2.7.0]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-2.6.0%2Ftest-1.3.0...sdk-2.7.0

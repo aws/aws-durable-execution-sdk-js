@@ -52,7 +52,7 @@ describe("LocalDurableTestRunner Integration", () => {
 
   it("should track operations across multiple invocations", async () => {
     // Complete each callback only after its invocation has suspended. Unlike
-    // skipped waits, these boundaries cannot coalesce during the idle cooldown.
+    // skipped waits, these boundaries cannot coalesce into one event-loop turn.
     const stepBody = vi.fn(async () => ({
       processed: true,
       timestamp: Date.now(),

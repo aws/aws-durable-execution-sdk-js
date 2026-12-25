@@ -27,6 +27,10 @@ export default defineConfig({
     ...exampleInputs,
     "examples-catalog": "./src/utils/examples-catalog.ts",
   },
+  // The inline decider transport loads these optional native packages only
+  // when it is used. No example uses it, and their .node binaries cannot be
+  // bundled.
+  external: ["onnxruntime-node", "tokenizers"],
   output: {
     dir: "dist",
     format: "cjs",

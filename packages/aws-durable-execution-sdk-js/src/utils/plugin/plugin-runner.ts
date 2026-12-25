@@ -13,7 +13,14 @@ import type {
 } from "../../types/plugin";
 import type { DurableExecutionInvocationOutput } from "../../types/core";
 import { MAX_TIMER_DELAY_MS } from "../constants/constants";
+import {
+  describeThrown,
+  fallbackDiagnosticLogger,
+  pluginIdentity,
+  warn,
+} from "./plugin-diagnostic";
 import { collectPropagationMetadata } from "./propagation-metadata";
+import type { DurableLogger } from "../../types/durable-logger";
 
 type CallbackResult = unknown;
 type CallbackFn = () => CallbackResult;
@@ -55,6 +62,11 @@ export interface PluginRunnerOptions {
    * `onInvocationEnd`. Without it, the drain waits for every hook to settle.
    */
   getRemainingTimeMs?: () => number;
+  /**
+   * Logger that receives plugin failure diagnostics. Without it, the runner
+   * writes them with a default SDK logger that has no execution context.
+   */
+  logger?: DurableLogger;
 }
 
 /**
@@ -119,6 +131,7 @@ export function createPluginRunner(
   options: PluginRunnerOptions = {},
 ): DurableInstrumentationPlugin {
   if (plugins.length === 0) return {};
+  const logger = options.logger ?? fallbackDiagnosticLogger();
 
   // Hook work started by fireAndForget that has not settled yet.
   const pending = new Set<Promise<void>>();
@@ -132,8 +145,8 @@ export function createPluginRunner(
     method: K,
     info: Parameters<NonNullable<DurableInstrumentationPlugin[K]>>[0],
   ): Promise<void>[] =>
-    plugins
-      .map(async (p) => {
+    plugins.map((p, index) => {
+      const invoke = async (): Promise<void> => {
         const result = (p[method] as PluginHookFn)?.(info as PluginInfo);
         if (
           result != null &&
@@ -141,8 +154,15 @@ export function createPluginRunner(
         ) {
           await result;
         }
-      })
-      .map((promise) => promise.catch(() => undefined));
+      };
+      return invoke().catch((error: unknown) =>
+        warn(logger, "Ignoring failure in plugin hook.", {
+          plugin: pluginIdentity(p, index),
+          hook: method,
+          error: describeThrown(error),
+        }),
+      );
+    });
 
   const runAsCallback = <K extends keyof DurableInstrumentationPlugin>(
     method: K,
@@ -320,9 +340,24 @@ export function createPluginRunner(
     );
   };
 
+  // A plugin property read can throw, for example through a Proxy. Treat that plugin as
+  // having no hook so the diagnostic never fails the invocation.
+  const hasOnOperationChange = plugins.some((plugin, index) => {
+    try {
+      return Boolean(plugin.onOperationChange);
+    } catch (error) {
+      warn(logger, "Ignoring failure in plugin hook.", {
+        plugin: pluginIdentity(plugin, index),
+        hook: "onOperationChange",
+        error: describeThrown(error),
+      });
+      return false;
+    }
+  });
+
   return {
     providePropagationMetadata: (input) =>
-      collectPropagationMetadata(plugins, input),
+      collectPropagationMetadata(plugins, input, logger),
     onInvocationStart: (info: InvocationInfo): Promise<void> =>
       run("onInvocationStart", info),
     wrapInvocation: (
@@ -352,8 +387,13 @@ export function createPluginRunner(
     ): CustomerFnResult => runAsCallback("wrapOperationAttemptFn", info, fn),
     onOperationAttemptEnd: (info: AttemptEndInfo): Promise<void> =>
       fireAndForget("onOperationAttemptEnd", info),
-    onOperationChange: (info: OperationChangeInfo): Promise<void> =>
-      fireAndForget("onOperationChange", info),
+    // Defined only when a plugin has the hook: the checkpoint manager builds a map of every
+    // operation for each call, so a runner that always defines it charges that cost to plugins
+    // that never use it.
+    ...(hasOnOperationChange && {
+      onOperationChange: (info: OperationChangeInfo): Promise<void> =>
+        fireAndForget("onOperationChange", info),
+    }),
     enrichLogContext: (): Record<string, string | number | boolean> => {
       const fields: Record<string, string | number | boolean> = {};
       for (const p of plugins) {

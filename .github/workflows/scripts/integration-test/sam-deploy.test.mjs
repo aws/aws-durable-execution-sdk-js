@@ -22,7 +22,7 @@ function fakeStack(statuses) {
   return {
     calls,
     ops: {
-      getStatus: () => {
+      getStatus: async () => {
         calls.push("status");
         return statuses[Math.min(i++, statuses.length - 1)];
       },
@@ -52,9 +52,9 @@ function flakyDeploy(failures, /** @type {string[]} */ calls) {
 }
 
 describe("deleteIfRolledBack", () => {
-  test("deletes a ROLLBACK_COMPLETE stack and waits", () => {
+  test("deletes a ROLLBACK_COMPLETE stack and waits", async () => {
     const { calls, ops } = fakeStack(["ROLLBACK_COMPLETE"]);
-    assert.equal(deleteIfRolledBack(ops), true);
+    assert.equal(await deleteIfRolledBack(ops), true);
     assert.deepEqual(calls, ["status", "delete", "wait"]);
   });
 
@@ -64,9 +64,9 @@ describe("deleteIfRolledBack", () => {
     "UPDATE_COMPLETE",
     "UPDATE_ROLLBACK_COMPLETE",
   ]) {
-    test(`leaves a stack in ${status ?? "no status (absent)"} alone`, () => {
+    test(`leaves a stack in ${status ?? "no status (absent)"} alone`, async () => {
       const { calls, ops } = fakeStack([status]);
-      assert.equal(deleteIfRolledBack(ops), false);
+      assert.equal(await deleteIfRolledBack(ops), false);
       assert.deepEqual(calls, ["status"]);
     });
   }

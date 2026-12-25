@@ -12,10 +12,9 @@ import { CheckpointManager } from "./checkpoint-manager";
 import { TerminationManager } from "../../termination-manager/termination-manager";
 import { TerminationReason } from "../../termination-manager/types";
 import { OperationLifecycleState, OperationSubType } from "../../types";
-import { OperationType } from "../../types/wire";
+import { OperationType, OperationAction } from "../../types/wire";
 import { EventEmitter } from "events";
 import { hashId } from "../step-id-utils/step-id-utils";
-import { CHECKPOINT_TERMINATION_COOLDOWN_MS } from "../constants/constants";
 
 describe("CheckpointManager - Centralized Termination", () => {
   let checkpointManager: CheckpointManager;
@@ -439,6 +438,395 @@ describe("CheckpointManager - Centralized Termination", () => {
     });
   });
 
+  describe("termination check cost", () => {
+    it("removes a waiting operation from the counter set when its ancestor finished", () => {
+      checkpointManager.markOperationState(
+        "1-2-3",
+        OperationLifecycleState.IDLE_AWAITED,
+        {
+          metadata: {
+            stepId: "1-2-3",
+            type: OperationType.STEP,
+            subType: OperationSubType.WAIT,
+            parentId: "1-2",
+          },
+        },
+      );
+      checkpointManager.markAncestorFinished("1-2");
+
+      (checkpointManager as any).shouldTerminate();
+
+      expect((checkpointManager as any).waitingOps.size).toBe(0);
+    });
+
+    const meta = (stepId: string): any => ({
+      metadata: {
+        stepId,
+        type: OperationType.STEP,
+        subType: OperationSubType.STEP,
+      },
+    });
+
+    it("does not walk completed operations on each lifecycle change", () => {
+      for (let i = 0; i < 100; i++) {
+        checkpointManager.markOperationState(
+          `done-${i}`,
+          OperationLifecycleState.COMPLETED,
+          meta(`done-${i}`),
+        );
+      }
+      const values = vi.spyOn(
+        (checkpointManager as any).operations as Map<string, unknown>,
+        "values",
+      );
+
+      checkpointManager.markOperationState(
+        "next",
+        OperationLifecycleState.EXECUTING,
+        meta("next"),
+      );
+      checkpointManager.markOperationState(
+        "next",
+        OperationLifecycleState.COMPLETED,
+      );
+
+      expect(values).not.toHaveBeenCalled();
+    });
+
+    it("counts an operation that is marked EXECUTING again after COMPLETED", () => {
+      checkpointManager.markOperationState(
+        "wait-1",
+        OperationLifecycleState.IDLE_AWAITED,
+        {
+          metadata: {
+            stepId: "wait-1",
+            type: OperationType.WAIT,
+            subType: OperationSubType.WAIT,
+          },
+        },
+      );
+      checkpointManager.markOperationState(
+        "step-1",
+        OperationLifecycleState.EXECUTING,
+        meta("step-1"),
+      );
+      checkpointManager.markOperationState(
+        "step-1",
+        OperationLifecycleState.COMPLETED,
+      );
+      // completeAfter marks the same step EXECUTING again while it deserializes.
+      checkpointManager.markOperationState(
+        "step-1",
+        OperationLifecycleState.EXECUTING,
+      );
+      vi.advanceTimersByTime(200);
+      expect(mockTerminationManager.terminate).not.toHaveBeenCalled();
+
+      checkpointManager.markOperationState(
+        "step-1",
+        OperationLifecycleState.COMPLETED,
+      );
+      vi.advanceTimersByTime(200);
+      expect(mockTerminationManager.terminate).toHaveBeenCalledWith({
+        reason: TerminationReason.WAIT_SCHEDULED,
+      });
+    });
+  });
+
+  describe("retry wait after a RETRY response", () => {
+    const stepId = "step-1";
+    const hashed = hashId(stepId);
+    const metadata = {
+      stepId,
+      type: OperationType.STEP,
+      subType: OperationSubType.STEP,
+    };
+    const retryUpdate = {
+      Action: "RETRY",
+      Type: OperationType.STEP,
+      SubType: OperationSubType.STEP,
+    };
+
+    const sendRetry = async (operations: any[]): Promise<void> => {
+      mockClient.checkpoint = vi.fn().mockResolvedValue({
+        CheckpointToken: "new-token",
+        NewExecutionState: { Operations: operations },
+      });
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.EXECUTING,
+        { metadata },
+      );
+      const sent = checkpointManager.checkpoint(stepId, retryUpdate as any);
+      await vi.advanceTimersByTimeAsync(0);
+      await sent;
+    };
+
+    it("does not treat a READY left by the previous attempt as ready", async () => {
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+        StepDetails: { Attempt: 1 },
+      };
+      // The RETRY response omits this step, as when it falls on a later page.
+      await sendRetry([]);
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.RETRY_WAITING,
+        {
+          metadata,
+          endTimestamp: new Date(Date.now() + 5000),
+        },
+      );
+      vi.clearAllTimers();
+
+      const wait = checkpointManager.waitForRetryTimer(stepId);
+      let settled = false;
+      void wait.then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+
+      expect(settled).toBe(false);
+      expect(
+        checkpointManager.getAllOperations().get(stepId)?.timer,
+      ).toBeDefined();
+    });
+
+    it("keeps waiting when a refresh reports PENDING after a stale READY", async () => {
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+        StepDetails: { Attempt: 1 },
+      };
+      await sendRetry([]);
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.RETRY_WAITING,
+        { metadata, endTimestamp: new Date() },
+      );
+      mockClient.checkpoint = vi.fn().mockResolvedValue({
+        CheckpointToken: "next-token",
+        NewExecutionState: {
+          Operations: [
+            {
+              Id: hashed,
+              Status: "PENDING",
+              StartTimestamp: new Date(),
+              StepDetails: { Attempt: 2 },
+            },
+          ],
+        },
+      });
+      vi.clearAllTimers();
+
+      const wait = checkpointManager.waitForRetryTimer(stepId);
+      let settled = false;
+      void wait.then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(settled).toBe(false);
+      checkpointManager.getAllOperations().get(stepId)?.resolver?.();
+      await wait;
+    });
+
+    it("resolves when a refresh replaces a stale READY with a new READY", async () => {
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+        StepDetails: { Attempt: 1 },
+      };
+      await sendRetry([]);
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.RETRY_WAITING,
+        { metadata, endTimestamp: new Date() },
+      );
+      mockClient.checkpoint = vi.fn().mockResolvedValue({
+        CheckpointToken: "next-token",
+        NewExecutionState: {
+          Operations: [
+            {
+              Id: hashed,
+              Status: "READY",
+              StartTimestamp: new Date(),
+              StepDetails: { Attempt: 2 },
+            },
+          ],
+        },
+      });
+      vi.clearAllTimers();
+
+      const wait = checkpointManager.waitForRetryTimer(stepId);
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(wait).resolves.toBeUndefined();
+    });
+
+    it("resolves on a poll that omits the step after a fresh READY arrived between polls", async () => {
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+        StepDetails: { Attempt: 1 },
+      };
+      await sendRetry([]);
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.RETRY_WAITING,
+        { metadata, endTimestamp: new Date() },
+      );
+      vi.clearAllTimers();
+
+      const wait = checkpointManager.waitForRetryTimer(stepId);
+      // A response between polls replaces the entry with the same READY status, so no
+      // status change wakes the waiter.
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+        StepDetails: { Attempt: 2 },
+      };
+      mockClient.checkpoint = vi.fn().mockResolvedValue({
+        CheckpointToken: "next-token",
+        NewExecutionState: { Operations: [] },
+      });
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(wait).resolves.toBeUndefined();
+    });
+
+    it("resolves when the RETRY response itself reports READY", async () => {
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+        StepDetails: { Attempt: 1 },
+      };
+      await sendRetry([
+        {
+          Id: hashed,
+          Status: "READY",
+          StartTimestamp: new Date(),
+          StepDetails: { Attempt: 2 },
+        },
+      ]);
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.RETRY_WAITING,
+        {
+          metadata,
+          endTimestamp: new Date(Date.now() + 5000),
+        },
+      );
+      vi.clearAllTimers();
+
+      await expect(
+        checkpointManager.waitForRetryTimer(stepId),
+      ).resolves.toBeUndefined();
+      expect(
+        checkpointManager.getAllOperations().get(stepId)?.timer,
+      ).toBeUndefined();
+    });
+  });
+
+  describe("retry wait on a READY step", () => {
+    it("resolves at once without arming a poll timer", async () => {
+      const stepId = "step-1";
+      const hashed = hashId(stepId);
+      checkpointManager.markOperationState(
+        stepId,
+        OperationLifecycleState.RETRY_WAITING,
+        {
+          metadata: {
+            stepId,
+            type: OperationType.STEP,
+            subType: OperationSubType.STEP,
+          },
+          endTimestamp: new Date(Date.now() + 5000),
+        },
+      );
+      (checkpointManager as any).stepData[hashed] = {
+        Id: hashed,
+        Status: "READY",
+      };
+      vi.clearAllTimers();
+
+      await expect(
+        checkpointManager.waitForRetryTimer(stepId),
+      ).resolves.toBeUndefined();
+
+      expect(vi.getTimerCount()).toBe(0);
+      expect(
+        checkpointManager.getAllOperations().get(stepId)?.resolver,
+      ).toBeUndefined();
+    });
+  });
+
+  describe("retry poll backoff across waits", () => {
+    it("starts every retry wait with a fresh poll count", async () => {
+      const stepId = "step-1";
+      const hashed = hashId(stepId);
+      const stepData = (checkpointManager as any).stepData;
+      stepData[hashed] = { Id: hashed, Status: "PENDING" };
+      // The refresh answers PENDING three times, then READY.
+      let refreshes = 0;
+      vi.spyOn(checkpointManager, "forceCheckpoint").mockImplementation(
+        async () => {
+          refreshes++;
+          if (refreshes === 4) {
+            stepData[hashed] = { Id: hashed, Status: "READY" };
+          }
+        },
+      );
+
+      // A running sibling keeps the invocation from suspending, as in a parallel branch.
+      checkpointManager.markOperationState(
+        "sibling",
+        OperationLifecycleState.EXECUTING,
+        {
+          metadata: {
+            stepId: "sibling",
+            type: OperationType.STEP,
+            subType: OperationSubType.STEP,
+          },
+        },
+      );
+
+      const startWait = (): Promise<void> => {
+        checkpointManager.markOperationState(
+          stepId,
+          OperationLifecycleState.RETRY_WAITING,
+          {
+            metadata: {
+              stepId,
+              type: OperationType.STEP,
+              subType: OperationSubType.STEP,
+            },
+            endTimestamp: new Date(Date.now()),
+          },
+        );
+        return checkpointManager.waitForRetryTimer(stepId);
+      };
+      const op = (): any => checkpointManager.getAllOperations().get(stepId);
+
+      // First wait: polls at 0 s, 1 s, 2 s and 3 s after the due time; the last one sees READY.
+      const first = startWait();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(op().pollCount).toBe(3);
+      await vi.advanceTimersByTimeAsync(3000);
+      await first;
+
+      // The second wait on the same step starts again from zero.
+      stepData[hashed] = { Id: hashed, Status: "PENDING" };
+      const second = startWait();
+      expect(op().pollCount).toBe(0);
+      op().resolver();
+      await second;
+    });
+  });
+
   describe("waitForStatusChange", () => {
     it("should throw if operation not found", () => {
       expect(() => {
@@ -710,8 +1098,8 @@ describe("CheckpointManager - Centralized Termination", () => {
     });
   });
 
-  describe("termination cooldown", () => {
-    it("should schedule termination with cooldown when all operations idle", () => {
+  describe("termination scheduling", () => {
+    it("should schedule termination when all operations idle", async () => {
       checkpointManager.markOperationState(
         "step-1",
         OperationLifecycleState.IDLE_AWAITED,
@@ -724,15 +1112,15 @@ describe("CheckpointManager - Centralized Termination", () => {
         },
       );
 
-      // Advance past cooldown
-      vi.advanceTimersByTime(CHECKPOINT_TERMINATION_COOLDOWN_MS);
+      // The check runs on the next event-loop turn.
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(mockTerminationManager.terminate).toHaveBeenCalledWith({
         reason: TerminationReason.WAIT_SCHEDULED,
       });
     });
 
-    it("should cancel termination if new operation starts during cooldown", () => {
+    it("should cancel termination if a new operation starts before the check runs", async () => {
       checkpointManager.markOperationState(
         "step-1",
         OperationLifecycleState.IDLE_AWAITED,
@@ -745,10 +1133,7 @@ describe("CheckpointManager - Centralized Termination", () => {
         },
       );
 
-      // Advance partway through cooldown
-      vi.advanceTimersByTime(CHECKPOINT_TERMINATION_COOLDOWN_MS / 2);
-
-      // Start new operation
+      // Start the new operation in the same turn, before the check runs.
       checkpointManager.markOperationState(
         "step-2",
         OperationLifecycleState.EXECUTING,
@@ -761,11 +1146,153 @@ describe("CheckpointManager - Centralized Termination", () => {
         },
       );
 
-      // Advance past original cooldown
-      vi.advanceTimersByTime(CHECKPOINT_TERMINATION_COOLDOWN_MS);
+      await vi.advanceTimersByTimeAsync(0);
 
       // Should not have terminated
       expect(mockTerminationManager.terminate).not.toHaveBeenCalled();
+    });
+
+    it("should release an invoke START dropped after its ancestor finished", async () => {
+      checkpointManager.markAncestorFinished("1-2");
+      checkpointManager.markOperationState(
+        "1-2-3",
+        OperationLifecycleState.EXECUTING,
+        {
+          metadata: {
+            stepId: "1-2-3",
+            type: OperationType.CHAINED_INVOKE,
+            subType: OperationSubType.CHAINED_INVOKE,
+          },
+        },
+      );
+
+      // The ancestor is already finished, so the START is dropped.
+      void checkpointManager.checkpoint("1-2-3", {
+        Id: "1-2-3",
+        Action: OperationAction.START,
+        Type: OperationType.CHAINED_INVOKE,
+        SubType: OperationSubType.CHAINED_INVOKE,
+      });
+
+      expect(checkpointManager.getOperationState("1-2-3")).toBe(
+        OperationLifecycleState.COMPLETED,
+      );
+
+      checkpointManager.markOperationState(
+        "wait-1",
+        OperationLifecycleState.IDLE_AWAITED,
+        {
+          metadata: {
+            stepId: "wait-1",
+            type: OperationType.WAIT,
+            subType: OperationSubType.WAIT,
+          },
+        },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(mockTerminationManager.terminate).toHaveBeenCalledWith({
+        reason: TerminationReason.WAIT_SCHEDULED,
+      });
+    });
+  });
+
+  describe("leaving EXECUTING for IDLE_NOT_AWAITED", () => {
+    const awaitedWait = (): void => {
+      checkpointManager.markOperationState(
+        "wait-1",
+        OperationLifecycleState.IDLE_AWAITED,
+        {
+          metadata: {
+            stepId: "wait-1",
+            type: OperationType.WAIT,
+            subType: OperationSubType.WAIT,
+          },
+        },
+      );
+    };
+    const invokeMetadata = {
+      metadata: {
+        stepId: "invoke-1",
+        type: OperationType.CHAINED_INVOKE,
+        subType: OperationSubType.CHAINED_INVOKE,
+      },
+    };
+
+    it("re-runs the termination check that EXECUTING held back", async () => {
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.EXECUTING,
+        invokeMetadata,
+      );
+      awaitedWait();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mockTerminationManager.terminate).not.toHaveBeenCalled();
+
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.IDLE_NOT_AWAITED,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(mockTerminationManager.terminate).toHaveBeenCalledWith({
+        reason: TerminationReason.WAIT_SCHEDULED,
+      });
+    });
+
+    it("does not run the check for a new IDLE_NOT_AWAITED operation", async () => {
+      const checkSpy = vi.spyOn(checkpointManager as any, "checkAndTerminate");
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.IDLE_NOT_AWAITED,
+        invokeMetadata,
+      );
+      expect(checkSpy).not.toHaveBeenCalled();
+    });
+
+    it("does not run the check for an unawaited invoke with no waiting operation", async () => {
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.EXECUTING,
+        invokeMetadata,
+      );
+      const checkSpy = vi.spyOn(checkpointManager as any, "checkAndTerminate");
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.IDLE_NOT_AWAITED,
+      );
+      expect(checkSpy).not.toHaveBeenCalled();
+    });
+
+    it("re-runs the check that EXECUTING held back for a retry", async () => {
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.EXECUTING,
+        invokeMetadata,
+      );
+      checkpointManager.markOperationState(
+        "step-1",
+        OperationLifecycleState.RETRY_WAITING,
+        {
+          metadata: {
+            stepId: "step-1",
+            type: OperationType.STEP,
+            subType: OperationSubType.STEP,
+          },
+        },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mockTerminationManager.terminate).not.toHaveBeenCalled();
+
+      checkpointManager.markOperationState(
+        "invoke-1",
+        OperationLifecycleState.IDLE_NOT_AWAITED,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(mockTerminationManager.terminate).toHaveBeenCalledWith({
+        reason: TerminationReason.RETRY_SCHEDULED,
+      });
     });
   });
 
@@ -1276,19 +1803,19 @@ describe("CheckpointManager - Centralized Termination", () => {
       );
 
       // 3. Transition to IDLE_AWAITED — calls checkAndTerminate, but queue
-      //    is non-empty so shouldTerminate returns undefined → no timer set
+      //    is non-empty so shouldTerminate returns undefined → no check scheduled
       checkpointManager.markOperationAwaited("invoke-1");
 
       expect(checkAndTerminateSpy).toHaveBeenCalledTimes(1);
 
-      // 4. Let the queue drain — since no terminationTimer is set,
+      // 4. Let the queue drain — since no termination check is scheduled,
       //    processQueue should call checkAndTerminate
       await vi.advanceTimersByTimeAsync(0);
 
       expect(checkAndTerminateSpy).toHaveBeenCalledTimes(2);
     });
 
-    it("should skip checkAndTerminate when queue drains but termination is already scheduled", async () => {
+    it("should not schedule a second termination when the queue drains", async () => {
       // Setup: mock the checkpoint API to succeed
       mockClient.checkpointDurableExecution.mockResolvedValue({
         checkpointToken: "new-token",
@@ -1300,7 +1827,7 @@ describe("CheckpointManager - Centralized Termination", () => {
       );
 
       // 1. Register an operation in IDLE_AWAITED — this calls
-      //    checkAndTerminate which schedules termination (timer starts)
+      //    checkAndTerminate which schedules the termination check
       checkpointManager.markOperationState(
         "invoke-1",
         OperationLifecycleState.IDLE_AWAITED,
@@ -1315,7 +1842,7 @@ describe("CheckpointManager - Centralized Termination", () => {
 
       expect(checkAndTerminateSpy).toHaveBeenCalledTimes(1);
 
-      // 2. Enqueue a checkpoint while termination timer is ticking
+      // 2. Enqueue a checkpoint while the termination check is pending
       const checkpointPromise = checkpointManager.checkpoint("completed-step", {
         Action: "SUCCEED" as any,
         SubType: OperationSubType.STEP,
@@ -1323,17 +1850,11 @@ describe("CheckpointManager - Centralized Termination", () => {
       });
       checkpointPromise.catch(() => {});
 
-      // 3. Let the queue drain — terminationTimer is already set,
-      //    so processQueue should NOT call checkAndTerminate again
+      // 3. Let the queue drain and the scheduled check run. processQueue must not
+      //    schedule a second termination.
       await vi.advanceTimersByTimeAsync(0);
 
-      // checkAndTerminate should still have been called only once
-      // (from markOperationState), not again from processQueue
-      expect(checkAndTerminateSpy).toHaveBeenCalledTimes(1);
-
-      // 4. Let the cooldown fire — termination should still happen
-      vi.advanceTimersByTime(CHECKPOINT_TERMINATION_COOLDOWN_MS + 1);
-
+      expect(mockTerminationManager.terminate).toHaveBeenCalledTimes(1);
       expect(mockTerminationManager.terminate).toHaveBeenCalledWith(
         expect.objectContaining({
           reason: expect.any(String),
@@ -1385,8 +1906,8 @@ describe("CheckpointManager - Centralized Termination", () => {
 
       // 5. After queue drains, processQueue should call checkAndTerminate,
       //    which now sees: queue empty, not processing, all ops IDLE_AWAITED
-      //    → schedules termination → cooldown fires → terminates
-      vi.advanceTimersByTime(CHECKPOINT_TERMINATION_COOLDOWN_MS + 1);
+      //    → schedules termination → the scheduled check terminates
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(mockTerminationManager.terminate).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1448,7 +1969,7 @@ describe("CheckpointManager - Centralized Termination", () => {
 
       // Queue drains → processQueue finally block → checkAndTerminate
       await vi.advanceTimersByTimeAsync(0);
-      vi.advanceTimersByTime(CHECKPOINT_TERMINATION_COOLDOWN_MS + 1);
+      await vi.advanceTimersByTimeAsync(0);
 
       // Function should suspend with all 3 pending invokes in IDLE_AWAITED
       expect(mockTerminationManager.terminate).toHaveBeenCalledWith(
@@ -1463,9 +1984,8 @@ describe("CheckpointManager - Centralized Termination", () => {
     /**
      * Registers an awaited wait and returns a spy scoped to the poll timer.
      *
-     * The spy has to be installed after markOperationState: that call schedules the
-     * termination cooldown (CHECKPOINT_TERMINATION_COOLDOWN_MS), which would otherwise be
-     * indistinguishable from the poll timer these tests are about.
+     * The spy is installed after markOperationState so it only records the poll
+     * timer these tests are about.
      */
     const spyOnPollTimerFor = (
       stepId: string,
@@ -1542,14 +2062,14 @@ describe("CheckpointManager - Centralized Termination", () => {
     // the first poll. The timer is scheduled with the default (no deadline) and the
     // remaining time is set just before it fires, which models an invocation running down
     // and keeps this independent of the scheduling guard above. forceCheckpoint is stubbed
-    // because a real one would bring in the checkpoint queue and the termination cooldown,
-    // neither of which these tests are about.
+    // because a real one would bring in the checkpoint queue and the scheduled
+    // termination check, neither of which these tests are about.
     const runPollWithRemaining = async (
       stepId: string,
       remainingTimeMs: number,
     ): Promise<MockInstance> => {
       // Polling only matters while the invocation is alive for some other reason: a lone
-      // awaited wait makes shouldTerminate suspend after the cooldown, which clears the poll
+      // awaited wait makes shouldTerminate schedule a check that clears the poll
       // timer before it can fire. A concurrently EXECUTING operation blocks termination
       // (Rule 4), which is the situation in which polling does the work.
       checkpointManager.markOperationState(
@@ -1789,8 +2309,8 @@ describe("CheckpointManager - Centralized Termination", () => {
     });
 
     it("cancels a scheduled termination", async () => {
-      // A lone awaited wait schedules termination after the cooldown. If the invocation ends
-      // first, that timer would otherwise fire and terminate an invocation that is already
+      // A lone awaited wait schedules a termination check. If the invocation ends
+      // first, that check would otherwise run and terminate an invocation that is already
       // over.
       checkpointManager.markOperationState(
         "lone-wait",
@@ -1805,7 +2325,7 @@ describe("CheckpointManager - Centralized Termination", () => {
       );
 
       checkpointManager.dispose();
-      await vi.advanceTimersByTimeAsync(CHECKPOINT_TERMINATION_COOLDOWN_MS * 5);
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(mockTerminationManager.terminate).not.toHaveBeenCalled();
     });
