@@ -22,15 +22,15 @@ jobs:
     runs-on: ubuntu-latest
     # A repository admin sets the required reviewers of this environment. The
     # job then waits for one of them to approve before it can publish. The
-    # reviewer checks that the release tag is on main or v1.x.
+    # reviewer checks that the release tag points at the approved commit and
+    # that the commit is on main or v1.x. Checkout uses the release event's
+    # fully qualified tag ref and verifies it against github.sha.
     environment: npm-publish
     permissions:
       id-token: write # Required for OIDC
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.release.tag_name }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
