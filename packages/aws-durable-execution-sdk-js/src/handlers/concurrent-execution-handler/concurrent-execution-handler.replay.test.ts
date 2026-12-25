@@ -16,7 +16,19 @@ import {
   DurablePromise,
 } from "../../types";
 import { OperationStatus, OperationType } from "../../types/wire";
-import { NestingType } from "../../types/batch";
+import {
+  NestingType,
+  BatchItemStatus,
+  type BatchResult,
+} from "../../types/batch";
+import {
+  BatchResultImpl,
+  createBatchResultSerdes,
+  markBatchFullResultPayload,
+} from "./batch-result";
+import { TerminationReason } from "../../termination-manager/types";
+import { OperationLifecycleState } from "../../types/operation-lifecycle-state";
+import type { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
 
 describe("ConcurrencyController - Replay Mode", () => {
   let controller: ConcurrencyController<DurableLogger>;
@@ -479,6 +491,561 @@ describe("ConcurrencyController - Replay Mode", () => {
     expect(mockParentContext.runInChildContext).toHaveBeenCalledTimes(2);
     expect(mockSkipNextOperation).toHaveBeenCalledTimes(1);
   });
+
+  it("reads the recorded reason and statuses through a non-JSON batch serdes", async () => {
+    // Under childOperationsDepth the payload is the full result written by
+    // the configured serdes. Here it is base64, so JSON.parse cannot read it.
+    // Live, item 0 reached minSuccessful and item 1 was still STARTED, but
+    // item 1 recorded its success before the batch finished. Replay must
+    // keep the live result, not count item 1 and re-infer ALL_COMPLETED.
+    const items = [
+      { id: "item-0", data: "d0", index: 0 },
+      { id: "item-1", data: "d1", index: 1 },
+    ];
+    const executor = vi.fn().mockResolvedValue("r0");
+    const entityId = "parent-step";
+    const base64Serdes = {
+      serialize: async (value: unknown) =>
+        Buffer.from(JSON.stringify(value)).toString("base64"),
+      deserialize: async (data: string | undefined) =>
+        data === undefined
+          ? undefined
+          : JSON.parse(Buffer.from(data, "base64").toString("utf8")),
+    };
+    const payload = markBatchFullResultPayload(
+      await base64Serdes.serialize({
+        all: [
+          { index: 0, result: "r0", status: "SUCCEEDED" },
+          { index: 1, status: "STARTED" },
+        ],
+        completionReason: "MIN_SUCCESSFUL_REACHED",
+      }),
+    );
+
+    mockExecutionContext.getStepData.mockImplementation((id: string) => {
+      if (id === entityId) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+          ContextDetails: { Result: payload, ReplayChildren: true },
+        };
+      }
+      if (id === `${entityId}-1` || id === `${entityId}-2`) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+        };
+      }
+      return undefined;
+    });
+    mockParentContext.runInChildContext.mockImplementation(
+      (nameOrFn, fnOrConfig) => {
+        const fn = typeof nameOrFn === "function" ? nameOrFn : fnOrConfig;
+        return new DurablePromise(async () => await (fn as any)({} as any));
+      },
+    );
+
+    const result = await controller.executeItems(
+      items,
+      executor,
+      mockParentContext,
+      { serdes: base64Serdes, completionConfig: { minSuccessful: 1 } },
+      DurableExecutionMode.ReplaySucceededContext,
+      entityId,
+      mockExecutionContext,
+    );
+
+    expect(result.completionReason).toBe("MIN_SUCCESSFUL_REACHED");
+    expect(result.getResults()).toEqual(["r0"]);
+    expect(mockParentContext.runInChildContext).toHaveBeenCalledTimes(1);
+    expect(mockSkipNextOperation).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the batch context EXECUTING while an async batch serdes reads", async () => {
+    const items = [
+      { id: "item-0", data: "d0", index: 0 },
+      { id: "item-1", data: "d1", index: 1 },
+    ];
+    const executor = vi.fn().mockResolvedValue("r0");
+    const entityId = "parent-step";
+    const checkpoint = {
+      markOperationState: vi.fn(),
+    } as unknown as Checkpoint;
+    const markOperationState = vi.mocked(checkpoint.markOperationState);
+    let statesDuringRead: OperationLifecycleState[] = [];
+    const base64Serdes = {
+      serialize: async (value: unknown) =>
+        Buffer.from(JSON.stringify(value)).toString("base64"),
+      deserialize: async (data: string | undefined) => {
+        statesDuringRead = markOperationState.mock.calls.map(
+          ([, state]) => state,
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+        return data === undefined
+          ? undefined
+          : JSON.parse(Buffer.from(data, "base64").toString("utf8"));
+      },
+    };
+    const payload = markBatchFullResultPayload(
+      await base64Serdes.serialize({
+        all: [
+          { index: 0, result: "r0", status: "SUCCEEDED" },
+          { index: 1, status: "STARTED" },
+        ],
+        completionReason: "MIN_SUCCESSFUL_REACHED",
+      }),
+    );
+
+    mockExecutionContext.getStepData.mockImplementation((id: string) => {
+      if (id === entityId) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+          ContextDetails: { Result: payload, ReplayChildren: true },
+        };
+      }
+      if (id === `${entityId}-1` || id === `${entityId}-2`) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+        };
+      }
+      return undefined;
+    });
+    mockParentContext.runInChildContext.mockImplementation(
+      (nameOrFn, fnOrConfig) => {
+        const fn = typeof nameOrFn === "function" ? nameOrFn : fnOrConfig;
+        return new DurablePromise(async () => await (fn as any)({} as any));
+      },
+    );
+
+    await controller.executeItems(
+      items,
+      executor,
+      mockParentContext,
+      { serdes: base64Serdes, completionConfig: { minSuccessful: 1 } },
+      DurableExecutionMode.ReplaySucceededContext,
+      entityId,
+      mockExecutionContext,
+      checkpoint,
+    );
+
+    expect(statesDuringRead).toEqual([OperationLifecycleState.EXECUTING]);
+    expect(markOperationState).toHaveBeenLastCalledWith(
+      entityId,
+      OperationLifecycleState.COMPLETED,
+    );
+  });
+
+  it("reads a BatchResult instance returned by the batch serdes", async () => {
+    // A serdes built on createBatchResultSerdes returns a BatchResultImpl,
+    // whose `all` holds the item statuses.
+    const items = [
+      { id: "item-0", data: "d0", index: 0 },
+      { id: "item-1", data: "d1", index: 1 },
+    ];
+    const executor = vi.fn().mockResolvedValue("r0");
+    const entityId = "parent-step";
+    const inner = createBatchResultSerdes<string>();
+    const context = { entityId, durableExecutionArn: "arn:test" };
+    const wrapped = {
+      serialize: async (value: BatchResult<string> | undefined) =>
+        Buffer.from(
+          (await inner.serialize(value, context)) ?? "",
+          "utf8",
+        ).toString("base64"),
+      deserialize: async (data: string | undefined) =>
+        inner.deserialize(
+          data === undefined
+            ? undefined
+            : Buffer.from(data, "base64").toString("utf8"),
+          context,
+        ),
+    };
+    const payload = markBatchFullResultPayload(
+      await wrapped.serialize(
+        new BatchResultImpl<string>(
+          [
+            { index: 0, result: "r0", status: BatchItemStatus.SUCCEEDED },
+            { index: 1, status: BatchItemStatus.STARTED },
+          ],
+          "MIN_SUCCESSFUL_REACHED",
+        ),
+      ),
+    );
+
+    mockExecutionContext.getStepData.mockImplementation((id: string) => {
+      if (id === entityId) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+          ContextDetails: { Result: payload, ReplayChildren: true },
+        };
+      }
+      if (id === `${entityId}-1` || id === `${entityId}-2`) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+        };
+      }
+      return undefined;
+    });
+    mockParentContext.runInChildContext.mockImplementation(
+      (nameOrFn, fnOrConfig) => {
+        const fn = typeof nameOrFn === "function" ? nameOrFn : fnOrConfig;
+        return new DurablePromise(async () => await (fn as any)({} as any));
+      },
+    );
+
+    const result = await controller.executeItems(
+      items,
+      executor,
+      mockParentContext,
+      { serdes: wrapped, completionConfig: { minSuccessful: 1 } },
+      DurableExecutionMode.ReplaySucceededContext,
+      entityId,
+      mockExecutionContext,
+    );
+
+    expect(result.completionReason).toBe("MIN_SUCCESSFUL_REACHED");
+    expect(result.getResults()).toEqual(["r0"]);
+  });
+
+  it("does not read an unmarked summary through the batch serdes", async () => {
+    // An empty batch writes itemStatuses "", which fails the marker check.
+    // The payload is still the SDK's own JSON summary, so the serdes is not
+    // asked to read it.
+    const deserialize = vi.fn();
+    const entityId = "parent-step";
+    const summary = JSON.stringify({
+      type: "MapResult",
+      totalCount: 0,
+      itemStatuses: "",
+    });
+    mockExecutionContext.getStepData.mockImplementation((id: string) =>
+      id === entityId
+        ? {
+            Id: id,
+            Type: OperationType.CONTEXT,
+            StartTimestamp: new Date(),
+            Status: OperationStatus.SUCCEEDED,
+            ContextDetails: { Result: summary, ReplayChildren: true },
+          }
+        : undefined,
+    );
+
+    const result = await controller.executeItems(
+      [],
+      vi.fn(),
+      mockParentContext,
+      { serdes: { serialize: vi.fn(), deserialize } },
+      DurableExecutionMode.ReplaySucceededContext,
+      entityId,
+      mockExecutionContext,
+    );
+
+    expect(deserialize).not.toHaveBeenCalled();
+    expect(result.totalCount).toBe(0);
+  });
+
+  it("parses a marked full result directly when no serdes is configured", async () => {
+    const items = [{ id: "item-0", data: "d0", index: 0 }];
+    const entityId = "parent-step";
+    const payload = markBatchFullResultPayload(
+      JSON.stringify({
+        all: [{ index: 0, result: "r0", status: "SUCCEEDED" }],
+        completionReason: "ALL_COMPLETED",
+      }),
+    );
+    mockExecutionContext.getStepData.mockImplementation((id: string) => {
+      if (id === entityId) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+          ContextDetails: { Result: payload, ReplayChildren: true },
+        };
+      }
+      if (id === `${entityId}-1`) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+        };
+      }
+      return undefined;
+    });
+    mockParentContext.runInChildContext.mockImplementation(
+      (nameOrFn, fnOrConfig) => {
+        const fn = typeof nameOrFn === "function" ? nameOrFn : fnOrConfig;
+        return new DurablePromise(async () => await (fn as any)({} as any));
+      },
+    );
+
+    const result = await controller.executeItems(
+      items,
+      vi.fn().mockResolvedValue("r0"),
+      mockParentContext,
+      {},
+      DurableExecutionMode.ReplaySucceededContext,
+      entityId,
+      mockExecutionContext,
+    );
+
+    expect(result.completionReason).toBe("ALL_COMPLETED");
+    expect(result.getResults()).toEqual(["r0"]);
+  });
+
+  it("keeps the custom completion reason of a recorded empty batch", async () => {
+    const entityId = "parent-step";
+    const serdes = createBatchResultSerdes();
+    const payload = markBatchFullResultPayload(
+      (await serdes.serialize(
+        new BatchResultImpl([], "CUSTOM_COMPLETION_FAILED"),
+        { entityId, durableExecutionArn: "arn:test" },
+      )) ?? "",
+    );
+    mockExecutionContext.getStepData.mockImplementation((id: string) =>
+      id === entityId
+        ? {
+            Id: id,
+            Type: OperationType.CONTEXT,
+            StartTimestamp: new Date(),
+            Status: OperationStatus.SUCCEEDED,
+            ContextDetails: { Result: payload, ReplayChildren: true },
+          }
+        : undefined,
+    );
+
+    const result = await controller.executeItems(
+      [],
+      vi.fn(),
+      mockParentContext,
+      { serdes },
+      DurableExecutionMode.ReplaySucceededContext,
+      entityId,
+      mockExecutionContext,
+    );
+
+    expect(result.completionReason).toBe("CUSTOM_COMPLETION_FAILED");
+    expect(result.totalCount).toBe(0);
+  });
+
+  it("re-infers the reason when the batch serdes does not recognise a full result", async () => {
+    // createBatchResultSerdes reads an unrecognised full-result payload as an
+    // empty ALL_COMPLETED result, which must not replace the re-inferred reason.
+    const items = [
+      { id: "item-0", data: "d0", index: 0 },
+      { id: "item-1", data: "d1", index: 1 },
+    ];
+    const executor = vi.fn().mockResolvedValue("r0");
+    const entityId = "parent-step";
+    const summary = markBatchFullResultPayload(
+      JSON.stringify({ custom: "summary", n: 1 }),
+    );
+    mockExecutionContext.getStepData.mockImplementation((id: string) => {
+      if (id === entityId) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+          ContextDetails: { Result: summary, ReplayChildren: true },
+        };
+      }
+      if (id === `${entityId}-1`) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+        };
+      }
+      return undefined;
+    });
+    mockParentContext.runInChildContext.mockImplementation(
+      (nameOrFn, fnOrConfig) => {
+        const fn = typeof nameOrFn === "function" ? nameOrFn : fnOrConfig;
+        return new DurablePromise(async () => await (fn as any)({} as any));
+      },
+    );
+
+    const result = await controller.executeItems(
+      items,
+      executor,
+      mockParentContext,
+      {
+        serdes: createBatchResultSerdes<string>(),
+        completionConfig: { minSuccessful: 1 },
+      },
+      DurableExecutionMode.ReplaySucceededContext,
+      entityId,
+      mockExecutionContext,
+    );
+
+    expect(result.completionReason).toBe("MIN_SUCCESSFUL_REACHED");
+    expect(result.getResults()).toEqual(["r0"]);
+  });
+
+  it("re-infers a legacy free-form summary instead of reading it through the batch serdes", async () => {
+    // An SDK between #696 and #759 checkpointed a custom summaryGenerator's
+    // raw string. The batch serdes did not write that string and can throw on
+    // it. Replay must still re-infer from the child checkpoints.
+    const items = [
+      { id: "item-0", data: "d0", index: 0 },
+      { id: "item-1", data: "d1", index: 1 },
+    ];
+    const executor = vi.fn().mockResolvedValue("r0");
+    const entityId = "parent-step";
+    const deserialize = vi.fn(async () => {
+      throw new Error("not a serialized batch result");
+    });
+    const terminate = vi.fn();
+    (mockExecutionContext as any).terminationManager = { terminate };
+    mockExecutionContext.getStepData.mockImplementation((id: string) => {
+      if (id === entityId) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+          ContextDetails: { Result: "42 done", ReplayChildren: true },
+        };
+      }
+      if (id === `${entityId}-1`) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+        };
+      }
+      return undefined;
+    });
+    mockParentContext.runInChildContext.mockImplementation(
+      (nameOrFn, fnOrConfig) => {
+        const fn = typeof nameOrFn === "function" ? nameOrFn : fnOrConfig;
+        return new DurablePromise(async () => await (fn as any)({} as any));
+      },
+    );
+
+    const result = await controller.executeItems(
+      items,
+      executor,
+      mockParentContext,
+      {
+        serdes: { serialize: vi.fn(), deserialize },
+        completionConfig: { minSuccessful: 1 },
+      },
+      DurableExecutionMode.ReplaySucceededContext,
+      entityId,
+      mockExecutionContext,
+    );
+
+    expect(result.completionReason).toBe("MIN_SUCCESSFUL_REACHED");
+    expect(result.getResults()).toEqual(["r0"]);
+    expect(deserialize).not.toHaveBeenCalled();
+    expect(terminate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["non-JSON", "opaque"],
+    [
+      "JSON-shaped",
+      JSON.stringify({
+        all: "ciphertext",
+        completionReason: "MIN_SUCCESSFUL_REACHED",
+      }),
+    ],
+  ])(
+    "fails replay when the batch serdes cannot read a %s recorded result",
+    async (_label, rawPayload) => {
+      // A temporary serdes read failure must fail the invocation with an
+      // invocation error, not quietly re-infer a different result from the
+      // child records. This also covers a full result whose serialized JSON
+      // has batch-looking fields.
+      const items = [
+        { id: "item-0", data: "d0", index: 0 },
+        { id: "item-1", data: "d1", index: 1 },
+      ];
+      const executor = vi.fn().mockResolvedValue("r0");
+      const entityId = "parent-step";
+      const readFailure = new Error("cannot read");
+      const throwingSerdes = {
+        serialize: async () => "opaque",
+        deserialize: async () => {
+          throw readFailure;
+        },
+      };
+
+      mockExecutionContext.getStepData.mockImplementation((id: string) => {
+        if (id === entityId) {
+          return {
+            Id: id,
+            Type: OperationType.CONTEXT,
+            StartTimestamp: new Date(),
+            Status: OperationStatus.SUCCEEDED,
+            ContextDetails: {
+              Result: markBatchFullResultPayload(rawPayload),
+              ReplayChildren: true,
+            },
+          };
+        }
+        if (id === `${entityId}-1` || id === `${entityId}-2`) {
+          return {
+            Id: id,
+            Type: OperationType.CONTEXT,
+            StartTimestamp: new Date(),
+            Status: OperationStatus.SUCCEEDED,
+          };
+        }
+        return undefined;
+      });
+      mockParentContext.runInChildContext.mockImplementation(
+        (nameOrFn, fnOrConfig) => {
+          const fn = typeof nameOrFn === "function" ? nameOrFn : fnOrConfig;
+          return new DurablePromise(async () => await (fn as any)({} as any));
+        },
+      );
+
+      const terminate = vi.fn();
+      (mockExecutionContext as any).terminationManager = { terminate };
+
+      void controller.executeItems(
+        items,
+        executor,
+        mockParentContext,
+        { serdes: throwingSerdes, completionConfig: { minSuccessful: 1 } },
+        DurableExecutionMode.ReplaySucceededContext,
+        entityId,
+        mockExecutionContext,
+      );
+
+      // The SDK's serdes termination ends the invocation with
+      // SerdesFailedError, so Lambda retries. It must not re-infer.
+      await vi.waitFor(() =>
+        expect(terminate).toHaveBeenCalledWith({
+          reason: TerminationReason.SERDES_FAILED,
+          message: expect.stringContaining("cannot read"),
+        }),
+      );
+      expect(executor).not.toHaveBeenCalled();
+    },
+  );
 
   it("ignores a crafted or malformed itemStatuses value and falls back", async () => {
     // Legacy payloads can carry arbitrary JSON. A value outside the marker

@@ -16,36 +16,52 @@ import {
   DurablePromise,
   type DurableLogger,
   NestingType,
+  OperationSubType,
 } from "../../types";
-import { OperationStatus } from "../../types/wire";
+import { OperationStatus, OperationType } from "../../types/wire";
 import { log } from "../../utils/logger/logger";
+import type { Serdes } from "../../utils/serdes/serdes";
+import type { Checkpoint } from "../../utils/checkpoint/checkpoint-helper";
+import { completeAfter } from "../../utils/checkpoint/complete-after";
 import {
   BatchResultImpl,
   restoreBatchResult,
   createBatchResultSerdes,
 } from "./batch-result";
-import { ChildContextError } from "../../errors/durable-error/durable-error";
+import { readBatchFullResultPayload } from "../../utils/serdes/replay-payload-marker";
+import {
+  ChildContextError,
+  VALID_COMPLETION_REASONS,
+} from "../../errors/durable-error/durable-error";
+import { safeDeserialize } from "../../errors/serdes-errors/serdes-errors";
 import { TerminationManager } from "../../termination-manager/termination-manager";
 import { TerminationReason } from "../../termination-manager/types";
 
+type RecordedBatchResult =
+  | {
+      completionReason: CompletionReason | undefined;
+      itemStatuses: string | undefined;
+    }
+  | undefined;
+
 /**
- * Valid {@link CompletionReason} values, used to validate a reason read back
- * from a checkpointed summary. Typed as `Record<CompletionReason, true>` so it
- * is exhaustive by construction: adding a value to the {@link CompletionReason}
- * union turns this into a compile error until the new value is listed here — the
- * validator can never silently omit a reason (and no extra public API is
- * exported to keep it in sync). A reason not present here (a malformed or
- * hand-authored summary) is ignored so an arbitrary string can never leak into
- * {@link BatchResult.completionReason}; replay re-infers the reason from the
- * reconstructed items instead.
+ * Whether `failureCount` of `totalCount` items is more than
+ * `toleratedPercentage` percent. Multiplies instead of dividing, so a failure
+ * count exactly at the limit is not pushed over it by floating-point error:
+ * `(7 / 100) * 100` is `7.000000000000001`, but `7 * 100 > 7 * 100` is false.
+ * The product is rounded to 6 decimals so a fractional percentage such as
+ * `18.4 * 375` is not read as `6899.999999999999`.
  */
-const VALID_COMPLETION_REASONS: Record<CompletionReason, true> = {
-  ALL_COMPLETED: true,
-  MIN_SUCCESSFUL_REACHED: true,
-  FAILURE_TOLERANCE_EXCEEDED: true,
-  CUSTOM_COMPLETION_SUCCEEDED: true,
-  CUSTOM_COMPLETION_FAILED: true,
-};
+function exceedsFailurePercentage(
+  failureCount: number,
+  totalCount: number,
+  toleratedPercentage: number,
+): boolean {
+  return (
+    failureCount * 100 >
+    Math.round(toleratedPercentage * totalCount * 1e6) / 1e6
+  );
+}
 
 /**
  * Validates that a custom `shouldComplete` predicate is not combined with the
@@ -181,11 +197,15 @@ export class ConcurrencyController<Logger extends DurableLogger> {
         ) {
           return "FAILURE_TOLERANCE_EXCEEDED";
         }
-        if (completion.toleratedFailurePercentage !== undefined) {
-          const failurePercentage = (failureCount / items.length) * 100;
-          if (failurePercentage > completion.toleratedFailurePercentage) {
-            return "FAILURE_TOLERANCE_EXCEEDED";
-          }
+        if (
+          completion.toleratedFailurePercentage !== undefined &&
+          exceedsFailurePercentage(
+            failureCount,
+            items.length,
+            completion.toleratedFailurePercentage,
+          )
+        ) {
+          return "FAILURE_TOLERANCE_EXCEEDED";
         }
       }
     }
@@ -209,6 +229,7 @@ export class ConcurrencyController<Logger extends DurableLogger> {
     durableExecutionMode: DurableExecutionMode = DurableExecutionMode.ExecutionMode,
     entityId?: string,
     executionContext?: ExecutionContext,
+    checkpoint?: Checkpoint,
   ): Promise<BatchResult<R>> {
     // In replay mode, we're reconstructing the result from child contexts
     if (durableExecutionMode === DurableExecutionMode.ReplaySucceededContext) {
@@ -231,9 +252,46 @@ export class ConcurrencyController<Logger extends DurableLogger> {
         const stepData = executionContext.getStepData(entityId);
         const summaryPayload = stepData?.ContextDetails?.Result;
         if (summaryPayload) {
-          recordedCompletionReason =
-            this.parseRecordedCompletionReason(summaryPayload);
-          recordedItemStatuses = this.parseRecordedItemStatuses(summaryPayload);
+          const marked = readBatchFullResultPayload(summaryPayload);
+          // A marked payload is the full result written by the configured
+          // serdes. Read it through that serdes, even when the serialized form
+          // is JSON with batch-looking fields. An unmarked payload is a
+          // summary, including a legacy free-form custom summary. It was not
+          // written by the serdes and must not be sent through it.
+          if (marked.fullResult && config.serdes) {
+            const readRecorded = (): Promise<RecordedBatchResult | undefined> =>
+              this.deserializeRecordedResult(
+                config.serdes as Serdes<BatchResult<R>>,
+                marked.payload,
+                entityId,
+                executionContext.durableExecutionArn,
+                executionContext.terminationManager,
+              );
+            // The batch context is not EXECUTING while its replay function
+            // runs. Keep it EXECUTING across the async serdes read so the
+            // checkpoint manager cannot suspend the invocation in the middle.
+            const recorded = checkpoint
+              ? await completeAfter(checkpoint, entityId, readRecorded, {
+                  stepId: entityId,
+                  name: this.operationName,
+                  type: OperationType.CONTEXT,
+                  subType:
+                    (config.topLevelSubType as OperationSubType | undefined) ??
+                    OperationSubType.RUN_IN_CHILD_CONTEXT,
+                })
+              : await readRecorded();
+            if (recorded) {
+              recordedCompletionReason = recorded.completionReason;
+              recordedItemStatuses = recorded.itemStatuses;
+            }
+          } else {
+            recordedCompletionReason = this.parseRecordedCompletionReason(
+              marked.payload,
+            );
+            recordedItemStatuses = this.parseRecordedItemStatuses(
+              marked.payload,
+            );
+          }
           log("📊", "Recovered completion reason from summary:", {
             recordedCompletionReason,
             hasRecordedItemStatuses: recordedItemStatuses !== undefined,
@@ -382,6 +440,54 @@ export class ConcurrencyController<Logger extends DurableLogger> {
     }
 
     return undefined;
+  }
+
+  /**
+   * Reads the completion reason and per-item markers from a full BatchResult
+   * that the configured batch serdes wrote. Call this only for a checkpoint
+   * that holds the full result, never for a summary. A serdes read failure
+   * terminates the invocation with SerdesFailedError, so Lambda retries instead
+   * of re-inferring a different result. Returns undefined when the payload
+   * holds no non-empty `all` array, so replay falls back as before.
+   */
+  private async deserializeRecordedResult<R>(
+    serdes: Serdes<BatchResult<R>>,
+    payload: string,
+    entityId: string,
+    durableExecutionArn: string,
+    terminationManager: TerminationManager,
+  ): Promise<RecordedBatchResult> {
+    const value = await safeDeserialize(
+      serdes,
+      payload,
+      entityId,
+      this.operationName,
+      terminationManager,
+      durableExecutionArn,
+    );
+    if (!value || typeof value !== "object") {
+      return undefined;
+    }
+    const record = value as { all?: unknown; completionReason?: unknown };
+    // A serdes can return a payload that is not a BatchResult. Reject it so
+    // replay re-infers instead of treating an empty result as recorded. An
+    // empty `all` array is a valid recorded empty batch and must keep its
+    // completion reason.
+    if (!Array.isArray(record.all)) {
+      return undefined;
+    }
+    const reason = record.completionReason;
+    return {
+      completionReason:
+        typeof reason === "string" &&
+        Object.hasOwn(VALID_COMPLETION_REASONS, reason)
+          ? (reason as CompletionReason)
+          : undefined,
+      itemStatuses:
+        record.all.length === 0
+          ? ""
+          : this.encodeStatusesFromBatchItems(record.all),
+    };
   }
 
   /**
@@ -786,13 +892,23 @@ export class ConcurrencyController<Logger extends DurableLogger> {
           status: resultItems[item.index]?.status,
         }));
 
-      const buildCompletionStatus = (): CompletionStatus => ({
-        successCount,
-        failureCount,
-        completedCount,
-        totalCount: items.length,
-        items: buildItemStatuses(),
-      });
+      // The predicate runs about three times per item. Building the N-item
+      // snapshot on every call made a large batch O(N^2), even for a
+      // predicate that reads only the counts. So the snapshot is built on the
+      // first read of `items` and cached for that call.
+      const buildCompletionStatus = (): CompletionStatus => {
+        let itemStatuses: CompletionItemStatus[] | undefined;
+        return {
+          successCount,
+          failureCount,
+          completedCount,
+          totalCount: items.length,
+          get items(): readonly CompletionItemStatus[] {
+            itemStatuses ??= buildItemStatuses();
+            return itemStatuses;
+          },
+        };
+      };
 
       const shouldContinue = (): boolean => {
         const completion = config.completionConfig;
@@ -818,11 +934,15 @@ export class ConcurrencyController<Logger extends DurableLogger> {
         )
           return false;
 
-        if (completion.toleratedFailurePercentage !== undefined) {
-          const failurePercentage = (failureCount / items.length) * 100;
-          if (failurePercentage > completion.toleratedFailurePercentage)
-            return false;
-        }
+        if (
+          completion.toleratedFailurePercentage !== undefined &&
+          exceedsFailurePercentage(
+            failureCount,
+            items.length,
+            completion.toleratedFailurePercentage,
+          )
+        )
+          return false;
 
         return true;
       };
@@ -1027,6 +1147,7 @@ export class ConcurrencyController<Logger extends DurableLogger> {
 export const createConcurrentExecutionHandler = <Logger extends DurableLogger>(
   context: ExecutionContext,
   runInChildContext: DurableContext<Logger>["runInChildContext"],
+  checkpoint?: Checkpoint,
 ) => {
   return <TItem, TResult>(
     nameOrItems: string | undefined | ConcurrentExecutionItem<TItem>[],
@@ -1141,6 +1262,7 @@ export const createConcurrentExecutionHandler = <Logger extends DurableLogger>(
           durableExecutionMode,
           entityId,
           context,
+          checkpoint,
         );
       };
 
@@ -1149,6 +1271,9 @@ export const createConcurrentExecutionHandler = <Logger extends DurableLogger>(
         summaryGenerator: config?.summaryGenerator,
         // Use BatchResult serdes to preserve Error types through serialization.
         serdes: config?.serdes || createBatchResultSerdes(),
+        // A custom serdes can produce JSON with batch-looking fields. Mark its
+        // full-result payload so replay reads it through the serdes.
+        ...(config?.serdes ? { _markBatchFullResult: true } : {}),
       });
 
       // Restore BatchResult methods if the result came from deserialized data

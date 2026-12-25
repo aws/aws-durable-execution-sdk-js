@@ -3,6 +3,7 @@ import { createTestDurableContext } from "../../testing/create-test-durable-cont
 import {
   BatchItemStatus,
   CompletionOutcome,
+  NestingType,
   completeBatch,
   continueBatch,
 } from "../../types";
@@ -422,5 +423,102 @@ describe("map after it resolves", () => {
     releaseItem1();
     await new Promise((resolve) => setImmediate(resolve));
     expect(executed).toEqual([0, 1]);
+  });
+});
+
+/**
+ * A FLAT map resumes with item operations but no item context records:
+ * virtual (FLAT) items never checkpoint a context. The map context `1` is
+ * still STARTED, item i's operation j is the step `1-${i + 1}-${j}`, and an
+ * empty list is an item that left no trace.
+ */
+const flatResumedOperations = (
+  itemSteps: FlatStep[][],
+  batchSubType = "Map",
+) => [
+  {
+    Id: hashId("1"),
+    Type: OperationType.CONTEXT,
+    SubType: batchSubType,
+    Name: "m",
+    StartTimestamp: new Date(),
+    Status: OperationStatus.STARTED,
+  },
+  ...itemSteps.flatMap((steps, index) =>
+    steps.map((outcome, stepIndex) => ({
+      Id: hashId(`1-${index + 1}-${stepIndex + 1}`),
+      ParentId: hashId("1"),
+      Type: OperationType.STEP,
+      SubType: "Step",
+      Name: `s-${index}-${stepIndex + 1}`,
+      StartTimestamp: new Date(),
+      Status:
+        outcome === "SUCCEEDED"
+          ? OperationStatus.SUCCEEDED
+          : outcome === "FAILED"
+            ? OperationStatus.FAILED
+            : outcome === "STOPPED"
+              ? OperationStatus.STOPPED
+              : OperationStatus.STARTED,
+      ...(outcome === "SUCCEEDED"
+        ? {
+            StepDetails: {
+              Result: JSON.stringify(`r${index}-${stepIndex}`),
+            },
+          }
+        : outcome === "FAILED"
+          ? {
+              StepDetails: {
+                Error: {
+                  ErrorType: "Error",
+                  ErrorMessage: `boom-${index}-${stepIndex}`,
+                },
+              },
+            }
+          : {}),
+    })),
+  ),
+];
+
+type FlatStep = "SUCCEEDED" | "FAILED" | "STARTED" | "STOPPED";
+
+describe("FLAT map resumed with item operations", () => {
+  it("does not hold back a running item behind an item whose operations are all final", async () => {
+    // Item 0 is still running its second step: only its first step has a
+    // record. Item 1 has a STARTED second step. A resume probe can see item
+    // 0's operations as final and treat it as finished, which then holds item
+    // 1 back until item 0 finishes. FLAT has no context record to prove an
+    // item finished, so resume must start both items as before.
+    const { context } = createTestDurableContext({
+      existingOperations: flatResumedOperations([
+        ["SUCCEEDED"],
+        ["SUCCEEDED", "STARTED"],
+      ]) as never,
+    });
+    const executed: number[] = [];
+
+    const result = await context.map(
+      "m",
+      [0, 1],
+      async (child, item) => {
+        executed.push(item);
+        await child.step(`s-${item}-1`, async () => `live-${item}-1`);
+        return child.step(`s-${item}-2`, async () => `live-${item}-2`);
+      },
+      {
+        nesting: NestingType.FLAT,
+        maxConcurrency: 2,
+        completionConfig: { minSuccessful: 1 },
+      },
+    );
+
+    // Item 1 is not held back. It runs, and reports STARTED because item 0
+    // reached minSuccessful first.
+    expect(executed).toEqual([0, 1]);
+    expect(statusesOf(result)).toEqual([
+      BatchItemStatus.SUCCEEDED,
+      BatchItemStatus.STARTED,
+    ]);
+    expect(result.getResults()).toEqual(["live-0-2"]);
   });
 });

@@ -1302,6 +1302,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
       const concurrentExecutionHandler = createConcurrentExecutionHandler(
         this._executionContext,
         runInChildContext,
+        this.checkpoint,
       );
       const promise = concurrentExecutionHandler(
         nameOrItems,
