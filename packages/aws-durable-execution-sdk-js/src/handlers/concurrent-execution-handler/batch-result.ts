@@ -13,6 +13,33 @@ import {
 import type { Serdes, SerdesContext } from "../../utils/serdes/serdes";
 
 /**
+ * Marks a ReplayChildren payload that holds the full serialized BatchResult.
+ *
+ * A ReplayChildren payload can also hold a summary, and old checkpoints have
+ * no marker. The marker lets replay tell the two apart without running a
+ * summary through the batch serdes. It is internal and is never returned to
+ * the caller.
+ */
+const BATCH_FULL_RESULT_MARKER = "\u0000durable-batch-full-result-v1\u0000";
+
+export function markBatchFullResultPayload(payload: string): string {
+  return `${BATCH_FULL_RESULT_MARKER}${payload}`;
+}
+
+export function readBatchFullResultPayload(payload: string): {
+  fullResult: boolean;
+  payload: string;
+} {
+  if (!payload.startsWith(BATCH_FULL_RESULT_MARKER)) {
+    return { fullResult: false, payload };
+  }
+  return {
+    fullResult: true,
+    payload: payload.slice(BATCH_FULL_RESULT_MARKER.length),
+  };
+}
+
+/**
  * Durable error type names that can be reconstructed into their concrete
  * {@link DurableOperationError} subclass (preserving `errorType`).
  */

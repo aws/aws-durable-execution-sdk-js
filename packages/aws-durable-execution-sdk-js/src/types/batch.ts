@@ -290,6 +290,11 @@ export interface CustomCompletionConfig {
    * quorum/dependency-style rules expressible, e.g. "complete when branch 0
    * succeeds OR branches 1 and 2 both succeed".
    *
+   * Read `items` during the predicate call. It is computed on the first read
+   * and cached for that call. Do not retain the status object and read `items`
+   * later: the counts belong to the call, but a later read sees later item
+   * statuses.
+   *
    * When the returned decision completes the batch, the resulting
    * {@link BatchResult.completionReason} is `CUSTOM_COMPLETION_SUCCEEDED` or
    * `CUSTOM_COMPLETION_FAILED` depending on the decision's `outcome`.
@@ -386,10 +391,15 @@ export interface CompletionStatus {
   /** Total number of items in the batch */
   totalCount: number;
   /**
-   * Per-item/branch status snapshot, ordered by original index so that
-   * `items[i]` is always the item/branch defined at position `i`.
+   * Per-item/branch statuses, ordered by original index so that `items[i]` is
+   * always the item/branch defined at position `i`.
+   *
+   * The array is computed when this property is read, then cached for that
+   * `shouldComplete` call. Read it during the call. The property is not a
+   * frozen snapshot: a read after the call returns item statuses from the time
+   * of that read, which can differ from the counts captured for the call.
    */
-  items: readonly CompletionItemStatus[];
+  readonly items: readonly CompletionItemStatus[];
 }
 
 /**

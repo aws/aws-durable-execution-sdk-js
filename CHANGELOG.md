@@ -99,6 +99,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the MicroVM runs, for example a worker that takes more than 10 seconds to listen. Before,
   such a job logged a warning and succeeded.
 
+- **Breaking.** `CompletionStatus.items` is now a `readonly` property. It is computed when it
+  is read, and a `shouldComplete` predicate must read it during the call. A later read returns
+  the item statuses at that later time, which can differ from the counts passed to the
+  predicate. Code that assigns `status.items` must use a local variable instead.
+
 - **Breaking.** A child context that fails with a `BatchCompletionError` now keeps it as the
   `cause` on the first run and on replay. Before, the SDK rebuilt it as `StepError`. The operation
   error that plugins receive changes the same way. This changes what an execution in flight

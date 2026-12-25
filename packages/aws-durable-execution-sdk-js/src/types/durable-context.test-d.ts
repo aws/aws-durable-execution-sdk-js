@@ -7,6 +7,7 @@
 import { expectTypeOf } from "vitest";
 import type {
   BatchResult,
+  CompletionStatus,
   DurableContext,
   DurableContextLogger,
   DurableLogger,
@@ -14,6 +15,12 @@ import type {
 } from "../index";
 
 declare const ctx: DurableContext;
+declare const completionStatus: CompletionStatus;
+
+// CompletionStatus.items is a readonly property. Read it during the
+// shouldComplete call; see the TSDoc on CompletionStatus.items.
+// @ts-expect-error The status object does not allow replacing items.
+completionStatus.items = [];
 
 interface User {
   id: string;

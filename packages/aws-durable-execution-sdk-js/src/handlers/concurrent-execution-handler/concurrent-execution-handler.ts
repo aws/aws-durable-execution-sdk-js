@@ -27,6 +27,7 @@ import {
   BatchResultImpl,
   restoreBatchResult,
   createBatchResultSerdes,
+  readBatchFullResultPayload,
 } from "./batch-result";
 import {
   ChildContextError,
@@ -35,6 +36,13 @@ import {
 import { safeDeserialize } from "../../errors/serdes-errors/serdes-errors";
 import { TerminationManager } from "../../termination-manager/termination-manager";
 import { TerminationReason } from "../../termination-manager/types";
+
+type RecordedBatchResult =
+  | {
+      completionReason: CompletionReason | undefined;
+      itemStatuses: string | undefined;
+    }
+  | undefined;
 
 /**
  * Whether `failureCount` of `totalCount` items is more than
@@ -244,25 +252,17 @@ export class ConcurrencyController<Logger extends DurableLogger> {
         const stepData = executionContext.getStepData(entityId);
         const summaryPayload = stepData?.ContextDetails?.Result;
         if (summaryPayload) {
-          recordedCompletionReason =
-            this.parseRecordedCompletionReason(summaryPayload);
-          recordedItemStatuses = this.parseRecordedItemStatuses(summaryPayload);
-          // Under childOperationsDepth the payload is the FULL result written
-          // by the configured serdes, which need not be JSON (compressed,
-          // encrypted, or a pointer to external storage). JSON.parse then
-          // finds neither field, so the payload is read back through that
-          // serdes. A payload that is already a JSON batch record (an empty
-          // batch, or one whose fields failed validation) is not read again.
-          if (
-            recordedCompletionReason === undefined &&
-            recordedItemStatuses === undefined &&
-            config.serdes &&
-            !this.isJsonBatchRecord(summaryPayload)
-          ) {
-            const readRecorded = () =>
+          const marked = readBatchFullResultPayload(summaryPayload);
+          // A marked payload is the full result written by the configured
+          // serdes. Read it through that serdes, even when the serialized form
+          // is JSON with batch-looking fields. An unmarked payload is a
+          // summary, including a legacy free-form custom summary. It was not
+          // written by the serdes and must not be sent through it.
+          if (marked.fullResult && config.serdes) {
+            const readRecorded = (): Promise<RecordedBatchResult | undefined> =>
               this.deserializeRecordedResult(
                 config.serdes as Serdes<BatchResult<R>>,
-                summaryPayload,
+                marked.payload,
                 entityId,
                 executionContext.durableExecutionArn,
                 executionContext.terminationManager,
@@ -284,6 +284,13 @@ export class ConcurrencyController<Logger extends DurableLogger> {
               recordedCompletionReason = recorded.completionReason;
               recordedItemStatuses = recorded.itemStatuses;
             }
+          } else {
+            recordedCompletionReason = this.parseRecordedCompletionReason(
+              marked.payload,
+            );
+            recordedItemStatuses = this.parseRecordedItemStatuses(
+              marked.payload,
+            );
           }
           log("📊", "Recovered completion reason from summary:", {
             recordedCompletionReason,
@@ -436,33 +443,12 @@ export class ConcurrencyController<Logger extends DurableLogger> {
   }
 
   /**
-   * Whether the payload is a JSON object with a field the SDK writes for a
-   * batch: the summary's `completionReason` or `itemStatuses`, or a full
-   * result's `all`. Such a payload was not written by a non-JSON serdes.
-   */
-  private isJsonBatchRecord(payload: string): boolean {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(payload);
-    } catch {
-      return false;
-    }
-    return (
-      !!parsed &&
-      typeof parsed === "object" &&
-      (Object.hasOwn(parsed, "completionReason") ||
-        Object.hasOwn(parsed, "itemStatuses") ||
-        Object.hasOwn(parsed, "all"))
-    );
-  }
-
-  /**
    * Reads the completion reason and per-item markers from a full BatchResult
-   * that the configured batch serdes wrote. A serdes read failure terminates
-   * the invocation with SerdesFailedError, so Lambda retries instead of
-   * re-inferring a different result or failing the execution. Returns undefined
-   * when the payload holds no non-empty `all` array (for example a legacy
-   * free-form summary), so replay falls back as before.
+   * that the configured batch serdes wrote. Call this only for a checkpoint
+   * that holds the full result, never for a summary. A serdes read failure
+   * terminates the invocation with SerdesFailedError, so Lambda retries instead
+   * of re-inferring a different result. Returns undefined when the payload
+   * holds no non-empty `all` array, so replay falls back as before.
    */
   private async deserializeRecordedResult<R>(
     serdes: Serdes<BatchResult<R>>,
@@ -470,13 +456,7 @@ export class ConcurrencyController<Logger extends DurableLogger> {
     entityId: string,
     durableExecutionArn: string,
     terminationManager: TerminationManager,
-  ): Promise<
-    | {
-        completionReason: CompletionReason | undefined;
-        itemStatuses: string | undefined;
-      }
-    | undefined
-  > {
+  ): Promise<RecordedBatchResult> {
     const value = await safeDeserialize(
       serdes,
       payload,
@@ -1288,6 +1268,9 @@ export const createConcurrentExecutionHandler = <Logger extends DurableLogger>(
         summaryGenerator: config?.summaryGenerator,
         // Use BatchResult serdes to preserve Error types through serialization.
         serdes: config?.serdes || createBatchResultSerdes(),
+        // A custom serdes can produce JSON with batch-looking fields. Mark its
+        // full-result payload so replay reads it through the serdes.
+        ...(config?.serdes ? { _markBatchFullResult: true } : {}),
       });
 
       // Restore BatchResult methods if the result came from deserialized data
