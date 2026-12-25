@@ -4,6 +4,7 @@ import {
   type Duration,
 } from "../../types";
 import { durationToSeconds } from "../duration/duration";
+import { dropUndefined } from "../retry/retry-common/drop-undefined";
 
 /**
  * Options for {@link createWaitStrategy}.
@@ -109,9 +110,11 @@ const applyJitter = (delay: number, strategy: JitterStrategy): number => {
  * @public
  */
 export const createWaitStrategy = <T>(config: WaitStrategyConfig<T>) => {
+  const { shouldContinuePolling, ...optionalConfig } = config;
   const finalConfig = {
     ...DEFAULT_CONFIG,
-    ...config,
+    ...dropUndefined(optionalConfig),
+    shouldContinuePolling,
   };
 
   return (result: T, attemptsMade: number): WaitForConditionDecision => {

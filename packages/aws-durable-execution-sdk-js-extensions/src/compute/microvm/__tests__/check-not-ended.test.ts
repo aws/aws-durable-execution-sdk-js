@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { vi, describe, it, expect } from "vitest";
 import {
   AccessDeniedException,
   ResourceNotFoundException,
@@ -10,7 +10,7 @@ import {
   MicrovmPermissionDeniedError,
   MicrovmStateCheckError,
 } from "../lifecycle";
-import { FakeMicrovmsClient, throwing } from "./fakes";
+import { FakeMicrovmsClient, hangUntilAborted, throwing } from "./fakes";
 
 const state =
   (value: string, endpoint = "mvm-1.example") =>
@@ -85,6 +85,28 @@ describe("checkNotEnded", () => {
       "MicroVM mvm-1 gave a sign that it does not run. GetMicrovm was denied, so the operation cannot check its state. The function's execution role needs lambda:GetMicrovm. GetMicrovm request ID: req-9.",
     );
     expect(error.cause).toBe(denied);
+  });
+
+  it("passes the caller's signal to GetMicrovm", async () => {
+    const client = new FakeMicrovmsClient();
+    let seen: AbortSignal | undefined;
+    client.getResponses = [
+      (input, sendOptions) => {
+        seen = sendOptions?.abortSignal;
+        return hangUntilAborted(input, sendOptions);
+      },
+    ];
+    const controller = new AbortController();
+
+    const result = checkNotEnded({
+      ...options(client),
+      signal: controller.signal,
+    }).catch((e: unknown) => e);
+    await vi.waitFor(() => expect(seen).toBeDefined());
+    controller.abort();
+
+    expect(seen?.aborted).toBe(true);
+    expect(await result).toBeInstanceOf(DOMException);
   });
 
   it("names no request ID for a denied GetMicrovm from a custom client", async () => {

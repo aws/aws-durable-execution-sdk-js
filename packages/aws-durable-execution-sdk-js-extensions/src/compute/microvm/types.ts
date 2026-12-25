@@ -487,9 +487,9 @@ export interface MicrovmSession {
    * service does not resume fails the delivery this way. A denied
    * GetMicrovm in the check after a sign that the MicroVM does not run
    * fails it at once. The message names the permission.
-   * @throws \{TypeError\} When `name`, `path`, or `port` is invalid,
-   * `suspendAfter` is not a boolean, or `JSON.stringify` cannot encode
-   * `input`.
+   * @throws \{TypeError\} When `name` is empty or has more than 247
+   * characters, `path` or `port` is invalid, `suspendAfter` is not a
+   * boolean, or `JSON.stringify` cannot encode `input`.
    * @throws \{RangeError\} When `timeout` or `retryWindow` is out of range,
    * or the JSON form of `input` has more than {@link MAX_JOB_INPUT_BYTES}
    * UTF-8 bytes.

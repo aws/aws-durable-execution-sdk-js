@@ -18,8 +18,9 @@ gives the reasons and the measurements.
    execution and the replay path. Use `completeAfter` (`src/utils/checkpoint/complete-after.ts`).
    Never mark an operation `COMPLETED` and then await more work for it. One exception: when the
    checkpoint manager drops an awaited `SUCCEED`, `FAIL` or `RETRY` checkpoint of a non-context
-   operation because an ancestor finished, it marks the operation `COMPLETED`. The caller never
-   resumes, so no SDK work runs after the mark.
+   operation because an ancestor finished, it marks the operation `COMPLETED`. A chained invoke
+   `START` gets the same treatment: the invoke handler awaits it, so the caller never resumes,
+   and no SDK work runs after the mark.
    [ADR 0002](../../docs/adr/0002-abandoned-operations-stop-executing.md) defines it.
 2. A child context is `EXECUTING` from the moment its function returns or throws until it
    settles, also while a `wrapChildContextFn` hook still runs after the function settled. It is
