@@ -274,8 +274,13 @@ export const createStepHandler = <Logger extends DurableLogger>(
               : 1,
           },
         });
-        await hooks.onOperationStart?.({ ...operationInfo, isReplay: true });
-        await hooks.onOperationAttemptEnd?.(interruptedAttemptEndInfo());
+        // A sibling can finish the ancestor while RETRY is in flight. The next
+        // attempt then drops its hooks and checkpoints, so no end hook would
+        // follow a replayed start hook.
+        if (!checkpoint.hasFinishedAncestor?.(stepId)) {
+          await hooks.onOperationStart?.({ ...operationInfo, isReplay: true });
+          await hooks.onOperationAttemptEnd?.(interruptedAttemptEndInfo());
+        }
 
         checkpoint.markOperationState(
           stepId,

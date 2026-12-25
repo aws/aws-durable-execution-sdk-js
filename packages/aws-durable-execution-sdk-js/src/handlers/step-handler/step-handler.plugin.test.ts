@@ -445,6 +445,56 @@ describe("Step Handler - plugin hooks", () => {
         "onOperationAttemptEnd",
       ]);
     });
+
+    // The RETRY above is queued while the ancestor still runs, and the sibling
+    // finishes the map during the round trip. The next attempt then drops its
+    // hooks and checkpoints, so no end hook could follow a replayed start hook.
+    it("skips replay hooks when a sibling finishes while RETRY is in flight", async () => {
+      interruptedStep();
+      // Stop after the RETRY: the retry timer never fires in this test.
+      (mockCheckpoint.waitForRetryTimer as Mock).mockReturnValue(
+        new Promise(() => {}),
+      );
+      let ancestorFinished = false;
+      (mockCheckpoint as any).hasFinishedAncestor = vi.fn(
+        () => ancestorFinished,
+      );
+      (mockCheckpoint.checkpoint as Mock).mockImplementation(
+        (_stepId: string, input: { Action: OperationAction }) => {
+          if (input.Action === OperationAction.RETRY) {
+            ancestorFinished = true;
+          }
+          return Promise.resolve();
+        },
+      );
+      const stepHandler = createStepHandler(
+        mockContext,
+        mockCheckpoint,
+        mockParentContext,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        undefined,
+        mockPlugin,
+      );
+
+      void stepHandler("charge", vi.fn(), {
+        semantics: StepSemantics.AtMostOnce,
+        retryStrategy: () => ({ shouldRetry: true, delay: { seconds: 1 } }),
+      }).catch(() => {});
+
+      await vi.waitFor(() =>
+        expect(mockCheckpoint.waitForRetryTimer).toHaveBeenCalled(),
+      );
+
+      expect(mockCheckpoint.checkpoint).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ Action: OperationAction.RETRY }),
+      );
+      expect(mockPlugin.onOperationStart).not.toHaveBeenCalled();
+      expect(mockPlugin.onOperationAttemptEnd).not.toHaveBeenCalled();
+      expect(mockPlugin.onOperationEnd).not.toHaveBeenCalled();
+    });
   });
 
   it.each([
