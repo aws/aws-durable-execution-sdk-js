@@ -20,6 +20,7 @@ import { OperationWaitManager } from "../../../local/operations/operation-wait-m
 import { OperationEvents, OperationWithData } from "../operation-with-data";
 import { IndexedOperations } from "../../indexed-operations";
 import { DurableApiClient } from "../../create-durable-api-client";
+import { BATCH_FULL_RESULT_MARKER } from "../../utils";
 
 describe("OperationWithData", () => {
   const mockIndexedOperations = new IndexedOperations([]);
@@ -128,6 +129,32 @@ describe("OperationWithData", () => {
           errorType: "ContextWarning",
         },
       });
+    });
+
+    it("strips the SDK replay marker before parsing the result", () => {
+      const operation = new OperationWithData(
+        waitManager,
+        mockIndexedOperations,
+        mockApiClient,
+      );
+      const payload = JSON.stringify({ success: true });
+      const operationData: Operation = {
+        Id: "test-id",
+        Name: "test-context",
+        Status: OperationStatus.SUCCEEDED,
+        Type: OperationType.CONTEXT,
+        ContextDetails: {
+          Result: `${BATCH_FULL_RESULT_MARKER}${payload}`,
+        },
+        StartTimestamp: undefined,
+      };
+
+      operation.populateData({
+        operation: operationData,
+        events: [],
+      });
+
+      expect(operation.getContextDetails()?.result).toEqual({ success: true });
     });
 
     it("should return context details with only result", () => {

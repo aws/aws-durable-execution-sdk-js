@@ -760,6 +760,56 @@ describe("ConcurrencyController - Replay Mode", () => {
     expect(result.totalCount).toBe(0);
   });
 
+  it("parses a marked full result directly when no serdes is configured", async () => {
+    const items = [{ id: "item-0", data: "d0", index: 0 }];
+    const entityId = "parent-step";
+    const payload = markBatchFullResultPayload(
+      JSON.stringify({
+        all: [{ index: 0, result: "r0", status: "SUCCEEDED" }],
+        completionReason: "ALL_COMPLETED",
+      }),
+    );
+    mockExecutionContext.getStepData.mockImplementation((id: string) => {
+      if (id === entityId) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+          ContextDetails: { Result: payload, ReplayChildren: true },
+        };
+      }
+      if (id === `${entityId}-1`) {
+        return {
+          Id: id,
+          Type: OperationType.CONTEXT,
+          StartTimestamp: new Date(),
+          Status: OperationStatus.SUCCEEDED,
+        };
+      }
+      return undefined;
+    });
+    mockParentContext.runInChildContext.mockImplementation(
+      (nameOrFn, fnOrConfig) => {
+        const fn = typeof nameOrFn === "function" ? nameOrFn : fnOrConfig;
+        return new DurablePromise(async () => await (fn as any)({} as any));
+      },
+    );
+
+    const result = await controller.executeItems(
+      items,
+      vi.fn().mockResolvedValue("r0"),
+      mockParentContext,
+      {},
+      DurableExecutionMode.ReplaySucceededContext,
+      entityId,
+      mockExecutionContext,
+    );
+
+    expect(result.completionReason).toBe("ALL_COMPLETED");
+    expect(result.getResults()).toEqual(["r0"]);
+  });
+
   it("re-infers the reason when the batch serdes does not recognise a full result", async () => {
     // createBatchResultSerdes reads an unrecognised full-result payload as an
     // empty ALL_COMPLETED result, which must not replace the re-inferred reason.

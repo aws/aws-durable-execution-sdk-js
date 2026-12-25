@@ -43,7 +43,7 @@ import {
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
 
 import { CHECKPOINT_SIZE_LIMIT_BYTES } from "../../utils/constants/constants";
-import { markBatchFullResultPayload } from "../concurrent-execution-handler/batch-result";
+import { markBatchFullResultPayload } from "../../utils/serdes/replay-payload-marker";
 
 export const determineChildReplayMode = (
   context: ExecutionContext,

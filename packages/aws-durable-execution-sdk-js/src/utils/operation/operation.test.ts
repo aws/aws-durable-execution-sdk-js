@@ -10,6 +10,7 @@ import {
   StepError,
 } from "../../errors/durable-error/durable-error";
 import { toOperationInfo } from "./operation";
+import { markBatchFullResultPayload } from "../serdes/replay-payload-marker";
 
 const callback = (error?: ErrorObject): Operation => ({
   Id: "callback",
@@ -143,5 +144,25 @@ describe("operation plugin error class for BatchCompletionError", () => {
     });
 
     expect(info.error).toBeInstanceOf(StepError);
+  });
+});
+
+describe("operation result", () => {
+  it("strips the internal batch full-result marker", () => {
+    const payload = JSON.stringify({
+      all: [],
+      completionReason: "ALL_COMPLETED",
+    });
+    const operation: Operation = {
+      Id: "context",
+      Type: "CONTEXT",
+      Status: "SUCCEEDED",
+      StartTimestamp: new Date(0),
+      ContextDetails: {
+        Result: markBatchFullResultPayload(payload),
+      },
+    };
+
+    expect(toOperationInfo(operation).result).toBe(payload);
   });
 });

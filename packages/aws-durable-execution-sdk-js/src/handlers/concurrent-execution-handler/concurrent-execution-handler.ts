@@ -27,8 +27,8 @@ import {
   BatchResultImpl,
   restoreBatchResult,
   createBatchResultSerdes,
-  readBatchFullResultPayload,
 } from "./batch-result";
+import { readBatchFullResultPayload } from "../../utils/serdes/replay-payload-marker";
 import {
   ChildContextError,
   VALID_COMPLETION_REASONS,
