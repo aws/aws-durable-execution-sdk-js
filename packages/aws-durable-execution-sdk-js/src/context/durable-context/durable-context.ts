@@ -85,11 +85,11 @@ export interface DurableExecution {
 /**
  * Whether replay can stay on past this operation's creation.
  *
- * Main keeps replay on for a SUCCEEDED or FAILED record. This PR also ends
- * replay when the record is listed in UpdatedOperationIds: it finished
- * between invocations, so the earlier invocation stopped somewhere after
- * its creation, possibly before lines it never wrote. Lines between creation
- * and the await may repeat; none is lost.
+ * Replay stays on only for a SUCCEEDED or FAILED record that is not listed
+ * in UpdatedOperationIds. A listed record finished between invocations, so
+ * the earlier invocation stopped somewhere after its creation, possibly
+ * before lines it never wrote. Replay ends at its creation. Lines between
+ * creation and the await may repeat; none is lost.
  */
 const keepsReplay = (stepData: Operation, isUpdated: boolean): boolean =>
   !isUpdated &&

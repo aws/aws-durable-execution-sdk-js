@@ -211,8 +211,8 @@ describe("root logs on replay", () => {
       ["2"],
     );
 
-    // The callback finished in an earlier invocation, so the creation check
-    // ends replay there. Every line after it is written again.
+    // TIMED_OUT is not SUCCEEDED or FAILED, so the creation check ends
+    // replay at the callback. Every line after it is written again.
     expect(lines).toEqual([
       "L0 before callback",
       "L1 caught",
@@ -1556,7 +1556,7 @@ describe("per-type final statuses, explicit IDs and virtual children", () => {
       },
     );
 
-    // Only wait, callback and invoke records can be STOPPED. For a step, main's
+    // Only callback and invoke records can be STOPPED (unverified). For a step, main's
     // rule applies: the record is not finished, so replay ends at creation.
     expect(lines).toEqual(["after stopped step"]);
   });
@@ -1843,7 +1843,7 @@ describe("replayed final statuses take the finished path", () => {
 
     const outcome = await settleOrPending(context.step("s", body));
 
-    // Only wait, callback and invoke records can be STOPPED. A step with that
+    // Only callback and invoke records can be STOPPED (unverified). A step with that
     // status is not finished, so it is parked and its body does not run.
     expect(outcome).toBe("pending");
     expect(body).not.toHaveBeenCalled();
