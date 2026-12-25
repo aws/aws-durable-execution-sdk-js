@@ -2,11 +2,8 @@ import { createRequire } from "module";
 import { join } from "path";
 import { pathToFileURL } from "url";
 import { PluginLoadError } from "../../errors/plugin-load-error/plugin-load-error";
-import {
-  type DurableInstrumentationPluginFactory,
-  DURABLE_INSTRUMENTATION_PLUGIN_REGISTRATION,
-  type RegisteredDurableInstrumentationPluginFactory,
-} from "../../types/plugin";
+import type { DurableInstrumentationPluginFactory } from "../../types/plugin";
+import { validateExclusiveGroups } from "./exclusive-groups";
 
 export const PLUGIN_ENVIRONMENT_VARIABLE = "DURABLE_EXECUTION_PLUGINS";
 export const PLUGIN_PROVIDER_EXPORT = "durableExecutionPluginProvider";
@@ -216,61 +213,6 @@ function isPluginFactory(
   return (
     typeof (value as { createPlugin?: unknown }).createPlugin === "function"
   );
-}
-
-type FactoryRegistration =
-  RegisteredDurableInstrumentationPluginFactory[typeof DURABLE_INSTRUMENTATION_PLUGIN_REGISTRATION];
-
-function getRegistrations(
-  plugin: DurableInstrumentationPluginFactory,
-): readonly FactoryRegistration[] {
-  if (!(DURABLE_INSTRUMENTATION_PLUGIN_REGISTRATION in plugin)) return [];
-  const registrations: FactoryRegistration[] = [];
-  const visited = new Set<unknown>();
-  // Factories are objects or functions. Their own metadata adds a constraint
-  // without hiding declarations inherited through their prototype chain.
-  for (
-    let current: unknown = plugin;
-    current !== null &&
-    (typeof current === "object" || typeof current === "function") &&
-    !visited.has(current);
-    current = Object.getPrototypeOf(current)
-  ) {
-    visited.add(current);
-    if (!Object.hasOwn(current, DURABLE_INSTRUMENTATION_PLUGIN_REGISTRATION))
-      continue;
-    const registration = Reflect.get(
-      current,
-      DURABLE_INSTRUMENTATION_PLUGIN_REGISTRATION,
-      plugin,
-    ) as FactoryRegistration | undefined;
-    if (registration) registrations.push(registration);
-  }
-  return registrations;
-}
-
-function validateExclusiveGroups(
-  plugins: readonly DurableInstrumentationPluginFactory[],
-): void {
-  const groups = new Map<string, string>();
-  for (const plugin of plugins) {
-    const registrations = getRegistrations(plugin);
-    const [nearest] = registrations;
-    if (!nearest) continue;
-    const registeredGroups = new Set<string>();
-    for (const registration of registrations) {
-      const group = registration.exclusiveGroup;
-      if (!group || registeredGroups.has(group)) continue;
-      registeredGroups.add(group);
-      const previous = groups.get(group);
-      if (previous !== undefined) {
-        throw new PluginLoadError(
-          `Plugins '${previous}' and '${nearest.name}' are mutually exclusive in group '${group}'. Configure only one.`,
-        );
-      }
-      groups.set(group, nearest.name);
-    }
-  }
 }
 
 /**

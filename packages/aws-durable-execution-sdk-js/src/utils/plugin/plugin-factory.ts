@@ -3,6 +3,7 @@ import type {
   DurableInstrumentationPluginFactory,
   InvocationInfo,
 } from "../../types/plugin";
+import { validateExclusiveGroups } from "./exclusive-groups";
 import {
   describeThrown,
   fallbackDiagnosticLogger,
@@ -31,6 +32,9 @@ import { createPluginRunner, type PluginRunnerOptions } from "./plugin-runner";
  * the remaining plugins keep their relative order and behaviour. Factories are
  * synchronous; unsupported Promise-like results are skipped, with rejections
  * observed so a JavaScript factory result cannot leak an unhandled rejection.
+ *
+ * Two created plugins in the same exclusive group are a configuration error, not
+ * a plugin failure: it throws `PluginLoadError` before any hook runs.
  *
  * Not exported from the package entry point. Its declaration stays in
  * `dist-types` on purpose: the OTel package tests take its type from there.
@@ -83,5 +87,6 @@ export function createInvocationPluginRunner(
     }
   }
 
+  validateExclusiveGroups(plugins);
   return createPluginRunner(plugins, options);
 }

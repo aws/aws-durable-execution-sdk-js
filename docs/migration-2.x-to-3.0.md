@@ -260,13 +260,17 @@ this attribute.
 Use `RegisteredDurableInstrumentationPluginFactory` for custom exclusivity
 metadata. `RegisteredDurableInstrumentationPluginType` is removed.
 `RegisteredDurableInstrumentationPlugin` remains a type describing instance
-metadata, but registration validates the factory's metadata in Core 3.
+metadata. Core 3 checks the factory's metadata at load time, and the created
+plugin's metadata on each invocation.
 The symbol remains
 `Symbol.for("aws.lambda.durable.instrumentation.plugin-registration")`. Place its
-`name` and optional `exclusiveGroup` metadata on the registered factory, not on
-the returned plugin or its constructor. Configuration validates it before constructing plugins.
-Inherited groups accumulate, so a wrapper must preserve its underlying view's
-constraint rather than trying to hide it.
+`name` and optional `exclusiveGroup` metadata on the registered factory, so that
+configuration validates it before constructing plugins. A wrapper around that
+factory does not carry the metadata. Declare it on the created plugin too if the
+rule must hold behind a wrapper, as the bundled OTel views do. Metadata on the
+plugin's constructor is not read.
+Inherited groups accumulate, so a derived factory must preserve its underlying
+view's constraint rather than trying to hide it.
 
 ```typescript
 // Core 3.0, alongside auditFactory above

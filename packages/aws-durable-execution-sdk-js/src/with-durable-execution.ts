@@ -126,14 +126,20 @@ async function runHandler<
   // object that `onInvocationStart` receives below. The SDK keeps no module state
   // and no map keyed by execution, so nothing survives into the next invocation
   // or leaks into a concurrent one sharing this execution environment.
-  const plugin: DurableInstrumentationPlugin = createInvocationPluginRunner(
-    pluginFactories,
-    invocationInfo,
-    {
+  let plugin: DurableInstrumentationPlugin;
+  try {
+    plugin = createInvocationPluginRunner(pluginFactories, invocationInfo, {
       getRemainingTimeMs: executionContext.getRemainingTimeMs,
       logger: createDefaultLogger(executionContext),
-    },
-  );
+    });
+  } catch (error) {
+    // Conflicting plugins fail like a load-time conflict: no hooks, no handler.
+    logPluginLoadFailure(error, event, context);
+    return {
+      Status: InvocationStatus.FAILED,
+      Error: createErrorObjectFromError(error),
+    };
+  }
 
   // Create checkpoint manager and step data emitter
   const stepDataEmitter = new EventEmitter();

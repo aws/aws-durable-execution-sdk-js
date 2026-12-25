@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking.** Two plugins in the same exclusive group are now rejected when
+  their factories are wrapped, for example
+  `{ createPlugin: (info) => factory.createPlugin(info) }`. The invocation fails
+  with `PluginLoadError` before any hook or the handler runs. Earlier 3.x
+  releases ran both. The bundled OTel views need the matching OTel release for
+  this check. Configure one plugin of the group.
+
 ## [3.4.0] - 2026-12-25
 
 ### Changed
