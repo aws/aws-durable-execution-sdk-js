@@ -561,4 +561,14 @@ describe("failure diagnostic: other cases", () => {
       warn.mockRestore();
     }
   });
+
+  it("keeps a non-object createPlugin result from failing admission", () => {
+    // An untyped provider can return anything; only objects declare a group.
+    expect(() =>
+      createInvocationPluginRunner(
+        [{ createPlugin: () => 1 as unknown as DurableInstrumentationPlugin }],
+        invocationInfo,
+      ),
+    ).not.toThrow();
+  });
 });
