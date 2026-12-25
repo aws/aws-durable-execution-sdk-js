@@ -22,7 +22,7 @@ import {
 } from "../../types/durable-operation";
 import { OperationWaitManager } from "../../local/operations/operation-wait-manager";
 import { doesStatusMatch } from "../../local/operations/status-matcher";
-import { tryJsonParse } from "../utils";
+import { stripBatchFullResultMarker, tryJsonParse } from "../utils";
 import { IndexedOperations } from "../indexed-operations";
 import { transformErrorObjectToErrorResult } from "../../../utils";
 import { DurableApiClient } from "../create-durable-api-client";
@@ -91,7 +91,7 @@ export class OperationWithData<OperationResultValue = unknown>
     const contextDetails = operationData.ContextDetails;
 
     return {
-      result: tryJsonParse(contextDetails?.Result),
+      result: tryJsonParse(stripBatchFullResultMarker(contextDetails?.Result)),
       error: transformErrorObjectToErrorResult(contextDetails?.Error),
     };
   }

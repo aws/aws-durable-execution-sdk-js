@@ -43,6 +43,7 @@ import {
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
 
 import { CHECKPOINT_SIZE_LIMIT_BYTES } from "../../utils/constants/constants";
+import { markBatchFullResultPayload } from "../../utils/serdes/replay-payload-marker";
 
 export const determineChildReplayMode = (
   context: ExecutionContext,
@@ -245,6 +246,7 @@ export const handleCompletedChildContext = async <
     if (stepData.ContextDetails?.Error) {
       const originalError = DurableOperationError.fromErrorObject(
         stepData.ContextDetails.Error,
+        { preserveBatchCompletionError: true },
       );
 
       // Use errorMapper if provided, otherwise wrap in ChildContextError
@@ -505,12 +507,16 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
     // Check if payload is too large for adaptive mode
     let payloadToCheckpoint = serializedResult;
     let replayChildren = false;
+    // A large payload is replaced by its summary. Preserve depth alone does
+    // not make the checkpointed payload a full result.
+    let fullResultPayload = true;
 
     if (
       serializedResult &&
       Buffer.byteLength(serializedResult, "utf8") > CHECKPOINT_SIZE_LIMIT_BYTES
     ) {
       replayChildren = true;
+      fullResultPayload = false;
 
       // Use summary generator if provided, otherwise use empty string
       if (options?.summaryGenerator) {
@@ -531,14 +537,31 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
     // opts in within the configured depth (pluginsConfig.childOperationsDepth).
     // Setting ReplayChildren tells the backend not to prune this context's
     // children when it finishes, so a later invocation's snapshot still sees
-    // the full tree. Unlike the large-payload case we keep the FULL result
-    // checkpointed. On replay the context's orchestration re-runs and its
+    // the full tree. On replay the context's orchestration re-runs and its
     // result is rebuilt by replaying the (still-checkpointed) children — the
     // children themselves are NOT re-executed (their step bodies/side effects
     // don't run again). See the cost note on
     // DurableExecutionConfig.pluginsConfig.childOperationsDepth.
     if (preserveChildren) {
       replayChildren = true;
+    }
+
+    // A batch replay reads a full result through its serdes. Mark that payload
+    // so replay can tell it apart from a summary, including a legacy free-form
+    // summary. If the marker would exceed the checkpoint limit, checkpoint the
+    // summary instead.
+    if (
+      options?._markBatchFullResult &&
+      replayChildren &&
+      fullResultPayload &&
+      payloadToCheckpoint
+    ) {
+      const marked = markBatchFullResultPayload(payloadToCheckpoint);
+      if (Buffer.byteLength(marked, "utf8") <= CHECKPOINT_SIZE_LIMIT_BYTES) {
+        payloadToCheckpoint = marked;
+      } else {
+        payloadToCheckpoint = options.summaryGenerator?.(result) ?? "";
+      }
     }
 
     // Checkpoint this run-in-child-context as finished (only for non-virtual).
@@ -616,8 +639,10 @@ export const executeChildContext = async <T, Logger extends DurableLogger>(
 
     // Always wrap in ChildContextError for consistent error handling
     const errorObject = createErrorObjectFromError(error);
-    const reconstructedError =
-      DurableOperationError.fromErrorObject(errorObject);
+    const reconstructedError = DurableOperationError.fromErrorObject(
+      errorObject,
+      { preserveBatchCompletionError: true },
+    );
 
     // Mark this run-in-child-context as finished and checkpoint failure (only for non-virtual)
     if (!isVirtual) {

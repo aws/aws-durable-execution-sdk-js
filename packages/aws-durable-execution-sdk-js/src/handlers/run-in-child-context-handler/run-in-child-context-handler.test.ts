@@ -27,6 +27,8 @@ import { createErrorObjectFromError } from "../../utils/error-object/error-objec
 import { getActiveContext } from "../../utils/context-tracker/context-tracker";
 import { DurableExecutionMode } from "../../types/core";
 import { ChildContextError } from "../../errors/durable-error/durable-error";
+import { markBatchFullResultPayload } from "../concurrent-execution-handler/batch-result";
+import { CHECKPOINT_SIZE_LIMIT_BYTES } from "../../utils/constants/constants";
 
 describe("Run In Child Context Handler", () => {
   let mockExecutionContext: Mocked<ExecutionContext>;
@@ -438,6 +440,47 @@ describe("Run In Child Context Handler", () => {
         );
       },
     );
+
+    test("marks a full batch result payload for replay", async () => {
+      const childFn = vi
+        .fn()
+        .mockResolvedValue(TEST_CONSTANTS.CHILD_CONTEXT_RESULT);
+
+      await makeHandler(1)(TEST_CONSTANTS.CHILD_CONTEXT_NAME, childFn, {
+        summaryGenerator: () => "summary",
+        _markBatchFullResult: true,
+      });
+
+      expect(succeedCheckpoint()?.Payload).toBe(
+        markBatchFullResultPayload(
+          JSON.stringify(TEST_CONSTANTS.CHILD_CONTEXT_RESULT),
+        ),
+      );
+    });
+
+    test("does not mark a large result that is checkpointed as a summary", async () => {
+      const childFn = vi.fn().mockResolvedValue("x".repeat(300 * 1024));
+
+      await makeHandler(1)(TEST_CONSTANTS.CHILD_CONTEXT_NAME, childFn, {
+        summaryGenerator: () => "summary",
+        _markBatchFullResult: true,
+      });
+
+      expect(succeedCheckpoint()?.Payload).toBe("summary");
+    });
+
+    test("checkpoints a summary when the full-result marker would exceed the limit", async () => {
+      const childFn = vi
+        .fn()
+        .mockResolvedValue("x".repeat(CHECKPOINT_SIZE_LIMIT_BYTES - 10));
+
+      await makeHandler(1)(TEST_CONSTANTS.CHILD_CONTEXT_NAME, childFn, {
+        summaryGenerator: () => "summary",
+        _markBatchFullResult: true,
+      });
+
+      expect(succeedCheckpoint()?.Payload).toBe("summary");
+    });
 
     test.each([0, -1])(
       "does not set ReplayChildren when the budget is %p",

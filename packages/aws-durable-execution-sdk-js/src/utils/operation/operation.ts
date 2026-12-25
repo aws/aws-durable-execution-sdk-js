@@ -7,6 +7,7 @@ import {
   AttemptEndInfoOutcome,
 } from "../../types/plugin";
 import { DurableOperationError } from "../../errors/durable-error/durable-error";
+import { stripBatchFullResultPayload } from "../serdes/replay-payload-marker";
 
 /**
  * Converts an Operation to an OperationInfo.
@@ -19,6 +20,7 @@ export function toOperationInfo(operation?: Operation): OperationInfo {
     operation?.CallbackDetails?.Error ??
     operation?.ContextDetails?.Error ??
     operation?.ChainedInvokeDetails?.Error;
+  const contextResult = operation?.ContextDetails?.Result;
 
   return {
     id: operation?.Id ?? "",
@@ -32,7 +34,9 @@ export function toOperationInfo(operation?: Operation): OperationInfo {
     result:
       operation?.StepDetails?.Result ??
       operation?.CallbackDetails?.Result ??
-      operation?.ContextDetails?.Result ??
+      (contextResult === undefined
+        ? undefined
+        : stripBatchFullResultPayload(contextResult)) ??
       operation?.ChainedInvokeDetails?.Result,
     // An undefined field supplies no diagnostic detail, regardless of its name.
     // Defined values retain the existing converter behavior; this does not
@@ -40,7 +44,12 @@ export function toOperationInfo(operation?: Operation): OperationInfo {
     error:
       errorObject &&
       Object.values(errorObject).some((value) => value !== undefined)
-        ? DurableOperationError.fromErrorObject(errorObject)
+        ? DurableOperationError.fromErrorObject(errorObject, {
+            // Only a context record can hold a BatchCompletionError that the
+            // SDK rebuilds as its own class.
+            preserveBatchCompletionError:
+              errorObject === operation?.ContextDetails?.Error,
+          })
         : undefined,
     attempt: operation?.StepDetails?.Attempt,
     isReplay: false,
