@@ -810,6 +810,41 @@ describe("ConcurrencyController - Replay Mode", () => {
     expect(result.getResults()).toEqual(["r0"]);
   });
 
+  it("keeps the custom completion reason of a recorded empty batch", async () => {
+    const entityId = "parent-step";
+    const serdes = createBatchResultSerdes();
+    const payload = markBatchFullResultPayload(
+      (await serdes.serialize(
+        new BatchResultImpl([], "CUSTOM_COMPLETION_FAILED"),
+        { entityId, durableExecutionArn: "arn:test" },
+      )) ?? "",
+    );
+    mockExecutionContext.getStepData.mockImplementation((id: string) =>
+      id === entityId
+        ? {
+            Id: id,
+            Type: OperationType.CONTEXT,
+            StartTimestamp: new Date(),
+            Status: OperationStatus.SUCCEEDED,
+            ContextDetails: { Result: payload, ReplayChildren: true },
+          }
+        : undefined,
+    );
+
+    const result = await controller.executeItems(
+      [],
+      vi.fn(),
+      mockParentContext,
+      { serdes },
+      DurableExecutionMode.ReplaySucceededContext,
+      entityId,
+      mockExecutionContext,
+    );
+
+    expect(result.completionReason).toBe("CUSTOM_COMPLETION_FAILED");
+    expect(result.totalCount).toBe(0);
+  });
+
   it("re-infers the reason when the batch serdes does not recognise a full result", async () => {
     // createBatchResultSerdes reads an unrecognised full-result payload as an
     // empty ALL_COMPLETED result, which must not replace the re-inferred reason.

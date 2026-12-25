@@ -469,11 +469,11 @@ export class ConcurrencyController<Logger extends DurableLogger> {
       return undefined;
     }
     const record = value as { all?: unknown; completionReason?: unknown };
-    // An empty `all` is not trusted. A serdes built on restoreBatchResult
-    // returns an empty ALL_COMPLETED result for a payload it does not
-    // recognise, such as a custom summary. A batch with no started item
-    // re-infers the same reason anyway.
-    if (!Array.isArray(record.all) || record.all.length === 0) {
+    // A serdes can return a payload that is not a BatchResult. Reject it so
+    // replay re-infers instead of treating an empty result as recorded. An
+    // empty `all` array is a valid recorded empty batch and must keep its
+    // completion reason.
+    if (!Array.isArray(record.all)) {
       return undefined;
     }
     const reason = record.completionReason;
@@ -483,7 +483,10 @@ export class ConcurrencyController<Logger extends DurableLogger> {
         Object.hasOwn(VALID_COMPLETION_REASONS, reason)
           ? (reason as CompletionReason)
           : undefined,
-      itemStatuses: this.encodeStatusesFromBatchItems(record.all),
+      itemStatuses:
+        record.all.length === 0
+          ? ""
+          : this.encodeStatusesFromBatchItems(record.all),
     };
   }
 

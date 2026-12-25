@@ -316,6 +316,25 @@ describe("BatchResult", () => {
       expect(result.totalCount).toBe(0);
     });
 
+    it("returns undefined for a payload that is not a batch result", async () => {
+      const serdes = createBatchResultSerdes<string>();
+      const context = { entityId: "test", durableExecutionArn: "arn:test" };
+
+      expect(
+        await serdes.deserialize(
+          JSON.stringify({ custom: "summary" }),
+          context,
+        ),
+      ).toBeUndefined();
+
+      const empty = await serdes.deserialize(
+        JSON.stringify({ all: [], completionReason: "ALL_COMPLETED" }),
+        context,
+      );
+      expect(empty).toBeInstanceOf(BatchResultImpl);
+      expect(empty?.totalCount).toBe(0);
+    });
+
     it("should preserve ChildContextError with custom cause through serialization round-trip", async () => {
       // Create a ChildContextError with a custom error cause (simulating map/parallel failure)
       const customError = new CustomError("My error");

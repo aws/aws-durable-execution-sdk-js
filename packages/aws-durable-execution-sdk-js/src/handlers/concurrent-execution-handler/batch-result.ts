@@ -295,7 +295,19 @@ export function createBatchResultSerdes<R>(): Serdes<BatchResult<R>> {
       _context: SerdesContext,
     ): Promise<BatchResult<R> | undefined> => {
       if (!data) return undefined;
-      return restoreBatchResult<R>(JSON.parse(data));
+      const parsed: unknown = JSON.parse(data);
+      // A payload without an `all` array is not a BatchResult. Return
+      // undefined instead of an empty ALL_COMPLETED result so replay does not
+      // mistake it for a recorded empty batch.
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        !("all" in parsed) ||
+        !Array.isArray((parsed as { all?: unknown }).all)
+      ) {
+        return undefined;
+      }
+      return restoreBatchResult<R>(parsed);
     },
   };
 }
