@@ -862,6 +862,7 @@ export class CheckpointManager implements Checkpoint {
     },
   ): void {
     let op = this.operations.get(stepId);
+    const wasExecuting = op?.state === OperationLifecycleState.EXECUTING;
 
     if (!op) {
       // First call - create operation
@@ -893,8 +894,26 @@ export class CheckpointManager implements Checkpoint {
     }
 
     // Check if we should terminate
-    // Don't check for IDLE_NOT_AWAITED - operation might be awaited later or intentionally not awaited
-    if (state !== OperationLifecycleState.IDLE_NOT_AWAITED) {
+    // Don't check for IDLE_NOT_AWAITED - operation might be awaited later or intentionally not awaited.
+    // Leaving EXECUTING is the exception: rule 4 may have held back a termination
+    // that is now allowed. Only an awaited or retry-waiting operation needs that
+    // re-check; an unawaited invoke or wait must not suspend user code.
+    const heldBackByExecuting =
+      wasExecuting &&
+      // waitingOps is the set countState keeps, so this does not walk every
+      // operation. Rule 5 is about to delete entries whose ancestor finished.
+      // They must not trigger the re-check that an unawaited invoke then
+      // turns into a suspension.
+      Array.from(this.waitingOps).some(
+        (other) =>
+          (other.state === OperationLifecycleState.IDLE_AWAITED ||
+            other.state === OperationLifecycleState.RETRY_WAITING) &&
+          !this.hasFinishedAncestor(other.metadata.stepId),
+      );
+    if (
+      state !== OperationLifecycleState.IDLE_NOT_AWAITED ||
+      heldBackByExecuting
+    ) {
       this.checkAndTerminate();
     }
   }
@@ -1026,7 +1045,10 @@ export class CheckpointManager implements Checkpoint {
    * - A START checkpoint is queued without waiting by a step or
    *   waitForCondition that then runs its function.
    *
-   * So only the awaited actions of non-context operations are released.
+   * An invoke awaits its START checkpoint. So an invoke START that is dropped
+   * because an ancestor finished is released too.
+   *
+   * Only the awaited actions of non-context operations are released.
    */
   private releaseAbandonedOperation(
     stepId: string,
@@ -1039,7 +1061,11 @@ export class CheckpointManager implements Checkpoint {
     if (op.metadata.type === OperationType.CONTEXT) {
       return;
     }
+    const isAwaitedInvokeStart =
+      data.Action === OperationAction.START &&
+      op.metadata.type === OperationType.CHAINED_INVOKE;
     if (
+      !isAwaitedInvokeStart &&
       data.Action !== OperationAction.SUCCEED &&
       data.Action !== OperationAction.FAIL &&
       data.Action !== OperationAction.RETRY

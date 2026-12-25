@@ -967,7 +967,11 @@ export interface DurableContext<TLogger extends DurableLogger = DurableLogger> {
   /**
    * Configures default serdes behavior for all operations on this context.
    *
-   * - `defaultSerdes` applies to: step, runInChildContext, invoke, waitForCondition
+   * - `defaultSerdes` applies to: step, runInChildContext, invoke, waitForCondition.
+   *   An invoke sends its payload to the invoked function as the event and reads
+   *   the function's plain JSON result. If the default is not plain JSON (for
+   *   example `createFileSystemSerdes`), set `payloadSerdes` and `resultSerdes`
+   *   on the invoke call to a plain JSON serdes.
    * - `defaultCallbackDeserializer` applies to: createCallback, waitForCallback.
    *   If omitted, callbacks always use the built-in passthrough (raw string) deserializer,
    *   regardless of whether defaultSerdes is set. Must be set explicitly to opt-in.
@@ -982,7 +986,9 @@ export interface DurableContext<TLogger extends DurableLogger = DurableLogger> {
    * @param config - Serdes configuration options
    * @example
    * ```typescript
-   * // Only steps use filesystem serdes; callbacks keep the default passthrough
+   * // Steps, child contexts, invokes and waitForCondition use filesystem serdes.
+   * // An invoke target reads plain JSON, so pass plain JSON payloadSerdes and
+   * // resultSerdes on the invoke call when the default is filesystem serdes.
    * context.configureSerdes({ defaultSerdes: createFileSystemSerdes("/mnt/s3") });
    *
    * // Opt-in: both steps and callbacks use filesystem serdes
