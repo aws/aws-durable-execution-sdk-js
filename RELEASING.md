@@ -24,7 +24,10 @@ The automated npm publishing workflow covers the following packages:
 npm trusted publishing can only be set up on a package that already exists on npm. So a new package needs one manual step before its first automatic release:
 
 1. An owner of the `@aws` npm organization publishes the package once by hand. A `0.0.0-stage` placeholder version is enough.
-2. On npm, that owner adds a trusted publisher to the package: repository `aws/aws-durable-execution-sdk-js`, workflow `npm-publish.yml`, no environment.
+2. On npm, that owner adds a trusted publisher to the package with
+   repository `aws/aws-durable-execution-sdk-js`, workflow `npm-publish.yml`,
+   environment `npm-publish`, and permission for `npm publish`. See
+   [Trusted publisher setup](#trusted-publisher-setup) for the complete steps.
 
 After that, the workflow publishes the package like the others.
 
@@ -127,13 +130,44 @@ documentation review was completed and found no changes needed.
 
 Creating a GitHub Release triggers the [`npm-publish.yml`](.github/workflows/npm-publish.yml) workflow automatically. The workflow:
 
-1. Checks out the released tag.
-2. Installs dependencies, builds all packages, and runs the test suite.
-3. Publishes each package to [npm](https://www.npmjs.com/package/@aws/durable-execution-sdk-js) using OIDC-based trusted publishing (no API tokens required).
+1. Waits for a required reviewer to approve the `npm-publish` environment.
+2. Checks out the released tag and verifies that it points at the release commit.
+3. Installs dependencies, builds all packages, and runs the test suite.
+4. Publishes each package to [npm](https://www.npmjs.com/package/@aws/durable-execution-sdk-js) using OIDC-based trusted publishing (no API tokens required).
 
-The workflow runs on the `release: [published]` event, so it fires whenever a release is published on GitHub — no manual intervention is needed beyond creating the release.
+Creating the release alone does not publish anything. A required reviewer must approve the environment deployment first. The reviewer checks that the release tag points at the approved commit and that the commit is on `main` or `v1.x`.
 
 > **Note:** The workflow builds and publishes all packages. Ensure the version in each package's `package.json` is correct before publishing. If only one package has a version bump, the unchanged packages are skipped (which is expected and harmless).
+
+### Trusted publisher setup
+
+Every published package's npm trusted publisher must require the `npm-publish`
+environment. This binding makes npm reject a publish from a workflow copy that
+does not use the environment, including a release from an older commit.
+
+Before adding the npm connections, a repository admin must create the
+`npm-publish` environment in the repository's GitHub settings and add the JS
+maintainers as required reviewers. GitHub creates a missing environment without
+protection rules when a workflow first uses it. Do not release through this
+workflow until an admin has configured the required reviewers.
+
+npm does not let an owner edit an existing trusted publisher connection. To add
+the environment or change another field, delete the old connection and create
+a new one:
+
+1. Open the package's npm settings and find **Trusted publishing**.
+2. Delete the existing connection for this repository, if there is one.
+3. Add a GitHub Actions trusted publisher with these values:
+   - **Organization or user:** `aws`
+   - **Repository:** `aws-durable-execution-sdk-js`
+   - **Workflow filename:** `npm-publish.yml`
+   - **Environment name:** `npm-publish`
+   - **Allowed actions:** allow `npm publish`. `npm stage publish` is always allowed.
+4. Complete a successful publish through the new connection within two days.
+   npm expires the connection otherwise. Recreate a package's connection only
+   when a release that bumps that package is ready to publish in that window.
+   If the connection expires, delete it and create it again when the next
+   bumped release is ready.
 
 ## Durable Execution Telemetry VSCode Extension Publishing
 
