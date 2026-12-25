@@ -99,6 +99,11 @@ function isMatched(path: string, fields: PreviewField[] | undefined): boolean {
  * - Values are read the way JSON.stringify reads them: toJSON is applied and
  *   circular references are skipped
  *
+ * Field paths come from the `toJSON` output, so `include`, `exclude` and `mask` rules
+ * match the keys that `toJSON` returns, not the raw property names. Write the rules
+ * against the `toJSON` output: if `toJSON` returns the private `ssn` property as
+ * `taxId`, a rule must name `taxId` to exclude or mask it.
+ *
  * @example
  * ```typescript
  * const preview = buildPreview(order, {

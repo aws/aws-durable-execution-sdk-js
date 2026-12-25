@@ -134,8 +134,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `buildPreview` now reads values the way `JSON.stringify` does: it applies
   `toJSON` and includes the result. A `Date` or another value whose `toJSON`
   returns a primitive now appears in the preview where it was omitted before.
-  Review the `exclude` and `mask` lists of `INCLUDE_ALL` previews so these fields
-  do not reach checkpoint state.
+  `include`, `exclude` and `mask` rules now match the keys and paths of the
+  `toJSON` output, not the raw property names. A rule written against a field
+  that `toJSON` renames or moves no longer matches it: if `toJSON` returns the
+  private `ssn` property as `taxId`, `exclude: [{ name: "ssn" }]` no longer
+  hides it, and the rule has to name `taxId`. Review the `include`, `exclude`
+  and `mask` lists of your previews against the `toJSON` output, so these
+  fields do not reach checkpoint state.
 
 ## [3.2.0] - 2026-11-26
 
