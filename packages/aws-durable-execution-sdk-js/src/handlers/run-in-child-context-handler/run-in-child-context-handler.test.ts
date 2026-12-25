@@ -395,7 +395,10 @@ describe("Run In Child Context Handler", () => {
   describe("child operations preservation (ReplayChildren via depth budget)", () => {
     // Build a handler whose child entity receives the given preserve-child
     // depth budget (the value executeChildContext uses to force ReplayChildren).
-    const makeHandler = (childPreserveDepth: number) =>
+    const makeHandler = (
+      childPreserveDepth: number,
+      skipChildOperationsDepth: boolean = false,
+    ) =>
       createRunInChildContextHandler(
         mockExecutionContext,
         mockCheckpoint,
@@ -409,6 +412,7 @@ describe("Run In Child Context Handler", () => {
         undefined, // getDefaultSerdes
         undefined, // plugin
         childPreserveDepth,
+        skipChildOperationsDepth,
       );
 
     const succeedCheckpoint = () =>
@@ -463,6 +467,16 @@ describe("Run In Child Context Handler", () => {
       expect(succeedCheckpoint()?.ContextOptions).toBeUndefined();
     });
 
+    test("does not set ReplayChildren when the skip-depth option is set", async () => {
+      const childFn = vi
+        .fn()
+        .mockResolvedValue(TEST_CONSTANTS.CHILD_CONTEXT_RESULT);
+
+      await makeHandler(1, true)(TEST_CONSTANTS.CHILD_CONTEXT_NAME, childFn);
+
+      expect(succeedCheckpoint()?.ContextOptions).toBeUndefined();
+    });
+
     const failCheckpoint = () =>
       mockCheckpoint.mock.calls.find(
         (c) => (c[1] as { Action?: string })?.Action === OperationAction.FAIL,
@@ -478,6 +492,16 @@ describe("Run In Child Context Handler", () => {
       expect(failCheckpoint()?.ContextOptions).toEqual({
         ReplayChildren: true,
       });
+    });
+
+    test("does not set ReplayChildren on a FAILED context when the skip-depth option is set", async () => {
+      const childFn = vi.fn().mockRejectedValue(new Error("boom"));
+
+      await expect(
+        makeHandler(1, true)(TEST_CONSTANTS.CHILD_CONTEXT_NAME, childFn),
+      ).rejects.toThrow();
+
+      expect(failCheckpoint()?.ContextOptions).toBeUndefined();
     });
 
     test("does not set ReplayChildren on a FAILED context when the budget is 0", async () => {

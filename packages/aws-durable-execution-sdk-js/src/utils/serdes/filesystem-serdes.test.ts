@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   mkdir,
   mkdtemp,
@@ -520,6 +520,40 @@ describe("createFileSystemSerdes with preview", () => {
     expect(envelope.preview).toEqual({ id: "abc", secret: "***" });
   });
 
+  it("passes the live value to a custom generatePreview", async () => {
+    class Order {
+      constructor(
+        public id: string,
+        public createdAt: Date,
+      ) {}
+      total(): number {
+        return 42;
+      }
+    }
+    const serdes = createFileSystemSerdes(BASE_PATH, {
+      generatePreview: (value) => {
+        const order = value as Order;
+        return {
+          id: order.id,
+          createdAt: order.createdAt.toISOString(),
+          total: order.total(),
+        };
+      },
+    });
+
+    const result = await serdes.serialize(
+      new Order("o-1", new Date("2026-01-01T00:00:00Z")),
+      mockContext,
+    );
+    const envelope = JSON.parse(result!);
+
+    expect(envelope.preview).toEqual({
+      id: "o-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      total: 42,
+    });
+  });
+
   it("deserialize ignores preview field and reads from file", async () => {
     const value = { id: "abc", body: "full stored payload" };
     await writeJsonFile(EXPECTED_FILE, value);
@@ -552,6 +586,131 @@ describe("createFileSystemSerdes with preview", () => {
 
     expect(envelope).toHaveProperty("file");
     expect(envelope.preview).toEqual({ id: "abc" });
+  });
+
+  it("OVERFLOW mode: passes the live value to generatePreview and stringifies it once", async () => {
+    const stringify = vi.spyOn(JSON, "stringify");
+    try {
+      let seen: unknown;
+      const serdes = createFileSystemSerdes(BASE_PATH, {
+        storageMode: FileSystemSerdesMode.OVERFLOW,
+        generatePreview: (value) => {
+          seen = value;
+          return { id: (value as { id: string }).id };
+        },
+      });
+      const value = { id: "abc", data: "x".repeat(256 * 1024) };
+
+      const result = await serdes.serialize(value, mockContext);
+      const envelope = JSON.parse(result!);
+
+      expect(envelope).toHaveProperty("file");
+      expect(seen).toBe(value);
+      expect(
+        stringify.mock.calls.filter(([arg]) => arg === value),
+      ).toHaveLength(1);
+    } finally {
+      stringify.mockRestore();
+    }
+  });
+
+  it("does not copy a function returned by toJSON into the envelope", async () => {
+    const value = {
+      payload: {
+        toJSON() {
+          return {
+            x: 1,
+            toJSON() {
+              throw new Error("the envelope must not call this");
+            },
+          };
+        },
+      },
+    };
+    const serdes = createFileSystemSerdes(BASE_PATH, {
+      generatePreview: (v) =>
+        buildPreview(v, { mode: PreviewMode.INCLUDE_ALL }),
+    });
+
+    const result = await serdes.serialize(value, mockContext);
+    const envelope = JSON.parse(result!);
+
+    expect(envelope.preview).toEqual({ payload: { x: 1 } });
+  });
+
+  it("keeps toJSON-hidden fields out of the built-in preview", async () => {
+    class Account {
+      constructor(
+        public id: string,
+        public passwordHash: string,
+      ) {}
+      toJSON() {
+        return { id: this.id };
+      }
+    }
+    const serdes = createFileSystemSerdes(BASE_PATH, {
+      generatePreview: (value) =>
+        buildPreview(value, { mode: PreviewMode.INCLUDE_ALL }),
+    });
+
+    const result = await serdes.serialize(
+      { account: new Account("a-1", "hash") },
+      mockContext,
+    );
+    const envelope = JSON.parse(result!);
+
+    expect(envelope.preview).toEqual({ account: { id: "a-1" } });
+  });
+
+  it("does not walk a cycle that toJSON hides", async () => {
+    const parent: Record<string, unknown> = { id: "root" };
+    const child = {
+      id: "child",
+      parent,
+      toJSON() {
+        return { id: this.id };
+      },
+    };
+    parent.children = [child];
+    const serdes = createFileSystemSerdes(BASE_PATH, {
+      generatePreview: (value) =>
+        buildPreview(value, {
+          mode: PreviewMode.EXCLUDE_ALL,
+          include: [{ name: "id" }],
+        }),
+    });
+
+    const result = await serdes.serialize(parent, mockContext);
+    const envelope = JSON.parse(result!);
+
+    expect(envelope.preview).toEqual({ id: "root", children: { id: "child" } });
+  });
+
+  it("OVERFLOW mode: keeps toJSON-hidden fields out of the built-in preview", async () => {
+    class Secret {
+      constructor(
+        public id: string,
+        public token: string,
+      ) {}
+      toJSON() {
+        return { id: this.id };
+      }
+    }
+    const serdes = createFileSystemSerdes(BASE_PATH, {
+      storageMode: FileSystemSerdesMode.OVERFLOW,
+      generatePreview: (value) =>
+        buildPreview(value, { mode: PreviewMode.INCLUDE_ALL }),
+    });
+
+    const value = {
+      secret: new Secret("s-1", "tok"),
+      data: "x".repeat(256 * 1024),
+    };
+    const result = await serdes.serialize(value, mockContext);
+    const envelope = JSON.parse(result!);
+
+    expect(envelope).toHaveProperty("file");
+    expect(envelope.preview.secret).toEqual({ id: "s-1" });
   });
 
   it("OVERFLOW mode: no preview for inline payloads", async () => {
