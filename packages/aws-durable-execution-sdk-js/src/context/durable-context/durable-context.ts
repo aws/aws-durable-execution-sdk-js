@@ -369,13 +369,6 @@ export class DurableContextImpl<Logger extends DurableLogger>
       : () => explicitId;
   }
 
-  /** Ends replay if this context is still replaying. */
-  private endReplay(): void {
-    if (this.durableExecutionMode === DurableExecutionMode.ReplayMode) {
-      this.durableExecutionMode = DurableExecutionMode.ExecutionMode;
-    }
-  }
-
   /**
    * Replay-mode callback for an operation handler.
    *
@@ -480,6 +473,18 @@ export class DurableContextImpl<Logger extends DurableLogger>
     return wasInReplayMode && wasNotFinished;
   }
 
+  /**
+   * Whether an operation reached its final status after the context that
+   * encloses it. Such an outcome was not part of the context's result.
+   */
+  private endedAfterEnclosingContext(stepData: Operation): boolean {
+    if (!this._parentId || !stepData.EndTimestamp) return false;
+    const contextEnd = this._executionContext.getStepData(
+      this._parentId,
+    )?.EndTimestamp;
+    return contextEnd !== undefined && stepData.EndTimestamp > contextEnd;
+  }
+
   private checkForNonResolvingPromise(
     explicitId?: string,
   ): Promise<never> | null {
@@ -496,9 +501,15 @@ export class DurableContextImpl<Logger extends DurableLogger>
       // explicit-ID call.
       const pendingStepId = explicitId ?? this.peekStepId();
       const pendingStepData = this._executionContext.getStepData(pendingStepId);
-      // A terminal record replays its outcome, so only an operation that was
-      // still running is parked.
-      if (pendingStepData && !isTerminal(pendingStepData)) {
+      // A record can finish after the context that encloses it. Replaying its
+      // outcome could then change the context's result. Only an operation
+      // that finished before the context replays its outcome. Any other
+      // record is parked.
+      if (
+        pendingStepData &&
+        (this.endedAfterEnclosingContext(pendingStepData) ||
+          !isTerminal(pendingStepData))
+      ) {
         return new Promise<never>(() => {}); // Non-resolving promise
       }
     }
@@ -834,14 +845,6 @@ export class DurableContextImpl<Logger extends DurableLogger>
       explicitId,
       isVirtualChild,
     );
-    // A virtual child has no record, so a record of its first operation can
-    // keep this context in replay at its creation. The earlier invocation may
-    // have stopped inside the child or between its creation and its await,
-    // before lines it never wrote. So end replay here at creation. Repeating
-    // a line is safe; dropping one is not.
-    if (isVirtualChild) {
-      this.endReplay();
-    }
     return childPromise;
   }
 

@@ -1658,65 +1658,33 @@ describe("per-type final statuses, explicit IDs and virtual children", () => {
     expect(lines).toEqual(["after explicit invoke"]);
   });
 
-  it("writes the parent line after a virtual child settles", async () => {
+  it("suppresses root lines after a completed virtual child (issue #578)", async () => {
     const lines = await replayRoot(
       [
-        op("1-1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+        op("1-1", OperationType.STEP, OperationStatus.SUCCEEDED, {
+          SubType: "Step",
+          Name: "virtual child step",
+          StepDetails: { Result: JSON.stringify("child") },
+        }),
+        op("2", OperationType.WAIT, OperationStatus.SUCCEEDED, {
           SubType: "Wait",
-          Name: "hold",
+          Name: "wait",
         }),
       ],
       async (context) => {
         await context.runInChildContext(
           "child",
           async (child) => {
-            await child.wait("hold", { seconds: 1 });
+            await child.step("virtual child step", async () => "child");
           },
           { virtualContext: true },
         );
-        context.logger.info("after child");
+        context.logger.info("After virtual context");
+        await context.wait({ seconds: 2 });
       },
-      ["1-1"],
     );
 
-    expect(lines).toEqual(["after child"]);
-  });
-
-  it("writes a line after a virtual child when a concurrent branch has a record", async () => {
-    const lines = await replayRoot(
-      [
-        op("1-1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
-          SubType: "Wait",
-          Name: "hold",
-        }),
-        op("2", OperationType.STEP, OperationStatus.SUCCEEDED, {
-          SubType: "Step",
-          Name: "other",
-          StepDetails: { Result: "1" },
-        }),
-      ],
-      async (context) => {
-        await Promise.all([
-          (async () => {
-            await context.runInChildContext(
-              "v",
-              async (child) => {
-                await child.wait("hold", { seconds: 1 });
-              },
-              { virtualContext: true },
-            );
-            context.logger.info("X");
-          })(),
-          (async () => {
-            await new Promise((resolve) => setTimeout(resolve, 10));
-            await context.step("other", async () => 1);
-          })(),
-        ]);
-      },
-      ["1-1"],
-    );
-
-    expect(lines).toEqual(["X"]);
+    expect(lines).toEqual([]);
   });
 });
 
@@ -1777,7 +1745,7 @@ describe("lines between creation and await, and final statuses without UpdatedOp
   });
 });
 
-describe("listed operations and virtual children end replay at creation", () => {
+describe("listed operations end replay at creation", () => {
   it.each([[OperationStatus.TIMED_OUT], [OperationStatus.SUCCEEDED]])(
     "writes a line after a non-durable await when a listed callback is %s and a later step has a record",
     async (status) => {
@@ -1814,34 +1782,6 @@ describe("listed operations and virtual children end replay at creation", () => 
       expect(lines).toEqual(["A", "B"]);
     },
   );
-
-  it("writes a parent line between a virtual child's creation and its await", async () => {
-    const lines = await replayRoot(
-      [
-        op("1-1", OperationType.WAIT, OperationStatus.SUCCEEDED, {
-          SubType: "Wait",
-          Name: "w",
-        }),
-      ],
-      async (context) => {
-        const child = context.runInChildContext(
-          "v",
-          async (v) => {
-            await v.wait("w", { seconds: 60 });
-          },
-          { virtualContext: true },
-        );
-        await new Promise((resolve) => setTimeout(resolve, 1));
-        context.logger.info("A");
-        await child;
-        context.logger.info("B");
-      },
-      ["1-1"],
-    );
-
-    // Replay ends when the virtual child is created, so "A" is written.
-    expect(lines).toEqual(["A", "B"]);
-  });
 });
 
 describe("replayed final statuses take the finished path", () => {
@@ -1908,4 +1848,58 @@ describe("replayed final statuses take the finished path", () => {
     expect(outcome).toBe("pending");
     expect(body).not.toHaveBeenCalled();
   });
+});
+
+describe("records that ended after a replayed child context", () => {
+  it.each([OperationStatus.TIMED_OUT, OperationStatus.SUCCEEDED])(
+    "parks a %s callback that ended after the enclosing context",
+    async (status) => {
+      const contextEnd = new Date("2026-01-01T02:00:00.000Z");
+      const { context } = createTestDurableContext({
+        durableExecutionMode: DurableExecutionMode.ReplayMode,
+        existingOperations: [
+          op("1", OperationType.CONTEXT, OperationStatus.SUCCEEDED, {
+            SubType: "RunInChildContext",
+            Name: "child",
+            EndTimestamp: contextEnd,
+            ContextDetails: { ReplayChildren: true },
+          }),
+          op("1-1", OperationType.CALLBACK, status, {
+            SubType: "Callback",
+            Name: "approval",
+            EndTimestamp: new Date("2026-01-01T03:00:00.000Z"),
+            CallbackDetails:
+              status === OperationStatus.SUCCEEDED
+                ? { CallbackId: "cb-1", Result: JSON.stringify("approved") }
+                : {
+                    CallbackId: "cb-1",
+                    Error: {
+                      ErrorType: "Timeout",
+                      ErrorMessage: "timed out",
+                    },
+                  },
+          }),
+          op("1-2", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+            SubType: "Wait",
+            Name: "escalate",
+            EndTimestamp: new Date("2026-01-01T01:00:00.000Z"),
+          }),
+        ] as never,
+      });
+
+      const outcome = await settleOrPending(
+        context.runInChildContext("child", async (child) => {
+          const [callback] = await child.createCallback<string>("approval");
+          return await Promise.race([
+            callback.then(() => "approved"),
+            child.wait("escalate", { seconds: 1 }).then(() => "escalated"),
+          ]);
+        }),
+      );
+
+      // The callback ended after the context. Replaying its outcome would
+      // change the result of the race, so the callback stays parked.
+      expect(outcome).toBe("pending");
+    },
+  );
 });
