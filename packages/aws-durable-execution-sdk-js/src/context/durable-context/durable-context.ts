@@ -30,7 +30,6 @@ import {
 import type { InternalDurableContext } from "../../types/internal-context";
 import type { Context } from "aws-lambda";
 import { CheckpointManager } from "../../utils/checkpoint/checkpoint-manager";
-import { TERMINAL_STATUSES } from "../../utils/operation/terminal-statuses";
 import { EventEmitter } from "events";
 import { createStepHandler } from "../../handlers/step-handler/step-handler";
 import { createInvokeHandler } from "../../handlers/invoke-handler/invoke-handler";
@@ -47,7 +46,7 @@ import { createMapHandler } from "../../handlers/map-handler/map-handler";
 import { createParallelHandler } from "../../handlers/parallel-handler/parallel-handler";
 import { createPromiseHandler } from "../../handlers/promise-handler/promise-handler";
 import { createConcurrentExecutionHandler } from "../../handlers/concurrent-execution-handler/concurrent-execution-handler";
-import { OperationStatus, OperationType } from "../../types/wire";
+import { OperationStatus } from "../../types/wire";
 import type { Operation } from "../../types/wire";
 import { ModeManagement } from "./mode-management/mode-management";
 import {
@@ -82,31 +81,6 @@ export interface DurableExecution {
     | ((error: Error, attemptCount: number) => RetryDecision)
     | undefined;
 }
-
-/**
- * Whether a record has a final outcome that replay returns as is.
- *
- * Used to park unfinished operations in a context that replays its children.
- * Only wait, callback and invoke records can be TIMED_OUT, STOPPED or
- * CANCELLED. For a step, child context or waitForCondition, main's rule stays:
- * only SUCCEEDED and FAILED count as finished, and a record with any other
- * status is parked.
- */
-const isTerminal = (stepData: Operation): boolean => {
-  if (stepData.Status === undefined) return false;
-  if (
-    stepData.Status === OperationStatus.SUCCEEDED ||
-    stepData.Status === OperationStatus.FAILED
-  ) {
-    return true;
-  }
-  return (
-    (stepData.Type === OperationType.WAIT ||
-      stepData.Type === OperationType.CALLBACK ||
-      stepData.Type === OperationType.CHAINED_INVOKE) &&
-    TERMINAL_STATUSES.includes(stepData.Status)
-  );
-};
 
 /**
  * Whether replay can stay on past this operation's creation.
@@ -473,18 +447,6 @@ export class DurableContextImpl<Logger extends DurableLogger>
     return wasInReplayMode && wasNotFinished;
   }
 
-  /**
-   * Whether an operation reached its final status after the context that
-   * encloses it. Such an outcome was not part of the context's result.
-   */
-  private endedAfterEnclosingContext(stepData: Operation): boolean {
-    if (!this._parentId || !stepData.EndTimestamp) return false;
-    const contextEnd = this._executionContext.getStepData(
-      this._parentId,
-    )?.EndTimestamp;
-    return contextEnd !== undefined && stepData.EndTimestamp > contextEnd;
-  }
-
   private checkForNonResolvingPromise(
     explicitId?: string,
   ): Promise<never> | null {
@@ -501,14 +463,10 @@ export class DurableContextImpl<Logger extends DurableLogger>
       // explicit-ID call.
       const pendingStepId = explicitId ?? this.peekStepId();
       const pendingStepData = this._executionContext.getStepData(pendingStepId);
-      // A record can finish after the context that encloses it. Replaying its
-      // outcome could then change the context's result. Only an operation
-      // that finished before the context replays its outcome. Any other
-      // record is parked.
       if (
         pendingStepData &&
-        (this.endedAfterEnclosingContext(pendingStepData) ||
-          !isTerminal(pendingStepData))
+        pendingStepData.Status !== OperationStatus.SUCCEEDED &&
+        pendingStepData.Status !== OperationStatus.FAILED
       ) {
         return new Promise<never>(() => {}); // Non-resolving promise
       }

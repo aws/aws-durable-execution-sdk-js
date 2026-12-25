@@ -39,9 +39,16 @@ import type {
 import { OperationLifecycleState } from "../../types/operation-lifecycle-state";
 import type { DurableInstrumentationPlugin } from "../../types/plugin";
 import { normalizeOperations } from "../operation/normalize-operation";
-import { TERMINAL_STATUSES } from "../operation/terminal-statuses";
 
 export const STEP_DATA_UPDATED_EVENT = "stepDataUpdated";
+
+const TERMINAL_STATUSES: OperationStatus[] = [
+  OperationStatus.SUCCEEDED,
+  OperationStatus.CANCELLED,
+  OperationStatus.FAILED,
+  OperationStatus.STOPPED,
+  OperationStatus.TIMED_OUT,
+];
 
 interface QueuedCheckpoint {
   stepId: string;
