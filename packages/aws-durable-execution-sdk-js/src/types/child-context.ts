@@ -18,6 +18,12 @@ export interface ChildConfig<T> {
   errorMapper?: (originalError: DurableOperationError) => DurableOperationError;
   /** If true, skip checkpointing and use parent's parentId for child operations */
   virtualContext?: boolean;
+  /**
+   * Marks a ReplayChildren payload as a full batch result so replay reads it
+   * through the batch serdes.
+   * @internal
+   */
+  _markBatchFullResult?: boolean;
 }
 
 /**

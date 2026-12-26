@@ -242,6 +242,11 @@ export interface DurableExecutionConfig {
      * their children re-parent onto the ancestor, so they are transparent to
      * this count (they don't consume a level).
      *
+     * Promise combinators (`ctx.promise.*`) are not preserved either. Their
+     * member operations belong to the context that created them, so a
+     * combinator has no child operations of its own and does not consume a
+     * level.
+     *
      * Applies to both **succeeded and failed** contexts (a failed branch's
      * children are often the most useful to inspect). A failed context still
      * throws its checkpointed error on replay and is never re-executed, so

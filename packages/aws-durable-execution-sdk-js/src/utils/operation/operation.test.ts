@@ -4,8 +4,13 @@ import {
   GetDurableExecutionStateCommand,
 } from "@aws-sdk/client-lambda";
 import type { Operation, ErrorObject } from "../../types/wire";
-import { DurableOperationError } from "../../errors/durable-error/durable-error";
+import {
+  BatchCompletionError,
+  DurableOperationError,
+  StepError,
+} from "../../errors/durable-error/durable-error";
 import { toOperationInfo } from "./operation";
+import { markBatchFullResultPayload } from "../serdes/replay-payload-marker";
 
 const callback = (error?: ErrorObject): Operation => ({
   Id: "callback",
@@ -109,5 +114,55 @@ describe("operation plugin error metadata", () => {
     } finally {
       client.destroy();
     }
+  });
+});
+
+describe("operation plugin error class for BatchCompletionError", () => {
+  const batchError = new BatchCompletionError(
+    "CUSTOM_COMPLETION_FAILED",
+  ).toErrorObject();
+
+  it("keeps BatchCompletionError for a failed context", () => {
+    const info = toOperationInfo({
+      Id: "ctx",
+      StartTimestamp: new Date(0),
+      Type: "CONTEXT",
+      Status: "FAILED",
+      ContextDetails: { Error: batchError },
+    });
+
+    expect(info.error).toBeInstanceOf(BatchCompletionError);
+  });
+
+  it("rebuilds the same error from a failed step as StepError", () => {
+    const info = toOperationInfo({
+      Id: "step",
+      StartTimestamp: new Date(0),
+      Type: "STEP",
+      Status: "FAILED",
+      StepDetails: { Error: batchError },
+    });
+
+    expect(info.error).toBeInstanceOf(StepError);
+  });
+});
+
+describe("operation result", () => {
+  it("strips the internal batch full-result marker", () => {
+    const payload = JSON.stringify({
+      all: [],
+      completionReason: "ALL_COMPLETED",
+    });
+    const operation: Operation = {
+      Id: "context",
+      Type: "CONTEXT",
+      Status: "SUCCEEDED",
+      StartTimestamp: new Date(0),
+      ContextDetails: {
+        Result: markBatchFullResultPayload(payload),
+      },
+    };
+
+    expect(toOperationInfo(operation).result).toBe(payload);
   });
 });

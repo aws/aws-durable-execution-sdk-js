@@ -66,6 +66,11 @@ export interface SerdesConfig {
   /**
    * Default serdes used for step, runInChildContext, invoke, and waitForCondition results.
    * Falls back to the built-in JSON serdes if not provided.
+   *
+   * An invoke sends its payload to the invoked function as the event and reads
+   * the function's plain JSON result. When this default is not plain JSON, for
+   * example `createFileSystemSerdes`, set `payloadSerdes` and `resultSerdes` on
+   * the invoke call to a plain JSON serdes.
    */
   defaultSerdes?: AnySerdes;
 
@@ -142,6 +147,7 @@ export const defaultSerdes: Serdes<any> = {
  * - Private fields (#field) cannot be serialized
  * - Getters/setters are not preserved
  * - Nested class instances lose their prototype
+ * - A saved null is returned as null, not as a class instance
  *
  * For classes with Date properties, use createClassSerdesWithDates instead.
  *
@@ -159,10 +165,15 @@ export function createClassSerdes<T extends object>(
     deserialize: async (
       data: string | undefined,
       _context: SerdesContext,
-    ): Promise<T | undefined> =>
-      data !== undefined
-        ? Object.assign(new cls(), JSON.parse(data))
-        : undefined,
+    ): Promise<T | undefined> => {
+      if (data === undefined) return undefined;
+      const parsed = JSON.parse(data) as T | null;
+      if (parsed === null) {
+        // A saved null is a value, not a class instance.
+        return null as unknown as T;
+      }
+      return Object.assign(new cls(), parsed);
+    },
   };
 }
 
@@ -216,6 +227,7 @@ export function createClassSerdes<T extends object>(
  * - Private fields (#field) cannot be serialized
  * - Getters/setters are not preserved
  * - Nested class instances lose their prototype
+ * - A saved null is returned as null, not as a class instance
  *
  * @beta
  */
@@ -237,7 +249,11 @@ export function createClassSerdesWithDates<T extends object>(
         return undefined;
       }
 
-      const parsed = JSON.parse(data);
+      const parsed = JSON.parse(data) as T | null;
+      if (parsed === null) {
+        // A saved null is a value, not a class instance.
+        return null as unknown as T;
+      }
       const instance = new cls();
 
       // Copy all properties from parsed object to the new instance
@@ -249,16 +265,20 @@ export function createClassSerdesWithDates<T extends object>(
         // split() always returns at least one item.
         const lastKey = parents.pop() as string;
         let obj: Record<string, unknown> = instance as Record<string, unknown>;
+        let reachedPathEnd = true;
 
         // Navigate to parent of target property
         for (const key of parents) {
           const next = obj[key];
-          if (!next || typeof next !== "object") break;
+          if (!next || typeof next !== "object") {
+            reachedPathEnd = false;
+            break;
+          }
           obj = next as Record<string, unknown>;
         }
 
-        // Convert to Date if path exists
-        if (obj[lastKey]) {
+        // Convert to Date only when the full path exists
+        if (reachedPathEnd && obj[lastKey]) {
           obj[lastKey] = new Date(obj[lastKey] as string);
         }
       }

@@ -306,6 +306,28 @@ describe("Run In Child Context Integration Tests", () => {
       expect(succeedFor("nested")?.ContextOptions).toBeUndefined();
     });
 
+    test("promise combinators do not consume a depth level", async () => {
+      // Root budget 2 => childOperationsDepth = 1. A public child context at
+      // this depth would set ReplayChildren. A combinator has no children of
+      // its own, so it must not.
+      const ctx = createDurableContext(
+        mockExecutionContext,
+        mockParentContext,
+        DurableExecutionMode.ExecutionMode,
+        createDefaultLogger(),
+        undefined,
+        mockDurableExecution,
+        undefined,
+        2,
+      );
+
+      const a = ctx.step("a", async () => 1);
+      await ctx.promise.race("race", [a]);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(succeedFor("race")?.ContextOptions).toBeUndefined();
+    });
+
     test("virtual (FLAT) contexts do not consume a depth level", async () => {
       // Root budget 2. A virtual middle context (map/parallel FLAT item) adds
       // no operation-tree node and re-parents its children onto the root, so it

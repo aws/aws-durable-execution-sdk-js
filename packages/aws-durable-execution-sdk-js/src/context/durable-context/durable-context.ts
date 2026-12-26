@@ -47,6 +47,7 @@ import { createParallelHandler } from "../../handlers/parallel-handler/parallel-
 import { createPromiseHandler } from "../../handlers/promise-handler/promise-handler";
 import { createConcurrentExecutionHandler } from "../../handlers/concurrent-execution-handler/concurrent-execution-handler";
 import { OperationStatus } from "../../types/wire";
+import type { Operation } from "../../types/wire";
 import { ModeManagement } from "./mode-management/mode-management";
 import {
   getActiveContext,
@@ -66,6 +67,7 @@ import {
 } from "../../utils/serdes/serdes";
 import type { DurableInstrumentationPlugin } from "../../types/plugin";
 import type { RetryDecision, StepSemantics } from "../../types/step";
+import { terminateForUnrecoverableError } from "../../utils/termination-helper/termination-helper";
 
 export interface DurableExecution {
   checkpointManager: CheckpointManager;
@@ -79,6 +81,20 @@ export interface DurableExecution {
     | ((error: Error, attemptCount: number) => RetryDecision)
     | undefined;
 }
+
+/**
+ * Whether replay can stay on past this operation's creation.
+ *
+ * Replay stays on only for a SUCCEEDED or FAILED record that is not listed
+ * in UpdatedOperationIds. A listed record finished between invocations, so
+ * the earlier invocation stopped somewhere after its creation, possibly
+ * before lines it never wrote. Replay ends at its creation. Lines between
+ * creation and the await may repeat; none is lost.
+ */
+const keepsReplay = (stepData: Operation, isUpdated: boolean): boolean =>
+  !isUpdated &&
+  (stepData.Status === OperationStatus.SUCCEEDED ||
+    stepData.Status === OperationStatus.FAILED);
 
 export const DURABLE_CONTEXT_BRAND = Symbol.for(
   "@aws/durable-execution-sdk-js/durable-context",
@@ -423,11 +439,11 @@ export class DurableContextImpl<Logger extends DurableLogger>
     // checkpoint instead of peeking the counter.
     const pendingStepId = explicitId ?? this.peekStepId();
     const stepData = this._executionContext.getStepData(pendingStepId);
-    const wasNotFinished = !!(
-      stepData &&
-      stepData.Status !== OperationStatus.SUCCEEDED &&
-      stepData.Status !== OperationStatus.FAILED
-    );
+    const isUpdated =
+      this._executionContext.isOperationUpdatedBetweenInvocation(
+        hashId(pendingStepId),
+      );
+    const wasNotFinished = !!stepData && !keepsReplay(stepData, isUpdated);
     return wasInReplayMode && wasNotFinished;
   }
 
@@ -672,11 +688,33 @@ export class DurableContextImpl<Logger extends DurableLogger>
     );
   }
 
+  /**
+   * `runInChildContext` variant for internal wrapper contexts (promise
+   * combinators) that have no children of their own. It keeps
+   * `childOperationsDepth` from preserving the wrapper, which would re-run
+   * its orchestration on replay instead of returning its stored result.
+   * @internal
+   */
+  private runInChildContextSkippingChildOperationsDepth<T>(
+    nameOrFn: string | undefined | ChildFunc<T, Logger>,
+    fnOrOptions?: ChildFunc<T, Logger> | ChildConfig<T>,
+    maybeOptions?: ChildConfig<T>,
+  ): DurablePromise<T> {
+    return this.runInChildContextInternal(
+      undefined,
+      nameOrFn,
+      fnOrOptions,
+      maybeOptions,
+      true,
+    );
+  }
+
   private runInChildContextInternal<T>(
     explicitId: string | undefined,
     nameOrFn: string | undefined | ChildFunc<T, Logger>,
     fnOrOptions?: ChildFunc<T, Logger> | ChildConfig<T>,
     maybeOptions?: ChildConfig<T>,
+    skipChildOperationsDepth: boolean = false,
   ): DurablePromise<T> {
     validateContextUsage(
       this._stepPrefix,
@@ -704,11 +742,17 @@ export class DurableContextImpl<Logger extends DurableLogger>
         // up short (off-by-one) for contexts nested inside a FLAT item. So pass
         // the budget through unchanged for a virtual child, keeping the depth
         // aligned with the visible operation tree.
-        const childPreserveDepth = isVirtualChild
-          ? this._preserveChildDepth
-          : this._preserveChildDepth === Infinity
-            ? Infinity
-            : Math.max(0, this._preserveChildDepth - 1);
+        // A promise combinator passes skipChildOperationsDepth: its members
+        // belong to the enclosing context, so the combinator has no children
+        // of its own. Give it a zero budget so it neither sets ReplayChildren
+        // nor passes a budget on.
+        const childPreserveDepth = skipChildOperationsDepth
+          ? 0
+          : isVirtualChild
+            ? this._preserveChildDepth
+            : this._preserveChildDepth === Infinity
+              ? Infinity
+              : Math.max(0, this._preserveChildDepth - 1);
         const blockHandler = createRunInChildContextHandler(
           this._executionContext,
           this.checkpoint,
@@ -752,6 +796,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
           () => this._defaultSerdes,
           this.durableExecution.plugin,
           childPreserveDepth,
+          skipChildOperationsDepth,
         );
         return blockHandler(nameOrFn, fnOrOptions, maybeOptions);
       },
@@ -1272,6 +1317,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
       const concurrentExecutionHandler = createConcurrentExecutionHandler(
         this._executionContext,
         runInChildContext,
+        this.checkpoint,
       );
       const promise = concurrentExecutionHandler(
         nameOrItems,
@@ -1286,7 +1332,16 @@ export class DurableContextImpl<Logger extends DurableLogger>
   }
 
   get promise(): DurableContext<Logger>["promise"] {
-    return createPromiseHandler(this.runInChildContext.bind(this));
+    return createPromiseHandler(
+      this.runInChildContextSkippingChildOperationsDepth.bind(this),
+      (error) =>
+        terminateForUnrecoverableError(
+          this._executionContext,
+          error,
+          "promise combinator",
+        ),
+      () => this._defaultSerdes,
+    );
   }
 }
 

@@ -389,10 +389,15 @@ describe("MicroVM errors", () => {
           value.prototype instanceof DurableOperationError,
       )
       .filter((ErrorClass) => {
-        const rebuilt = DurableOperationError.fromErrorObject({
-          ErrorType: ErrorClass.name,
-          ErrorMessage: "m",
-        });
+        // A session handler runs in a child context, which keeps
+        // BatchCompletionError as its own class.
+        const rebuilt = DurableOperationError.fromErrorObject(
+          {
+            ErrorType: ErrorClass.name,
+            ErrorMessage: "m",
+          },
+          { preserveBatchCompletionError: true },
+        );
         return (
           rebuilt.constructor === ErrorClass &&
           rebuilt.errorType === ErrorClass.name
@@ -401,9 +406,9 @@ describe("MicroVM errors", () => {
       .map((ErrorClass) => ErrorClass.name);
 
     expect([...SDK_ERROR_TYPES].sort()).toEqual(rebuiltTypes.sort());
-    // fromErrorObject rebuilds BatchCompletionError as StepError. So the
-    // session wraps it, like any other type that the SDK does not rebuild.
-    expect(rebuiltTypes).not.toContain("BatchCompletionError");
+    // A child context rebuilds BatchCompletionError as its own class. So the
+    // session passes it through, like the other SDK error types.
+    expect(rebuiltTypes).toContain("BatchCompletionError");
   });
 
   it("keeps the CallbackSubmitterError of a failed waitForCallback submitter in a session", async () => {
@@ -432,5 +437,48 @@ describe("MicroVM errors", () => {
     const execution = await runner.run({ payload: {} });
 
     expect(execution.getResult()).toBe("CallbackSubmitterError");
+  });
+  it("keeps the BatchCompletionError of a batch that a session handler failed", async () => {
+    const runner = new LocalDurableTestRunner({
+      handlerFunction: withDurableExecution(
+        async (_event: unknown, context: DurableContext) =>
+          microvmSession(
+            context,
+            "pipeline",
+            {
+              ...baseConfig(new FakeMicrovmsClient()),
+              fetch: new FakeEndpoint().fetch,
+            },
+            async (_vm, child) => {
+              const result = await child.map(
+                "calls",
+                [0, 1],
+                async () => "ok",
+                {
+                  completionConfig: {
+                    shouldComplete: ({ completedCount }) =>
+                      completedCount >= 1
+                        ? sdk.completeBatch(sdk.CompletionOutcome.FAILED)
+                        : sdk.continueBatch(),
+                  },
+                },
+              );
+              result.throwIfError();
+              return "not failed";
+            },
+          ).catch(
+            (error: unknown) =>
+              `${(error as Error).constructor.name} ${
+                (error as sdk.BatchCompletionError).completionReason
+              }`,
+          ),
+      ),
+    });
+
+    const execution = await runner.run({ payload: {} });
+
+    expect(execution.getResult()).toBe(
+      "BatchCompletionError CUSTOM_COMPLETION_FAILED",
+    );
   });
 });

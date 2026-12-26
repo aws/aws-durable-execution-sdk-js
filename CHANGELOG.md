@@ -25,6 +25,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   An execution in flight that uses such a value fails when it replays on the new code.
 
+## [3.4.0] - 2026-12-25
+
+### Changed
+
+- **Breaking.** `ctx.promise.all`, `allSettled`, `any` and `race` now claim
+  their operation ID when they are called, and they checkpoint only their own
+  outcome. `all` and `allSettled` checkpoint a completion marker. `race` and
+  `any` checkpoint an object that names the winner index. The checkpoint no
+  longer holds member values; each member replays through its own checkpoint,
+  so class instances and `BatchResult` methods survive.
+  - Await a combinator where you create it. A combinator created before other
+    operations but awaited later now takes the earlier ID, so an execution in
+    flight during the upgrade can replay with different IDs for the operations
+    between the call and the await, and can fail with
+    `NonDeterministicExecutionError`.
+  - A member that is a plain promise instead of a durable operation is created
+    again on replay. Its value can then differ from the first run. Use durable
+    operations when the value must be stable.
+  - Code that reads `getContextDetails().result` for a combinator sees an
+    object with the winner index for `race` and `any`, or `true` for `all` and
+    `allSettled`.
+  - New combinator checkpoints are written and read as JSON, even when the
+    context sets a custom default serdes. A `race` or `any` checkpoint written
+    by an older SDK holds the winner's value, and the new code reads it back
+    through the context's default serdes. This does not apply to a checkpoint
+    marked `ReplayChildren` (for example by `childOperationsDepth` or a large
+    result): replay re-runs the combinator and ignores the stored value. Drain
+    executions that have such a checkpoint before upgrading.
+  - Downgrading to the previous SDK while executions that ran a combinator are
+    in flight is unsafe. The previous SDK cannot read the new checkpoint
+    shapes. On replay it returns the wrong value (`true` or the
+    winner-index object) or fails with a serdes error. Drain those executions
+    before you roll back.
+  - A `race` or `any` checkpoint that names a winner outside the member list
+    fails the execution with `NonDeterministicExecutionError`.
+
 - **Breaking (experimental).** `@aws/durable-execution-sdk-js-extras` is renamed to
   `@aws/durable-execution-sdk-js-extensions`. Change `from "@aws/durable-execution-sdk-js-extras/..."`
   to `from "@aws/durable-execution-sdk-js-extensions/..."`. The subpaths and the exported names do
@@ -75,6 +111,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A role without `lambda:GetMicrovm` now fails a job whose request gets no answer, even when
   the MicroVM runs, for example a worker that takes more than 10 seconds to listen. Before,
   such a job logged a warning and succeeded.
+
+- **Breaking.** `CompletionStatus.items` is now a `readonly` property. It is computed when it
+  is read, and a `shouldComplete` predicate must read it during the call. A later read returns
+  the item statuses at that later time, which can differ from the counts passed to the
+  predicate. Code that assigns `status.items` must use a local variable instead.
+
+- **Fixed.** A child context that fails with a `BatchCompletionError` now keeps it as the
+  `cause` on the first run and on replay. Before, the SDK rebuilt it as `StepError`, so
+  `error.cause instanceof BatchCompletionError` never matched and `completionReason` was lost.
+  The operation error that plugins receive changes the same way. This changes what an execution
+  in flight across the upgrade sees:
+  - For a failed `runInChildContext`, the caller still catches `ChildContextError`, but `cause` is
+    now `BatchCompletionError` instead of `StepError`.
+  - In `@aws/durable-execution-sdk-js-extensions`, a `microvmSession` or AgentCore session now
+    reports `BatchCompletionError` instead of wrapping it in `ChildContextError`.
+  - A handler that branches on the error class can run different steps on replay and fail with a
+    non-determinism error. This affects only executions in flight across the upgrade.
+  - To avoid it, finish in-flight executions on the old SDK version before you deploy the new
+    one, or make the handler accept both error classes.
+  - A batch result written by the new SDK and read through `createBatchResultSerdes` gives an item
+    whose child context failed with a `BatchCompletionError` that error as its immediate `cause`.
+    A batch result written by the old SDK keeps the immediate `cause` it saved. In both cases, a
+    `BatchCompletionError` deeper in the cause chain keeps its class. Before, it was a plain
+    `Error` with that name.
+
+- **Fixed.** `createClassSerdes` and `createClassSerdesWithDates` return `null`
+  when the saved value is `null`. Before, they returned a `new cls()` instance,
+  so a saved `null` did not survive the documented serialize/deserialize round
+  trip. `createClassSerdesWithDates` also converts a nested date path such as
+  `metadata.publishedAt` only when the whole path exists. Before, a same-named
+  field higher in the object became an `Invalid Date`. Both changes affect
+  replays of executions that were already in flight: a step result saved by an
+  earlier version can deserialize to a different value after the upgrade. If the
+  code branches on that value, replay can take a different path.
+
+- `buildPreview` now reads values the way `JSON.stringify` does: it applies
+  `toJSON` and includes the result. A `Date` or another value whose `toJSON`
+  returns a primitive now appears in the preview where it was omitted before.
+  Review the `exclude` and `mask` lists of `INCLUDE_ALL` previews so these fields
+  do not reach checkpoint state.
 
 ## [3.2.0] - 2026-11-26
 
@@ -338,7 +414,8 @@ if you use a serdes whose `deserialize(serialize(x))` differs from `x`.
 Only relevant if you adopted `createFileSystemSerdes` during the `2.0.0-alpha`
 line; `1.x` users are unaffected.
 
-[Unreleased]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.3.0...HEAD
+[Unreleased]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.4.0...HEAD
+[3.4.0]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.3.0...sdk-3.4.0
 [3.2.0]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.1.0...sdk-3.2.0
 [3.1.0]: https://github.com/aws/aws-durable-execution-sdk-js/compare/sdk-3.0.0...sdk-3.1.0
 [eslint-plugin 2.0.0]: https://github.com/aws/aws-durable-execution-sdk-js/releases/tag/sdk-3.1.0

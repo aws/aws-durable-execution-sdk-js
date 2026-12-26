@@ -1013,6 +1013,38 @@ describe("DurableContext", () => {
       expect(typeof context.promise.race).toBe("function");
     });
 
+    it("reads an old race checkpoint through the context's default serdes", async () => {
+      const blockHandler = vi.fn().mockResolvedValue(0);
+      (
+        mod_run_in_child_context_handler.createRunInChildContextHandler as Mock
+      ).mockReturnValue(blockHandler);
+      const context = createDurableContext(
+        createMockExecutionContext(),
+        mockContext,
+        DurableExecutionMode.ExecutionMode,
+        mockLogger,
+        undefined,
+        mockDurableExecution,
+      );
+      context.configureSerdes({
+        defaultSerdes: {
+          serialize: async (value) => `enc:${JSON.stringify(value)}`,
+          deserialize: async (data) =>
+            data === undefined ? undefined : JSON.parse(data.slice(4)),
+        },
+      });
+
+      context.promise.race([new DurablePromise(() => Promise.resolve(1))]);
+
+      const { serdes } = blockHandler.mock.calls[0][2];
+      await expect(
+        serdes.deserialize('enc:"fast result"', {
+          entityId: "id",
+          durableExecutionArn: "arn",
+        }),
+      ).resolves.toBe("fast result");
+    });
+
     it("should provide promise.any", () => {
       const executionContext = createMockExecutionContext();
       const context = createDurableContext(

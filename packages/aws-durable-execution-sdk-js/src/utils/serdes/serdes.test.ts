@@ -119,6 +119,20 @@ describe("Serdes", () => {
       expect(deserialized?.getFullName()).toBe("-0");
     });
 
+    it("returns null for a saved null", async () => {
+      const testSerdes = createClassSerdes(TestClass);
+      const serialized = await testSerdes.serialize(
+        null as unknown as TestClass,
+        mockContext,
+      );
+      expect(serialized).toBe("null");
+      const deserialized = await testSerdes.deserialize(
+        serialized,
+        mockContext,
+      );
+      expect(deserialized).toBeNull();
+    });
+
     it("should handle undefined class instance", async () => {
       const testSerdes = createClassSerdes(TestClass);
       const serialized = await testSerdes.serialize(undefined, mockContext);
@@ -245,6 +259,51 @@ describe("Serdes", () => {
       expect(deserialized).toBeInstanceOf(ClassWithDate);
       expect(deserialized?.createdAt).toBeInstanceOf(Date);
       // Should not throw an error for non-existent property
+    });
+
+    it("returns null for a saved null", async () => {
+      const dateSerdes = createClassSerdesWithDates(ClassWithDate, [
+        "createdAt",
+      ]);
+      const deserialized = await dateSerdes.deserialize("null", mockContext);
+      expect(deserialized).toBeNull();
+    });
+
+    it("does not convert a same-named field on an ancestor when the path stops early", async () => {
+      class Article {
+        publishedAt = "draft";
+        metadata: { publishedAt?: Date } | null = null;
+      }
+      const dateSerdes = createClassSerdesWithDates(Article, [
+        "metadata.publishedAt",
+      ]);
+      const deserialized = await dateSerdes.deserialize(
+        JSON.stringify({ publishedAt: "draft", metadata: null }),
+        mockContext,
+      );
+      expect(deserialized?.publishedAt).toBe("draft");
+      expect(deserialized?.metadata).toBeNull();
+    });
+
+    it("converts a nested date when the full path exists", async () => {
+      class Article {
+        publishedAt = "draft";
+        metadata: { publishedAt?: Date } | null = null;
+      }
+      const dateSerdes = createClassSerdesWithDates(Article, [
+        "metadata.publishedAt",
+      ]);
+      const iso = "2026-01-02T03:04:05.000Z";
+      const deserialized = await dateSerdes.deserialize(
+        JSON.stringify({
+          publishedAt: "draft",
+          metadata: { publishedAt: iso },
+        }),
+        mockContext,
+      );
+      expect(deserialized?.publishedAt).toBe("draft");
+      expect(deserialized?.metadata?.publishedAt).toBeInstanceOf(Date);
+      expect(deserialized?.metadata?.publishedAt?.toISOString()).toBe(iso);
     });
 
     it("should handle undefined date", async () => {

@@ -550,7 +550,7 @@ afterAll(async () => {
 });
 
 describe("explicit-ID replay state", () => {
-  it("enters replay mode on the second invocation of an explicit-only context", async () => {
+  it("writes the line after an explicit-ID wait that finished between invocations", async () => {
     const invocations: InvocationInfo[] = [];
     const info = vi.fn();
     const handler = withDurableExecution(
@@ -595,7 +595,7 @@ describe("explicit-ID replay state", () => {
     expect(invocations.length).toBeGreaterThanOrEqual(2);
     expect(invocations[0].isFirstInvocation).toBe(true);
     expect(invocations[1].isFirstInvocation).toBe(false);
-    expect(info).not.toHaveBeenCalledWith("after replay");
+    expect(info).toHaveBeenCalledWith("after replay");
   });
 });
 

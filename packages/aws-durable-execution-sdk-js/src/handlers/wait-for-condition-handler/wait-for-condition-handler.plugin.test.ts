@@ -20,7 +20,7 @@ import {
   DurableInstrumentationPlugin,
   AttemptEndInfoOutcome,
 } from "../../types/plugin";
-import { OperationStatus } from "../../types/wire";
+import { OperationStatus, OperationAction } from "../../types/wire";
 import { hashId } from "../../utils/step-id-utils/step-id-utils";
 
 describe("WaitForCondition Handler - plugin hooks", () => {
@@ -248,6 +248,239 @@ describe("WaitForCondition Handler - plugin hooks", () => {
     );
 
     expect(checkFunc).toHaveBeenCalled();
+  });
+
+  it("should report the attempt start and end time on succeeded, retry and failed attempts", async () => {
+    (mockPlugin.wrapOperationAttemptFn as Mock).mockImplementation(
+      (_info: unknown, fn: () => unknown) => fn(),
+    );
+    // The operation's backend start and end times. The end is after the
+    // local attempt times in this test, as a service end time would be.
+    const operationStart = new Date(Date.now() - 60_000);
+    const operationEnd = new Date(Date.now() + 60_000);
+    mockPlugin.onOperationEnd = vi.fn();
+    (mockContext.getStepData as Mock).mockImplementation(() => {
+      const checkpointCalls = (mockCheckpoint.checkpoint as Mock).mock.calls;
+      if (checkpointCalls.length === 0) {
+        return null;
+      }
+      // A RETRY record has no end time; a terminal record does.
+      const lastAction = checkpointCalls[checkpointCalls.length - 1][1].Action;
+      return {
+        StartTimestamp: operationStart,
+        EndTimestamp:
+          lastAction === OperationAction.RETRY ? undefined : operationEnd,
+        StepDetails: {},
+      };
+    });
+    const sleep = (ms: number): Promise<void> =>
+      new Promise((resolve) => setTimeout(resolve, ms));
+    let call = 0;
+    const checkFunc: WaitForConditionCheckFunc<number, DurableLogger> = vi.fn(
+      async () => {
+        await sleep(20);
+        if (++call === 3) {
+          throw new Error("check failed");
+        }
+        return call;
+      },
+    );
+    const handler = createWaitForConditionHandler(
+      mockContext,
+      mockCheckpoint,
+      createStepId,
+      createDefaultLogger(),
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+
+    await expect(
+      handler("my-condition", checkFunc, {
+        // Continue after attempt 1 (RETRY). Attempt 2 stops (SUCCEED).
+        waitStrategy: (state: number) =>
+          state === 1
+            ? { shouldContinue: true, delay: { seconds: 1 } }
+            : { shouldContinue: false },
+        initialState: 0,
+      }),
+    ).resolves.toBe(2);
+
+    // A new operation whose check throws (FAIL).
+    call = 2;
+    await expect(
+      handler("my-condition", checkFunc, {
+        waitStrategy: () => ({ shouldContinue: false }),
+        initialState: 0,
+      }),
+    ).rejects.toThrow();
+
+    const starts = (mockPlugin.onOperationAttemptStart as Mock).mock.calls.map(
+      ([info]) => info,
+    );
+    const ends = (mockPlugin.onOperationAttemptEnd as Mock).mock.calls.map(
+      ([info]) => info,
+    );
+    // Each attempt end reports the start time its attempt start reported,
+    // not the operation's start time.
+    expect(ends.map((info) => info.startTimestamp)).toEqual(
+      starts.map((info) => info.startTimestamp),
+    );
+    expect(ends.map((info) => info.outcome)).toEqual([
+      AttemptEndInfoOutcome.SUCCEEDED,
+      AttemptEndInfoOutcome.SUCCEEDED,
+      AttemptEndInfoOutcome.FAILED,
+    ]);
+    for (const [index, info] of ends.entries()) {
+      expect(info.startTimestamp).toBeInstanceOf(Date);
+      expect(info.endTimestamp).toBeInstanceOf(Date);
+      // The RETRY record has no end time, so that attempt ends at local
+      // time. Terminal attempts use the record's end, as the operation does.
+      if (index === 0) {
+        expect(info.endTimestamp).not.toEqual(operationEnd);
+      } else {
+        expect(info.endTimestamp).toEqual(operationEnd);
+      }
+      expect(
+        info.endTimestamp.getTime() - info.startTimestamp.getTime(),
+      ).toBeGreaterThanOrEqual(15);
+    }
+
+    // The operation end keeps the operation's backend start and end times,
+    // not the last attempt's. Attempt-end overrides must not leak into it.
+    const operationEnds = (mockPlugin.onOperationEnd as Mock).mock.calls.map(
+      ([info]) => info,
+    );
+    expect(operationEnds).toHaveLength(2);
+    for (const info of operationEnds) {
+      expect(info.startTimestamp).toEqual(operationStart);
+      expect(info.endTimestamp).toEqual(operationEnd);
+    }
+  });
+
+  it("should stay parked when an ancestor finishes during the retry wait", async () => {
+    (mockPlugin.wrapOperationAttemptFn as Mock).mockImplementation(
+      (_info: unknown, fn: () => unknown) => fn(),
+    );
+    mockPlugin.onOperationStart = vi.fn();
+    // Attempt 1 runs before the ancestor finishes. The retry timer then
+    // resolves after the ancestor finished, so no attempt 2 may run.
+    let ancestorFinished = false;
+    (mockCheckpoint as any).hasFinishedAncestor = vi.fn(() => ancestorFinished);
+    (mockCheckpoint.waitForRetryTimer as Mock).mockImplementation(async () => {
+      ancestorFinished = true;
+    });
+    const handler = createWaitForConditionHandler(
+      mockContext,
+      mockCheckpoint,
+      createStepId,
+      createDefaultLogger(),
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+
+    const checkFunc = vi.fn().mockResolvedValue(1);
+    const outcome = handler("my-condition", checkFunc, {
+      waitStrategy: vi
+        .fn()
+        .mockReturnValue({ shouldContinue: true, delay: { seconds: 1 } }),
+      initialState: 0,
+    }).then(
+      () => "resolved",
+      (error: unknown) =>
+        `rejected: ${error instanceof Error ? error.message : String(error)}`,
+    );
+
+    const result = await Promise.race([
+      outcome,
+      new Promise<string>((resolve) =>
+        setTimeout(() => resolve("pending"), 50),
+      ),
+    ]);
+
+    expect(result).toBe("pending");
+    expect(checkFunc).toHaveBeenCalledTimes(1);
+    expect(mockPlugin.onOperationStart).toHaveBeenCalledTimes(1);
+    expect(mockPlugin.onOperationAttemptStart).toHaveBeenCalledTimes(1);
+    expect(mockPlugin.onOperationAttemptEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("should not call start hooks when an ancestor finishes while the state is deserialized", async () => {
+    (mockPlugin.wrapOperationAttemptFn as Mock).mockImplementation(
+      (_info: unknown, fn: () => unknown) => fn(),
+    );
+    mockPlugin.onOperationStart = vi.fn();
+    mockPlugin.onOperationEnd = vi.fn();
+
+    let ancestorFinished = false;
+    (mockCheckpoint as any).hasFinishedAncestor = vi.fn(() => ancestorFinished);
+
+    // The deserialize runs while the ancestor finishes. The hooks must be
+    // chosen after it, not before.
+    const slowSerdes = {
+      serialize: vi.fn(async (value: unknown) => JSON.stringify(value)),
+      deserialize: vi.fn(async (data: string | undefined) => {
+        ancestorFinished = true;
+        return data === undefined ? undefined : JSON.parse(data);
+      }),
+    };
+
+    const handler = createWaitForConditionHandler(
+      mockContext,
+      mockCheckpoint,
+      createStepId,
+      createDefaultLogger(),
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+
+    await handler("my-condition", vi.fn().mockResolvedValue("done"), {
+      waitStrategy: () => ({ shouldContinue: false }),
+      initialState: "start",
+      serdes: slowSerdes,
+    });
+
+    expect(mockCheckpoint.hasFinishedAncestor).toHaveBeenCalledWith("step-1");
+    expect(mockPlugin.onOperationStart).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationAttemptStart).not.toHaveBeenCalled();
+    expect(mockPlugin.wrapOperationAttemptFn).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationAttemptEnd).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationEnd).not.toHaveBeenCalled();
+  });
+
+  it("should not call plugin hooks when an ancestor context has finished", async () => {
+    (mockCheckpoint as any).hasFinishedAncestor = vi.fn().mockReturnValue(true);
+    mockPlugin.onOperationStart = vi.fn();
+    mockPlugin.onOperationEnd = vi.fn();
+
+    const handler = createWaitForConditionHandler(
+      mockContext,
+      mockCheckpoint,
+      createStepId,
+      createDefaultLogger(),
+      undefined,
+      undefined,
+      mockPlugin,
+    );
+
+    const checkFunc: WaitForConditionCheckFunc<string, DurableLogger> = vi
+      .fn()
+      .mockResolvedValue("done");
+
+    await handler("my-condition", checkFunc, {
+      waitStrategy: () => ({ shouldContinue: false }),
+      initialState: "start",
+    });
+
+    expect(checkFunc).toHaveBeenCalledTimes(1);
+    expect(mockCheckpoint.hasFinishedAncestor).toHaveBeenCalledWith("step-1");
+    expect(mockPlugin.onOperationStart).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationAttemptStart).not.toHaveBeenCalled();
+    expect(mockPlugin.wrapOperationAttemptFn).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationAttemptEnd).not.toHaveBeenCalled();
+    expect(mockPlugin.onOperationEnd).not.toHaveBeenCalled();
   });
 
   it("should not throw when plugin hooks are undefined", async () => {

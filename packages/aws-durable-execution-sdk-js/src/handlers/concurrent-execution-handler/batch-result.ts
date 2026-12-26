@@ -12,6 +12,12 @@ import {
 } from "../../errors/durable-error/durable-error";
 import type { Serdes, SerdesContext } from "../../utils/serdes/serdes";
 
+export {
+  markBatchFullResultPayload,
+  readBatchFullResultPayload,
+  stripBatchFullResultPayload,
+} from "../../utils/serdes/replay-payload-marker";
+
 /**
  * Durable error type names that can be reconstructed into their concrete
  * {@link DurableOperationError} subclass (preserving `errorType`).
@@ -26,6 +32,7 @@ const KNOWN_DURABLE_ERROR_TYPES = new Set([
   "ChildContextError",
   "PromiseCombinatorError",
   "WaitForConditionError",
+  "BatchCompletionError",
 ]);
 
 /**
@@ -67,7 +74,9 @@ function reconstructBatchError(errorObject: SerializedBatchError): Error {
     errorObject.ErrorType &&
     KNOWN_DURABLE_ERROR_TYPES.has(errorObject.ErrorType)
   ) {
-    error = DurableOperationError.fromErrorObject(errorObject);
+    error = DurableOperationError.fromErrorObject(errorObject, {
+      preserveBatchCompletionError: true,
+    });
   } else {
     error = new Error(errorObject.ErrorMessage);
     error.name = errorObject.ErrorType || "Error";
@@ -286,7 +295,19 @@ export function createBatchResultSerdes<R>(): Serdes<BatchResult<R>> {
       _context: SerdesContext,
     ): Promise<BatchResult<R> | undefined> => {
       if (!data) return undefined;
-      return restoreBatchResult<R>(JSON.parse(data));
+      const parsed: unknown = JSON.parse(data);
+      // A payload without an `all` array is not a BatchResult. Return
+      // undefined instead of an empty ALL_COMPLETED result so replay does not
+      // mistake it for a recorded empty batch.
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        !("all" in parsed) ||
+        !Array.isArray((parsed as { all?: unknown }).all)
+      ) {
+        return undefined;
+      }
+      return restoreBatchResult<R>(parsed);
     },
   };
 }

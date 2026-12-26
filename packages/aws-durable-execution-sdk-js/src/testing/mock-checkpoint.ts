@@ -10,6 +10,7 @@ export interface CheckpointFunction extends Checkpoint {
   hasPendingAncestorCompletion(stepId: string): boolean;
   waitForQueueCompletion(): Promise<void>;
   markAncestorFinished(stepId: string): void;
+  hasFinishedAncestor(stepId: string): boolean;
 }
 
 export const createMockCheckpoint = (
@@ -29,6 +30,7 @@ export const createMockCheckpoint = (
     hasPendingAncestorCompletion: vi.fn().mockReturnValue(false),
     waitForQueueCompletion: vi.fn().mockResolvedValue(undefined),
     markAncestorFinished: vi.fn(),
+    hasFinishedAncestor: vi.fn().mockReturnValue(false),
     // New lifecycle methods (stubs)
     markOperationState: vi.fn(),
     waitForRetryTimer: vi.fn().mockResolvedValue(undefined),

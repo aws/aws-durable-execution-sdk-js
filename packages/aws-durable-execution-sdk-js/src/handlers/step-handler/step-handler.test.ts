@@ -673,6 +673,47 @@ describe("Step Handler", () => {
     expect(stepFn).toHaveBeenCalled();
   });
 
+  it("does not run an AtMostOnce step function when termination happens during START", async () => {
+    let releaseStart: () => void = () => {};
+    (mockCheckpoint.checkpoint as Mock).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseStart = resolve;
+        }),
+    );
+    const stepHandler = createStepHandler(
+      mockContext,
+      mockCheckpoint,
+      mockParentContext,
+      createStepId,
+      createDefaultLogger(),
+    );
+    const stepFn = vi.fn().mockResolvedValue("late");
+
+    let settled = false;
+    void stepHandler("charge", stepFn, {
+      semantics: StepSemantics.AtMostOnce,
+    }).then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await vi.waitFor(() =>
+      expect(mockCheckpoint.checkpoint).toHaveBeenCalled(),
+    );
+
+    // The invocation is terminated (for example at its deadline), then the
+    // START reply arrives.
+    (
+      mockContext.terminationManager.isTerminationRequested as Mock
+    ).mockReturnValue(true);
+    releaseStart();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(stepFn).not.toHaveBeenCalled();
+    expect(settled).toBe(false);
+    expect(mockCheckpoint.checkpoint).toHaveBeenCalledTimes(1);
+  });
+
   // Regression for https://github.com/aws/aws-durable-execution-sdk-js/pull/569 (issue #529).
   // When a step with AT_MOST_ONCE_PER_RETRY semantics is interrupted (e.g. Lambda timeout
   // before the step completes) and the user's retryStrategy returns shouldRetry: false,

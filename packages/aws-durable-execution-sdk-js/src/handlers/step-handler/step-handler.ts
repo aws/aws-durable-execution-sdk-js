@@ -39,6 +39,7 @@ import { createErrorObjectFromError } from "../../utils/error-object/error-objec
 import { validateReplayConsistency } from "../../utils/replay-validation/replay-validation";
 import type { DurableLogger } from "../../types/durable-logger";
 import {
+  type AttemptEndInfo,
   type DurableInstrumentationPlugin,
   AttemptEndInfoOutcome,
   type CustomerFnResult,
@@ -197,7 +198,32 @@ export const createStepHandler = <Logger extends DurableLogger>(
         const currentAttempt = (stepData.StepDetails?.Attempt || 0) + 1;
         const retryDecision = decideRetry(error, currentAttempt);
 
+        // The step started in an earlier invocation and has not finished, so
+        // plugins get the replayed start and the outcome of the interrupted
+        // attempt, as for any other attempt. When an ancestor finished, the
+        // checkpoints below are dropped and no end hook could follow, so skip
+        // the hooks.
+        const hooks: DurableInstrumentationPlugin =
+          checkpoint.hasFinishedAncestor?.(stepId) ? {} : plugin;
+        const operationInfo = toOperationInfo(stepData);
+        backfillOperationInfo(operationInfo, opInfo);
+        const interruptedAttemptEndInfo = (): AttemptEndInfo => {
+          const info = toAttemptEndInfo(
+            context.getStepData(stepId),
+            AttemptEndInfoOutcome.FAILED,
+            { attempt: currentAttempt, error },
+          );
+          // The attempt was interrupted in an earlier invocation, so its real
+          // end time is unknown. Leave endTimestamp unset.
+          backfillOperationInfo(info, opInfo);
+          return info;
+        };
+
         if (!retryDecision.shouldRetry) {
+          // Queue FAIL before any hook. checkpoint() drops a checkpoint queued
+          // after an ancestor finished, and an awaited hook gives a sibling time
+          // to finish the ancestor. Once the checkpoint resolves it was queued,
+          // so the hooks below always get their end hook.
           await checkpoint.checkpoint(stepId, {
             Id: stepId,
             ParentId: parentId,
@@ -220,11 +246,20 @@ export const createStepHandler = <Logger extends DurableLogger>(
               },
             },
           );
+          await hooks.onOperationStart?.({ ...operationInfo, isReplay: true });
+          const attemptEndInfo = interruptedAttemptEndInfo();
+          await hooks.onOperationAttemptEnd?.(attemptEndInfo);
+          await hooks.onOperationEnd?.({
+            ...attemptEndInfo,
+            isReplay: false,
+            error,
+          });
           throw DurableOperationError.fromErrorObject(
             createErrorObjectFromError(error),
           );
         }
 
+        // Queue RETRY first for the same reason as FAIL above.
         await checkpoint.checkpoint(stepId, {
           Id: stepId,
           ParentId: parentId,
@@ -239,6 +274,13 @@ export const createStepHandler = <Logger extends DurableLogger>(
               : 1,
           },
         });
+        // A sibling can finish the ancestor while RETRY is in flight. The next
+        // attempt then drops its hooks and checkpoints, so no end hook would
+        // follow a replayed start hook.
+        if (!checkpoint.hasFinishedAncestor?.(stepId)) {
+          await hooks.onOperationStart?.({ ...operationInfo, isReplay: true });
+          await hooks.onOperationAttemptEnd?.(interruptedAttemptEndInfo());
+        }
 
         checkpoint.markOperationState(
           stepId,
@@ -267,6 +309,11 @@ export const createStepHandler = <Logger extends DurableLogger>(
 
       async function executeStepLogic(): Promise<T> {
         stepData = context.getStepData(stepId);
+        // Check per attempt: an ancestor can finish during a retry wait, and
+        // then the next attempt must not send a start hook that cannot get an
+        // end hook.
+        let hooks: DurableInstrumentationPlugin =
+          checkpoint.hasFinishedAncestor?.(stepId) ? {} : plugin;
         if (stepData?.Status !== OperationStatus.STARTED) {
           if (semantics === StepSemantics.AtMostOnce) {
             await checkpoint.checkpoint(stepId, {
@@ -277,11 +324,22 @@ export const createStepHandler = <Logger extends DurableLogger>(
               Type: OperationType.STEP,
               Name: name,
             });
+            // The START reply can arrive after the invocation was terminated, for
+            // example at its deadline on Lambda Managed Instances. A terminated
+            // invocation starts no customer function, so stop here.
+            if (context.terminationManager.isTerminationRequested()) {
+              return new Promise<T>(() => {});
+            }
+            // An ancestor can finish while START is in flight. Its later
+            // checkpoints are dropped, so no end hook could follow a start hook.
+            if (checkpoint.hasFinishedAncestor?.(stepId)) {
+              hooks = {};
+            }
             stepData = context.getStepData(stepId);
             const operationInfo = toOperationInfo(stepData);
             backfillOperationInfo(operationInfo, opInfo);
             const isRetryAttempt = (stepData?.StepDetails?.Attempt || 0) >= 1;
-            await plugin.onOperationStart?.({
+            await hooks.onOperationStart?.({
               ...operationInfo,
               isReplay: isRetryAttempt,
             });
@@ -298,7 +356,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
             });
             const operationInfo = toOperationInfo(stepData);
             backfillOperationInfo(operationInfo, opInfo);
-            await plugin.onOperationStart?.({
+            await hooks.onOperationStart?.({
               ...opInfo,
               status: PluginOperationStatus.STARTED,
               isReplay: isRetryAttempt,
@@ -307,7 +365,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
         } else {
           const operationInfo = toOperationInfo(stepData);
           backfillOperationInfo(operationInfo, opInfo);
-          await plugin.onOperationStart?.({ ...operationInfo, isReplay: true });
+          await hooks.onOperationStart?.({ ...operationInfo, isReplay: true });
         }
 
         try {
@@ -336,15 +394,15 @@ export const createStepHandler = <Logger extends DurableLogger>(
           const attemptInfo = toAttemptInfo(stepData, currentAttempt);
           backfillOperationInfo(attemptInfo, opInfo);
           attemptInfo.startTimestamp = new Date();
-          await plugin.onOperationAttemptStart?.(attemptInfo);
+          await hooks.onOperationAttemptStart?.(attemptInfo);
           const stepFn = (): Promise<T> => fn(stepContext);
-          const wrapOperationAttemptFn = plugin.wrapOperationAttemptFn;
+          const wrapOperationAttemptFn = hooks.wrapOperationAttemptFn;
           const result = (await runWithContext(
             stepId,
             parentId,
             wrapOperationAttemptFn
               ? (): CustomerFnResult =>
-                  wrapOperationAttemptFn.call(plugin, attemptInfo, stepFn)
+                  wrapOperationAttemptFn.call(hooks, attemptInfo, stepFn)
               : stepFn,
             currentAttempt,
             DurableExecutionMode.ExecutionMode,
@@ -399,8 +457,8 @@ export const createStepHandler = <Logger extends DurableLogger>(
             attemptEndInfo.endTimestamp = new Date();
           }
           backfillOperationInfo(attemptEndInfo, opInfo);
-          await plugin.onOperationAttemptEnd?.(attemptEndInfo);
-          await plugin.onOperationEnd?.({ ...attemptEndInfo, isReplay: false });
+          await hooks.onOperationAttemptEnd?.(attemptEndInfo);
+          await hooks.onOperationEnd?.({ ...attemptEndInfo, isReplay: false });
 
           // The step stays EXECUTING (marked above) until the result is deserialized.
           return await completeAfter(checkpoint, stepId, () =>
@@ -454,8 +512,8 @@ export const createStepHandler = <Logger extends DurableLogger>(
               },
             );
             backfillOperationInfo(attemptEndInfo, opInfo);
-            await plugin.onOperationAttemptEnd?.(attemptEndInfo);
-            await plugin.onOperationEnd?.({
+            await hooks.onOperationAttemptEnd?.(attemptEndInfo);
+            await hooks.onOperationEnd?.({
               ...attemptEndInfo,
               isReplay: false,
               error: error instanceof Error ? error : new Error(String(error)),
@@ -494,7 +552,7 @@ export const createStepHandler = <Logger extends DurableLogger>(
             },
           );
           backfillOperationInfo(attemptEndInfo, opInfo);
-          await plugin.onOperationAttemptEnd?.(attemptEndInfo);
+          await hooks.onOperationAttemptEnd?.(attemptEndInfo);
           // Requested while the step is still EXECUTING, so the invocation cannot
           // suspend during the call.
           const paused =

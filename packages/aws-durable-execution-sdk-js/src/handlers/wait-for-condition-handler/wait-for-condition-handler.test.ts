@@ -309,6 +309,41 @@ describe("WaitForCondition Handler", () => {
       expect(waitStrategy).toHaveBeenCalledTimes(3);
     });
 
+    it("should checkpoint FAIL once when a later attempt fails", async () => {
+      const handler = createWaitForConditionHandler(
+        mockContext,
+        mockCheckpoint,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        getFakeSerdes,
+      );
+
+      const checkFunc: WaitForConditionCheckFunc<number, DurableLogger> = vi
+        .fn()
+        .mockResolvedValue(1);
+      // Continue after attempt 1, throw on attempt 2 (like maxAttempts: 2).
+      const waitStrategy = vi
+        .fn()
+        .mockReturnValueOnce({
+          shouldContinue: true,
+          delay: { seconds: 1 },
+        })
+        .mockImplementationOnce(() => {
+          throw new Error("exceeded maximum attempts");
+        });
+
+      await expect(
+        handler(checkFunc, { waitStrategy, initialState: 0 }),
+      ).rejects.toThrow("exceeded maximum attempts");
+
+      const failCalls = (mockCheckpoint.checkpoint as Mock).mock.calls.filter(
+        ([, update]) => update.Action === "FAIL",
+      );
+      expect(failCalls).toHaveLength(1);
+      expect(checkFunc).toHaveBeenCalledTimes(2);
+    });
+
     it("should track running operations", async () => {
       const handler = createWaitForConditionHandler(
         mockContext,
@@ -553,6 +588,107 @@ describe("WaitForCondition Handler", () => {
         activeContextFor(3, undefined),
       ]);
     });
+
+    it("should stay pending when an abandoned retry is cleaned up", async () => {
+      let abandoned = false;
+      (mockCheckpoint as any).hasFinishedAncestor = vi.fn(() => abandoned);
+      (mockCheckpoint.markOperationState as Mock).mockImplementation(
+        (_stepId: string, state: OperationLifecycleState) => {
+          if (state === OperationLifecycleState.RETRY_WAITING) {
+            abandoned = true;
+          }
+        },
+      );
+      (mockCheckpoint.waitForRetryTimer as Mock).mockImplementation(() => {
+        if (abandoned) {
+          throw new Error("Operation step-1 not found");
+        }
+        return Promise.resolve();
+      });
+
+      const handler = createWaitForConditionHandler(
+        mockContext,
+        mockCheckpoint,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        getFakeSerdes,
+      );
+
+      const checkFunc: WaitForConditionCheckFunc<number, DurableLogger> = vi
+        .fn()
+        .mockResolvedValue(1);
+
+      const outcome = handler(checkFunc, {
+        waitStrategy: () => ({ shouldContinue: true, delay: { seconds: 1 } }),
+        initialState: 0,
+      }).then(
+        () => "resolved",
+        (error: unknown) =>
+          `rejected: ${error instanceof Error ? error.message : String(error)}`,
+      );
+
+      const result = await Promise.race([
+        outcome,
+        new Promise<string>((resolve) =>
+          setTimeout(() => resolve("pending"), 50),
+        ),
+      ]);
+
+      expect(result).toBe("pending");
+      expect(mockCheckpoint.waitForRetryTimer).not.toHaveBeenCalled();
+    });
+
+    it("should stay pending when a replayed PENDING retry is abandoned", async () => {
+      const hashedStepId = hashId("step-1");
+      let abandoned = false;
+      (mockContext.getStepData as Mock).mockReturnValue({
+        Id: hashedStepId,
+        Status: OperationStatus.PENDING,
+        StepDetails: { Attempt: 1, NextAttemptTimestamp: new Date() },
+      });
+      (mockCheckpoint as any).hasFinishedAncestor = vi.fn(() => abandoned);
+      (mockCheckpoint.markOperationState as Mock).mockImplementation(
+        (_stepId: string, state: OperationLifecycleState) => {
+          if (state === OperationLifecycleState.RETRY_WAITING) {
+            abandoned = true;
+          }
+        },
+      );
+      (mockCheckpoint.waitForRetryTimer as Mock).mockImplementation(() => {
+        throw new Error("Operation step-1 not found");
+      });
+
+      const handler = createWaitForConditionHandler(
+        mockContext,
+        mockCheckpoint,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        getFakeSerdes,
+      );
+
+      const checkFunc = vi.fn().mockResolvedValue(1);
+      const outcome = handler(checkFunc, {
+        waitStrategy: () => ({ shouldContinue: false }),
+        initialState: 0,
+      }).then(
+        () => "resolved",
+        (error: unknown) =>
+          `rejected: ${error instanceof Error ? error.message : String(error)}`,
+      );
+
+      const result = await Promise.race([
+        outcome,
+        new Promise<string>((resolve) =>
+          setTimeout(() => resolve("pending"), 50),
+        ),
+      ]);
+
+      expect(result).toBe("pending");
+      expect(checkFunc).not.toHaveBeenCalled();
+      expect(mockCheckpoint.waitForRetryTimer).not.toHaveBeenCalled();
+    });
   });
 
   describe("Serdes error handling", () => {
@@ -564,6 +700,7 @@ describe("WaitForCondition Handler", () => {
         Id: hashedStepId,
         Status: OperationStatus.STARTED,
         StepDetails: {
+          Attempt: 1,
           Result: JSON.stringify("checkpointed-state"),
         },
       };
@@ -674,6 +811,116 @@ describe("WaitForCondition Handler", () => {
       });
       expect(checkFunc).not.toHaveBeenCalled();
     });
+  });
+
+  describe("Resuming from saved state", () => {
+    it("should pass the saved state to the check when the previous attempt saved an empty payload", async () => {
+      const hashedStepId = hashId("step-1");
+      const stepData = {
+        Id: hashedStepId,
+        Status: OperationStatus.READY,
+        StepDetails: { Attempt: 1, Result: "" },
+      };
+      (mockContext.getStepData as Mock).mockReturnValue(stepData);
+      // A serdes that maps a falsy payload to a state that is not initialState.
+      fakeSerdes.deserialize.mockImplementation(async (value) =>
+        value ? JSON.parse(value) : "saved-empty-state",
+      );
+
+      const handler = createWaitForConditionHandler(
+        mockContext,
+        mockCheckpoint,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        getFakeSerdes,
+      );
+
+      const checkFunc: WaitForConditionCheckFunc<string, DurableLogger> = vi
+        .fn()
+        .mockResolvedValue("done");
+
+      await handler(checkFunc, {
+        waitStrategy: () => ({ shouldContinue: false }),
+        initialState: "initial",
+      });
+
+      expect(checkFunc).toHaveBeenCalledWith(
+        "saved-empty-state",
+        expect.anything(),
+      );
+    });
+
+    it("should restart from initialState when Result is set but the attempt count is 0", async () => {
+      const hashedStepId = hashId("step-1");
+      const stepData = {
+        Id: hashedStepId,
+        Status: OperationStatus.READY,
+        StepDetails: { Attempt: 0, Result: "" },
+      };
+      (mockContext.getStepData as Mock).mockReturnValue(stepData);
+      fakeSerdes.deserialize.mockImplementation(async (value) =>
+        value ? JSON.parse(value) : "saved-empty-state",
+      );
+
+      const handler = createWaitForConditionHandler(
+        mockContext,
+        mockCheckpoint,
+        createStepId,
+        createDefaultLogger(),
+        undefined,
+        getFakeSerdes,
+      );
+
+      const checkFunc: WaitForConditionCheckFunc<string, DurableLogger> = vi
+        .fn()
+        .mockResolvedValue("done");
+
+      await handler(checkFunc, {
+        waitStrategy: () => ({ shouldContinue: false }),
+        initialState: "initial",
+      });
+
+      expect(checkFunc).toHaveBeenCalledWith("initial", expect.anything());
+    });
+
+    it.each([OperationStatus.STARTED, OperationStatus.READY])(
+      "should restart from initialState when an interrupted %s attempt has no saved result",
+      async (status) => {
+        const hashedStepId = hashId("step-1");
+        const stepData = {
+          Id: hashedStepId,
+          Status: status,
+          StepDetails: { Attempt: 1, Result: undefined },
+        };
+        (mockContext.getStepData as Mock).mockReturnValue(stepData);
+        // A serdes that would map a falsy payload to a saved state, to prove
+        // that a missing Result is not treated as one.
+        fakeSerdes.deserialize.mockImplementation(async (value) =>
+          value ? JSON.parse(value) : "saved-empty-state",
+        );
+
+        const handler = createWaitForConditionHandler(
+          mockContext,
+          mockCheckpoint,
+          createStepId,
+          createDefaultLogger(),
+          undefined,
+          getFakeSerdes,
+        );
+
+        const checkFunc: WaitForConditionCheckFunc<string, DurableLogger> = vi
+          .fn()
+          .mockResolvedValue("done");
+
+        await handler(checkFunc, {
+          waitStrategy: () => ({ shouldContinue: false }),
+          initialState: "initial",
+        });
+
+        expect(checkFunc).toHaveBeenCalledWith("initial", expect.anything());
+      },
+    );
   });
 
   describe("Serdes round-trip consistency", () => {

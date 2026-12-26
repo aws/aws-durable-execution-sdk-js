@@ -48,6 +48,8 @@ export function createTestDurableContext(options?: {
   stepPrefix?: string;
   durableExecutionMode?: DurableExecutionMode;
   existingOperations?: Operation[];
+  /** Hashed IDs of the operations that changed between invocations. */
+  updatedOperationIds?: string[];
   lambdaContext?: Partial<Context>;
   plugin?: Partial<DurableExecution["plugin"]>;
 }): {
@@ -81,8 +83,8 @@ export function createTestDurableContext(options?: {
     getStepData(stepId: string): Operation | undefined {
       return getStepDataUtil(stepData, stepId);
     },
-    isOperationUpdatedBetweenInvocation(): boolean {
-      return false;
+    isOperationUpdatedBetweenInvocation(hashedOperationId: string): boolean {
+      return options?.updatedOperationIds?.includes(hashedOperationId) ?? false;
     },
     requestId: "mock-request-id",
     getRemainingTimeMs: (): number => Infinity,
@@ -114,6 +116,7 @@ export function createTestDurableContext(options?: {
     hasPendingAncestorCompletion: vi.fn().mockReturnValue(false),
     waitForQueueCompletion: vi.fn().mockResolvedValue(undefined),
     markAncestorFinished: vi.fn(),
+    hasFinishedAncestor: vi.fn().mockReturnValue(false),
     // New lifecycle methods (stubs)
     markOperationState: vi.fn(),
     waitForRetryTimer: vi.fn().mockResolvedValue(undefined),

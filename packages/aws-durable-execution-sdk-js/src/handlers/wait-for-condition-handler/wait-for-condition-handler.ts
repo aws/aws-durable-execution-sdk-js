@@ -86,6 +86,20 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
     const serdes =
       config.serdes || (getDefaultSerdes ? getDefaultSerdes() : defaultSerdes);
 
+    // An abandoned operation must stay parked, as a dropped checkpoint does,
+    // so the caller's catch does not run. Check before the retry wait, when
+    // the checkpoint manager may already have deleted the operation, and
+    // after it, when an ancestor finished while the timer ran.
+    const waitForRetryOrPark = async (): Promise<void> => {
+      if (checkpoint.hasFinishedAncestor?.(stepId)) {
+        return new Promise<void>(() => {});
+      }
+      await checkpoint.waitForRetryTimer(stepId);
+      if (checkpoint.hasFinishedAncestor?.(stepId)) {
+        return new Promise<void>(() => {});
+      }
+    };
+
     const phase1Promise = (async (): Promise<T> => {
       let stepData = context.getStepData(stepId);
 
@@ -181,7 +195,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
           },
         );
         return (async (): Promise<T> => {
-          await checkpoint.waitForRetryTimer(stepId);
+          await waitForRetryOrPark();
           stepData = context.getStepData(stepId);
           return await executeCheckLogic();
         })();
@@ -209,18 +223,22 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
           },
         );
 
-        // Get current state
-        const checkpointData =
-          stepData?.Status === OperationStatus.STARTED ||
-          stepData?.Status === OperationStatus.READY
-            ? stepData.StepDetails?.Result
-            : undefined;
+        // Get current state. A previous attempt saved its state when the
+        // attempt count is 1 or more and Result is present. START may clear
+        // Result, so a missing Result cannot be told apart from an undefined
+        // saved state. Fall back to initialState in that case; an empty
+        // string is still a saved state.
+        const hasSavedState =
+          (stepData?.Status === OperationStatus.STARTED ||
+            stepData?.Status === OperationStatus.READY) &&
+          (stepData.StepDetails?.Attempt ?? 0) >= 1 &&
+          stepData.StepDetails?.Result !== undefined;
 
         let currentState: T;
-        if (checkpointData) {
+        if (hasSavedState) {
           currentState = await safeDeserialize(
             serdes,
-            checkpointData,
+            stepData?.StepDetails?.Result,
             stepId,
             name,
             context.terminationManager,
@@ -249,6 +267,14 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
 
         const currentAttempt = (stepData?.StepDetails?.Attempt ?? 0) + 1;
 
+        // The checkpoint manager drops the checkpoints of an operation whose
+        // ancestor context finished, so no end hook can follow a start hook.
+        // Choose after the awaited state deserialization, right before the
+        // START checkpoint: an ancestor can finish during the deserialization,
+        // and then this attempt must not send a start hook either.
+        const hooks: DurableInstrumentationPlugin =
+          checkpoint.hasFinishedAncestor?.(stepId) ? {} : plugin;
+
         // Checkpoint START if not already started
         if (stepData?.Status !== OperationStatus.STARTED) {
           const isRetryAttempt = (stepData?.StepDetails?.Attempt || 0) >= 1;
@@ -263,7 +289,7 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
           });
           const operationInfo = toOperationInfo(stepData);
           backfillOperationInfo(operationInfo, opInfo);
-          await plugin.onOperationStart?.({
+          await hooks.onOperationStart?.({
             ...opInfo,
             status: PluginOperationStatus.STARTED,
             isReplay: isRetryAttempt,
@@ -271,9 +297,10 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
         } else {
           const operationInfo = toOperationInfo(stepData);
           backfillOperationInfo(operationInfo, opInfo);
-          await plugin.onOperationStart?.({ ...operationInfo, isReplay: true });
+          await hooks.onOperationStart?.({ ...operationInfo, isReplay: true });
         }
 
+        const attemptStartTimestamp = new Date();
         try {
           const waitForConditionContext: WaitForConditionContext<Logger> = {
             logger,
@@ -282,19 +309,19 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
 
           const attemptInfo = toAttemptInfo(stepData, currentAttempt);
           backfillOperationInfo(attemptInfo, opInfo);
-          attemptInfo.startTimestamp = new Date();
+          attemptInfo.startTimestamp = attemptStartTimestamp;
           const checkFunc = (): Promise<T> =>
             check(currentState, waitForConditionContext);
 
-          await plugin.onOperationAttemptStart?.(attemptInfo);
+          await hooks.onOperationAttemptStart?.(attemptInfo);
 
-          const wrapOperationAttemptFn = plugin.wrapOperationAttemptFn;
+          const wrapOperationAttemptFn = hooks.wrapOperationAttemptFn;
           const newState: T = (await runWithContext(
             stepId,
             parentId,
             wrapOperationAttemptFn
               ? (): CustomerFnResult =>
-                  wrapOperationAttemptFn.call(plugin, attemptInfo, checkFunc)
+                  wrapOperationAttemptFn.call(hooks, attemptInfo, checkFunc)
               : checkFunc,
             currentAttempt,
             DurableExecutionMode.ExecutionMode,
@@ -342,11 +369,12 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
               },
             );
             backfillOperationInfo(attemptEndInfo, opInfo);
-            await plugin.onOperationAttemptEnd?.({
+            await hooks.onOperationAttemptEnd?.({
               ...attemptEndInfo,
-              startTimestamp: attemptEndInfo.endTimestamp,
+              startTimestamp: attemptStartTimestamp,
+              endTimestamp: attemptEndInfo.endTimestamp ?? new Date(),
             });
-            await plugin.onOperationEnd?.({
+            await hooks.onOperationEnd?.({
               ...attemptEndInfo,
               isReplay: false,
             });
@@ -387,9 +415,10 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
             },
           );
           backfillOperationInfo(attemptEndInfo, opInfo);
-          await plugin.onOperationAttemptEnd?.({
+          await hooks.onOperationAttemptEnd?.({
             ...attemptEndInfo,
-            startTimestamp: attemptEndInfo.endTimestamp,
+            startTimestamp: attemptStartTimestamp,
+            endTimestamp: attemptEndInfo.endTimestamp ?? new Date(),
           });
 
           checkpoint.markOperationState(
@@ -407,9 +436,6 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
                 context.getStepData(stepId)?.StepDetails?.NextAttemptTimestamp,
             },
           );
-
-          await checkpoint.waitForRetryTimer(stepId);
-          return await executeCheckLogic();
         } catch (error) {
           await checkpoint.checkpoint(stepId, {
             Id: stepId,
@@ -434,11 +460,12 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
             },
           );
           backfillOperationInfo(attemptEndInfo, opInfo);
-          await plugin.onOperationAttemptEnd?.({
+          await hooks.onOperationAttemptEnd?.({
             ...attemptEndInfo,
-            startTimestamp: attemptEndInfo.endTimestamp,
+            startTimestamp: attemptStartTimestamp,
+            endTimestamp: attemptEndInfo.endTimestamp ?? new Date(),
           });
-          await plugin.onOperationEnd?.({
+          await hooks.onOperationEnd?.({
             ...attemptEndInfo,
             isReplay: false,
             error: error instanceof Error ? error : new Error(String(error)),
@@ -447,6 +474,13 @@ export const createWaitForConditionHandler = <Logger extends DurableLogger>(
             createErrorObjectFromError(error),
           );
         }
+
+        // Only the continue-polling path reaches here: the other try paths
+        // return and the catch throws. The next attempt runs outside the try,
+        // so a failure in it is not caught by this attempt's catch, which
+        // would send a second FAIL for the same operation.
+        await waitForRetryOrPark();
+        return await executeCheckLogic();
       }
     })();
 

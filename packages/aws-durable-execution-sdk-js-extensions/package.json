@@ -1,7 +1,7 @@
 {
   "name": "@aws/durable-execution-sdk-js-extensions",
   "description": "Custom durable operations for the AWS Durable Execution SDK, such as running a job in an AWS Lambda MicroVM or in Amazon Bedrock AgentCore Runtime",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -61,7 +61,7 @@
     "@aws-sdk/client-lambda": "^3.1164.0",
     "@aws-sdk/client-lambda-microvms": "^3.1164.0",
     "@aws-sdk/client-sagemaker-runtime": "^3.1164.0",
-    "@aws/durable-execution-sdk-js-compute-worker": "0.1.0-alpha.0",
+    "@aws/durable-execution-sdk-js-compute-worker": "0.1.0-alpha.1",
     "@aws/durable-execution-sdk-js-testing": "*",
     "@biomejs/biome": "2.5.15",
     "@typescript/native": "npm:typescript@^7.0.2",
