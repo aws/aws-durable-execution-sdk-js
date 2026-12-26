@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking (experimental).** `microvm`, `microvmSession` and `vm.invoke` in
+  `@aws/durable-execution-sdk-js-extensions` now check the exact duration of `timeout`, and they
+  check `heartbeatTimeout`. These values now throw a `RangeError` before any durable operation:
+  - A `timeout` under 1 second, for example `{ seconds: 0.5 }`. Before, it was rounded up to 1
+    second.
+  - A `heartbeatTimeout` of `microvm` or `vm.invoke` that is under 1 second, `NaN` or infinite.
+
+  An execution in flight that uses such a value fails when it replays on the new code.
+
 ## [3.4.0] - 2026-12-25
 
 ### Changed

@@ -491,8 +491,9 @@ export interface MicrovmSession {
    * characters, `path` or `port` is invalid, `suspendAfter` is not a
    * boolean, or `JSON.stringify` cannot encode `input`.
    * @throws \{RangeError\} When `timeout` or `retryWindow` is out of range,
-   * or the JSON form of `input` has more than {@link MAX_JOB_INPUT_BYTES}
-   * UTF-8 bytes.
+   * `heartbeatTimeout` is set and is not a finite duration of at least 1
+   * second, or the JSON form of `input` has more than
+   * {@link MAX_JOB_INPUT_BYTES} UTF-8 bytes.
    */
   invoke<TOutput = unknown, TInput = unknown>(
     context: DurableContext,
