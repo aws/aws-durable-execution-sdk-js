@@ -15,6 +15,7 @@ import type {
   DepsMap,
   ResultOf,
   SkipReason,
+  TaskExecution,
   TaskHandle,
   TaskStatus,
 } from "./index";
@@ -140,11 +141,19 @@ expectTypeOf<
 declare const result: DagResult<{
   typedFetch: TaskHandle<"fetch", number>;
 }>;
-expectTypeOf(result.tasks.typedFetch.result).toEqualTypeOf<
-  number | undefined
+// `tasks` is keyed by task name, not by the key in the returned record.
+expectTypeOf(result.tasks.fetch.result).toEqualTypeOf<number | undefined>();
+expectTypeOf(result.tasks.fetch.status).toEqualTypeOf<TaskStatus>();
+expectTypeOf(result.tasks.typedFetch).toEqualTypeOf<
+  TaskExecution<unknown> | undefined
 >();
-expectTypeOf(result.tasks.typedFetch.status).toEqualTypeOf<TaskStatus>();
 expectTypeOf(result.tasks.other?.result).toEqualTypeOf<unknown>();
+
+// A handle typed only as `AnyTaskHandle` adds no required entry.
+declare const anyResult: DagResult<{ any: AnyTaskHandle }>;
+expectTypeOf(anyResult.tasks.any).toEqualTypeOf<
+  TaskExecution<unknown> | undefined
+>();
 
 // A separately typed registration callback may return `void` or
 // `Promise<void>`; spec 2.1 allows both forms.

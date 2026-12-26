@@ -207,10 +207,17 @@ export type ResultOf<THandle> =
 export interface DagResult<
   THandles extends Record<string, AnyTaskHandle> = Record<never, never>,
 > {
+  /**
+   * Every task, keyed by task name. A handle returned by `register` adds a
+   * typed entry under its task name, not under its key in the returned record.
+   */
   readonly tasks: {
-    readonly [TName in keyof THandles]: TaskExecution<
-      ResultOf<THandles[TName]>
-    >;
+    readonly [TKey in keyof THandles as THandles[TKey] extends TaskHandle<
+      infer TName,
+      unknown
+    >
+      ? TName
+      : never]: TaskExecution<ResultOf<THandles[TKey]>>;
   } & Readonly<Record<string, TaskExecution<unknown> | undefined>>;
 
   /**
