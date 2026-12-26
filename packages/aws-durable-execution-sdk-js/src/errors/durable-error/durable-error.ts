@@ -347,3 +347,87 @@ export class BatchCompletionError extends DurableOperationError {
     );
   }
 }
+
+/**
+ * A DAG task name is invalid.
+ *
+ * @experimental
+ */
+export class DagInvalidTaskNameError extends DurableOperationError {
+  readonly errorType = "DagInvalidTaskNameError";
+
+  constructor(message?: string, cause?: Error, errorData?: string) {
+    super(message || "Invalid DAG task name", cause, errorData);
+    this.name = "DagInvalidTaskNameError";
+  }
+}
+
+/**
+ * Two tasks in one DAG use the same name.
+ *
+ * @experimental
+ */
+export class DagDuplicateTaskError extends DurableOperationError {
+  readonly errorType = "DagDuplicateTaskError";
+
+  constructor(message?: string, cause?: Error, errorData?: string) {
+    super(message || "Duplicate DAG task name", cause, errorData);
+    this.name = "DagDuplicateTaskError";
+  }
+}
+
+/**
+ * A dependency handle does not belong to this DAG's registration.
+ *
+ * @experimental
+ */
+export class DagForeignDependencyError extends DurableOperationError {
+  readonly errorType = "DagForeignDependencyError";
+
+  constructor(message?: string, cause?: Error, errorData?: string) {
+    super(message || "Foreign DAG dependency", cause, errorData);
+    this.name = "DagForeignDependencyError";
+  }
+}
+
+/**
+ * The task dependencies contain a cycle.
+ *
+ * @experimental
+ */
+export class DagCycleError extends DurableOperationError {
+  readonly errorType = "DagCycleError";
+
+  constructor(message?: string, cause?: Error, errorData?: string) {
+    super(message || "DAG dependency cycle", cause, errorData);
+    this.name = "DagCycleError";
+  }
+}
+
+/**
+ * A task method was called after the DAG registration closed.
+ *
+ * @experimental
+ */
+export class DagRegistrationClosedError extends DurableOperationError {
+  readonly errorType = "DagRegistrationClosedError";
+
+  constructor(message?: string, cause?: Error, errorData?: string) {
+    super(message || "DAG registration is closed", cause, errorData);
+    this.name = "DagRegistrationClosedError";
+  }
+}
+
+/**
+ * The DAG registration passed validation, but execution is not implemented yet.
+ *
+ * @internal
+ */
+export class DagNotImplementedError extends DurableOperationError {
+  readonly errorType = "DagNotImplementedError";
+
+  constructor(message?: string, cause?: Error, errorData?: string) {
+    super(message || "DAG execution is not implemented", cause, errorData);
+    this.name = "DagNotImplementedError";
+  }
+}

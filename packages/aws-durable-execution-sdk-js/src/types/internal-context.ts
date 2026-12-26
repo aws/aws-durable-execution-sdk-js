@@ -139,6 +139,12 @@ export interface InternalDurableContext<
   ): DurablePromise<CreateCallbackResult<TOutput>>;
 
   /**
+   * The logical ID of this context. A child context uses its parent's
+   * operation ID, which is also the prefix of its own operation IDs.
+   */
+  _getStepPrefix(): string | undefined;
+
+  /**
    * `waitForCallback` variant that runs its native wait-for-callback child
    * context under a caller-supplied logical ID.
    */

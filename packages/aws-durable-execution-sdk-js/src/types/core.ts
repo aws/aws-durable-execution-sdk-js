@@ -178,6 +178,15 @@ export enum OperationSubType {
   RUN_IN_CHILD_CONTEXT = "RunInChildContext",
 
   /**
+   * A DAG container (`context.dag`).
+   *
+   * The DAG registration callback runs in this child context.
+   *
+   * @experimental
+   */
+  DAG = "Dag",
+
+  /**
    * A map operation (`context.map`).
    *
    * Represents parallel processing of an array of items with concurrency control
