@@ -1097,5 +1097,7 @@ Every own declaration along a registered factory's prototype chain contributes
 an exclusive group. A derived factory can add its own group but cannot mask a
 bundled view's inherited group. Repeating a group within one factory does not
 count as a second registration, and inherited metadata getters receive the
-concrete factory as their receiver. Validation runs before any `createPlugin`
-call; ordinary unmarked properties are not interpreted as metadata.
+concrete factory as their receiver. Factory validation runs before any
+`createPlugin` call; ordinary unmarked properties are not interpreted as metadata.
+The created plugins are checked again on each invocation, before any hook runs, so
+a wrapper around a factory does not hide the view's group.

@@ -23,6 +23,7 @@ import {
 import {
   DurableInstrumentationPlugin,
   DurableInstrumentationPluginFactory,
+  DURABLE_INSTRUMENTATION_PLUGIN_REGISTRATION,
   PluginInvocationStatus,
 } from "./types/plugin";
 import { TEST_CONSTANTS } from "./testing/test-constants";
@@ -715,5 +716,39 @@ describe("onInvocationEnd reflects the class of a termination", () => {
     expect(endInfo.status).toBe(PluginInvocationStatus.PENDING);
     expect(endInfo.executionError).toBe(error);
     expect(endInfo.executionResult).toBeUndefined();
+  });
+});
+
+describe("exclusive groups behind factory wrappers", () => {
+  it("fails the invocation before any hook or the handler runs", async () => {
+    const hook = vi.fn();
+    const view = (name: string): DurableInstrumentationPluginFactory => ({
+      createPlugin: () => ({
+        onInvocationStart: hook,
+        onInvocationEnd: hook,
+        [DURABLE_INSTRUMENTATION_PLUGIN_REGISTRATION]: {
+          name,
+          exclusiveGroup: "view",
+        },
+      }),
+    });
+    const body = vi.fn().mockResolvedValue({});
+    const handler = withDurableExecution(body, {
+      plugins: [view("FirstView"), view("SecondView")],
+    });
+
+    const result = await handler(mockEvent, mockContext);
+
+    expect(result).toEqual({
+      Status: InvocationStatus.FAILED,
+      Error: expect.objectContaining({
+        ErrorType: "PluginLoadError",
+        ErrorMessage: expect.stringContaining(
+          "Plugins 'FirstView' and 'SecondView' are mutually exclusive",
+        ),
+      }),
+    });
+    expect(body).not.toHaveBeenCalled();
+    expect(hook).not.toHaveBeenCalled();
   });
 });

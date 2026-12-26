@@ -457,7 +457,11 @@ export const DURABLE_INSTRUMENTATION_PLUGIN_REGISTRATION = Symbol.for(
   "aws.lambda.durable.instrumentation.plugin-registration",
 );
 
-/** Optional registration protocol, separate from the hook interface. */
+/**
+ * Optional registration protocol, separate from the hook interface. An
+ * `exclusiveGroup` declared on a created plugin is checked on every invocation,
+ * so it also holds when the factory is wrapped.
+ */
 export interface RegisteredDurableInstrumentationPlugin
   extends DurableInstrumentationPlugin {
   readonly [DURABLE_INSTRUMENTATION_PLUGIN_REGISTRATION]: {

@@ -9,6 +9,7 @@ import {
 import {
   DURABLE_INSTRUMENTATION_PLUGIN_REGISTRATION,
   InvocationStatus,
+  type DurableInstrumentationPluginFactory,
   type InvocationInfo,
 } from "@aws/durable-execution-sdk-js";
 import type * as PluginLoader from "../../../aws-durable-execution-sdk-js/dist-types/utils/plugin/plugin-loader";
@@ -93,6 +94,54 @@ describe("bundled OTel view registration", () => {
         expect(exporter.getFinishedSpans()).toHaveLength(0);
         expect(providers).toHaveLength(0);
         expect(context.active()).toBe(ROOT_CONTEXT);
+      }
+    },
+  );
+  it.each(
+    [false, true].flatMap((reverse) =>
+      [
+        [1, 0],
+        [0, 1],
+        [1, 1],
+        [2, 2],
+      ].map((depths) => ({ reverse, depths })),
+    ),
+  )(
+    "rejects views behind forwarding factories: %j",
+    async ({ reverse, depths }) => {
+      const factories = [
+        make(createExecutionOtelPluginFactory),
+        make(createInvocationOtelPluginFactory),
+      ].map((factory, i) => {
+        let wrapped: DurableInstrumentationPluginFactory = factory;
+        for (let depth = 0; depth < depths[i]; depth++) {
+          const delegate = wrapped;
+          wrapped = { createPlugin: (next) => delegate.createPlugin(next) };
+        }
+        return wrapped;
+      });
+      if (reverse) factories.reverse();
+
+      // Explicit, environment-selected and mixed configuration.
+      for (const explicitCount of [0, 1, 2]) {
+        const plugins = await loadConfiguredPlugins(
+          factories.slice(0, explicitCount),
+          {
+            environment: {
+              DURABLE_EXECUTION_PLUGINS: ["view-0", "view-1"]
+                .slice(explicitCount)
+                .join(","),
+            },
+            importModule: async (specifier) => ({
+              durableExecutionPluginProvider:
+                factories[Number(specifier.slice(-1))],
+            }),
+          },
+        );
+        expect(() => createInvocationPluginRunner(plugins, info)).toThrow(
+          /(ExecutionOtelPlugin.*InvocationOtelPlugin|InvocationOtelPlugin.*ExecutionOtelPlugin).*Configure only one/,
+        );
+        expect(exporter.getFinishedSpans()).toHaveLength(0);
       }
     },
   );

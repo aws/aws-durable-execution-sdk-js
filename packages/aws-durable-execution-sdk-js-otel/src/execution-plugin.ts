@@ -64,6 +64,10 @@ import type {
 import { PLUGIN_REGISTRATION } from "./plugin-registration";
 
 const PLUGIN_NAME = "ExecutionOtelPlugin";
+const REGISTRATION = {
+  name: PLUGIN_NAME,
+  exclusiveGroup: "durable-opentelemetry-view",
+} as const;
 
 /**
  * OpenTelemetry instrumentation plugin for one durable execution invocation.
@@ -86,6 +90,11 @@ const PLUGIN_NAME = "ExecutionOtelPlugin";
  * (issue #831).
  */
 export class ExecutionOtelPlugin implements DurableInstrumentationPlugin {
+  /** On the plugin too, so a wrapper around the factory cannot hide it. */
+  get [PLUGIN_REGISTRATION](): typeof REGISTRATION {
+    return REGISTRATION;
+  }
+
   /** The execution this instance instruments, taken from the factory's info. */
   private readonly executionArn: string;
   /**
@@ -1113,10 +1122,7 @@ export function createExecutionOtelPluginFactory(config?: OtelPluginConfig): {
       (environment, info) => new ExecutionOtelPlugin(environment, info),
     ),
     {
-      [PLUGIN_REGISTRATION]: {
-        name: PLUGIN_NAME,
-        exclusiveGroup: "durable-opentelemetry-view",
-      } as const,
+      [PLUGIN_REGISTRATION]: REGISTRATION,
     },
   );
 }
