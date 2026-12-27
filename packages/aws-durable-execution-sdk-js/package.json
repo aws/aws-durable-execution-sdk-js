@@ -44,6 +44,7 @@
     "build:types": "rimraf dist-types tsconfig.build.tsbuildinfo && tsc -p tsconfig.build.json --emitDeclarationOnly --declaration --outDir dist-types",
     "test": "npm run typecheck && vitest run --coverage",
     "typecheck": "tsc --noEmit",
+    "typecheck:dist-types": "tsc -p tsconfig.dist-types.json",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "test:all": "vitest run",

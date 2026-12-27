@@ -138,55 +138,33 @@ expectTypeOf<
   "completionConfig" extends keyof DagConfig ? true : false
 >().toEqualTypeOf<false>();
 
+// Every `tasks` entry is optional with an `unknown` result, whatever the
+// returned handles and their names are.
 declare const result: DagResult<{
   typedFetch: TaskHandle<"fetch", number>;
-}>;
-// `tasks` is keyed by task name, not by the key in the returned record.
-expectTypeOf(result.tasks.fetch.result).toEqualTypeOf<number | undefined>();
-expectTypeOf(result.tasks.fetch.status).toEqualTypeOf<TaskStatus>();
-expectTypeOf(result.tasks.typedFetch).toEqualTypeOf<
-  TaskExecution<unknown> | undefined
->();
-expectTypeOf(result.tasks.other?.result).toEqualTypeOf<unknown>();
-
-// A name that is not one fixed string adds no typed entry, so other names stay
-// optional and `unknown`.
-declare const builtResult: DagResult<{
   charge: TaskHandle<`charge_${string}`, number>;
-  notify: TaskHandle<"notify", string>;
-}>;
-expectTypeOf(builtResult.tasks.notify.result).toEqualTypeOf<
-  string | undefined
->();
-expectTypeOf(builtResult.tasks.charge_1).toEqualTypeOf<
-  TaskExecution<unknown> | undefined
->();
-expectTypeOf(builtResult.tasks.chrage).toEqualTypeOf<
-  TaskExecution<unknown> | undefined
->();
-declare const stringResult: DagResult<{
-  any: TaskHandle<string, number>;
-  notify: TaskHandle<"notify", string>;
-}>;
-expectTypeOf(stringResult.tasks.notify.result).toEqualTypeOf<
-  string | undefined
->();
-expectTypeOf(stringResult.tasks.other).toEqualTypeOf<
-  TaskExecution<unknown> | undefined
->();
-declare const unionResult: DagResult<{
   pick: TaskHandle<"fast" | "slow", number>;
+  method: TaskHandle<"toString", number>;
 }>;
-expectTypeOf(unionResult.tasks.fast).toEqualTypeOf<
+expectTypeOf(result.tasks.fetch).toEqualTypeOf<
   TaskExecution<unknown> | undefined
 >();
-expectTypeOf(unionResult.tasks.slow).toEqualTypeOf<
-  TaskExecution<unknown> | undefined
+expectTypeOf(result.tasks.fetch?.status).toEqualTypeOf<
+  TaskStatus | undefined
 >();
+expectTypeOf(result.tasks.charge_1?.result).toEqualTypeOf<unknown>();
+expectTypeOf(result.tasks.fast?.result).toEqualTypeOf<unknown>();
+// A name that is also an `Object` method is read with brackets.
+expectTypeOf(result.tasks["toString"]?.result).toEqualTypeOf<unknown>();
 
-// A handle typed only as `AnyTaskHandle` adds no required entry.
-declare const anyResult: DagResult<{ any: AnyTaskHandle }>;
-expectTypeOf(anyResult.tasks.any).toEqualTypeOf<
+// A helper generic in the task name also gets an optional entry.
+function taskOf<TName extends string, TResult>(
+  r: DagResult<{ t: TaskHandle<TName, TResult> }>,
+  name: TName,
+) {
+  return r.tasks[name];
+}
+expectTypeOf(taskOf(result as never, "chrage")).toEqualTypeOf<
   TaskExecution<unknown> | undefined
 >();
 

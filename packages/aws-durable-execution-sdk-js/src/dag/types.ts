@@ -32,10 +32,16 @@ export interface TaskHandle<TName extends string, TResult>
    */
   after(...deps: readonly AnyTaskHandle[]): this;
 
-  /** @internal Phantom field that keeps the task name in the type. */
+  /**
+   * Type-only field that keeps the task name in the type. It has no value at
+   * run time. It is not marked internal, so the built declarations keep it.
+   */
   readonly __dagTaskName: TName;
 
-  /** @internal Phantom field that keeps the task result in the type. */
+  /**
+   * Type-only field that keeps the task result in the type. It has no value at
+   * run time. It is not marked internal, so the built declarations keep it.
+   */
   readonly __dagTaskResult: TResult;
 }
 
@@ -199,26 +205,11 @@ export type ResultOf<THandle> =
       ? unknown
       : never;
 
-/** `true` when `T` is a union of more than one member. */
-type IsUnion<T, TAll = T> = T extends unknown
-  ? [TAll] extends [T]
-    ? false
-    : true
-  : never;
-
-/**
- * `TName` when it is one fixed string, otherwise `never`. `string`, a pattern
- * such as `` `charge_${string}` ``, and a union are not fixed.
- */
-type FixedName<TName extends string> =
-  Record<never, never> extends Record<TName, unknown>
-    ? never
-    : true extends IsUnion<TName>
-      ? never
-      : TName;
-
 /**
  * The result of a DAG.
+ *
+ * `THandles` records the handles that `register` returned. It does not type
+ * the `tasks` entries.
  *
  * @experimental
  */
@@ -226,19 +217,12 @@ export interface DagResult<
   THandles extends Record<string, AnyTaskHandle> = Record<never, never>,
 > {
   /**
-   * Every task, keyed by task name. A handle returned by `register` adds a
-   * typed entry under its task name, not under its key in the returned record.
-   * It adds the entry only when the name is one fixed string. A name built at
-   * run time, such as `` `charge_${id}` ``, uses the optional `unknown` entry.
+   * Every task, keyed by task name. Each entry can be `undefined` and has an
+   * `unknown` result. To use a typed result, return it from a task or from
+   * the DAG instead. Read a task named like an `Object` method, such as
+   * `toString`, with brackets: `tasks["toString"]`.
    */
-  readonly tasks: {
-    readonly [TKey in keyof THandles as THandles[TKey] extends TaskHandle<
-      infer TName,
-      unknown
-    >
-      ? FixedName<TName>
-      : never]: TaskExecution<ResultOf<THandles[TKey]>>;
-  } & Readonly<Record<string, TaskExecution<unknown> | undefined>>;
+  readonly tasks: Readonly<Record<string, TaskExecution<unknown> | undefined>>;
 
   /**
    * Returns every task that succeeded.
