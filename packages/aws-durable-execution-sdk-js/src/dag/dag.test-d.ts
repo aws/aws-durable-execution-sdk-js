@@ -149,6 +149,41 @@ expectTypeOf(result.tasks.typedFetch).toEqualTypeOf<
 >();
 expectTypeOf(result.tasks.other?.result).toEqualTypeOf<unknown>();
 
+// A name that is not one fixed string adds no typed entry, so other names stay
+// optional and `unknown`.
+declare const builtResult: DagResult<{
+  charge: TaskHandle<`charge_${string}`, number>;
+  notify: TaskHandle<"notify", string>;
+}>;
+expectTypeOf(builtResult.tasks.notify.result).toEqualTypeOf<
+  string | undefined
+>();
+expectTypeOf(builtResult.tasks.charge_1).toEqualTypeOf<
+  TaskExecution<unknown> | undefined
+>();
+expectTypeOf(builtResult.tasks.chrage).toEqualTypeOf<
+  TaskExecution<unknown> | undefined
+>();
+declare const stringResult: DagResult<{
+  any: TaskHandle<string, number>;
+  notify: TaskHandle<"notify", string>;
+}>;
+expectTypeOf(stringResult.tasks.notify.result).toEqualTypeOf<
+  string | undefined
+>();
+expectTypeOf(stringResult.tasks.other).toEqualTypeOf<
+  TaskExecution<unknown> | undefined
+>();
+declare const unionResult: DagResult<{
+  pick: TaskHandle<"fast" | "slow", number>;
+}>;
+expectTypeOf(unionResult.tasks.fast).toEqualTypeOf<
+  TaskExecution<unknown> | undefined
+>();
+expectTypeOf(unionResult.tasks.slow).toEqualTypeOf<
+  TaskExecution<unknown> | undefined
+>();
+
 // A handle typed only as `AnyTaskHandle` adds no required entry.
 declare const anyResult: DagResult<{ any: AnyTaskHandle }>;
 expectTypeOf(anyResult.tasks.any).toEqualTypeOf<

@@ -199,6 +199,24 @@ export type ResultOf<THandle> =
       ? unknown
       : never;
 
+/** `true` when `T` is a union of more than one member. */
+type IsUnion<T, TAll = T> = T extends unknown
+  ? [TAll] extends [T]
+    ? false
+    : true
+  : never;
+
+/**
+ * `TName` when it is one fixed string, otherwise `never`. `string`, a pattern
+ * such as `` `charge_${string}` ``, and a union are not fixed.
+ */
+type FixedName<TName extends string> =
+  Record<never, never> extends Record<TName, unknown>
+    ? never
+    : true extends IsUnion<TName>
+      ? never
+      : TName;
+
 /**
  * The result of a DAG.
  *
@@ -210,13 +228,15 @@ export interface DagResult<
   /**
    * Every task, keyed by task name. A handle returned by `register` adds a
    * typed entry under its task name, not under its key in the returned record.
+   * It adds the entry only when the name is one fixed string. A name built at
+   * run time, such as `` `charge_${id}` ``, uses the optional `unknown` entry.
    */
   readonly tasks: {
     readonly [TKey in keyof THandles as THandles[TKey] extends TaskHandle<
       infer TName,
       unknown
     >
-      ? TName
+      ? FixedName<TName>
       : never]: TaskExecution<ResultOf<THandles[TKey]>>;
   } & Readonly<Record<string, TaskExecution<unknown> | undefined>>;
 
