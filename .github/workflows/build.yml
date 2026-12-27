@@ -76,6 +76,8 @@ jobs:
         uses: ./.github/actions/npm-ci
       - name: Build project
         run: npm run build
+      - name: Typecheck the built DAG declarations
+        run: npm run typecheck:dist-types -w packages/aws-durable-execution-sdk-js
       - name: Upload build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
