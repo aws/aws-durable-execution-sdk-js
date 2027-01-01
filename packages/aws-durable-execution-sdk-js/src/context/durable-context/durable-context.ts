@@ -46,8 +46,11 @@ import { createMapHandler } from "../../handlers/map-handler/map-handler";
 import { createParallelHandler } from "../../handlers/parallel-handler/parallel-handler";
 import { createPromiseHandler } from "../../handlers/promise-handler/promise-handler";
 import { createConcurrentExecutionHandler } from "../../handlers/concurrent-execution-handler/concurrent-execution-handler";
-import { OperationStatus } from "../../types/wire";
-import type { Operation } from "../../types/wire";
+import {
+  type Operation,
+  OperationStatus,
+  OperationType,
+} from "../../types/wire";
 import { ModeManagement } from "./mode-management/mode-management";
 import {
   getActiveContext,
@@ -82,19 +85,13 @@ export interface DurableExecution {
     | undefined;
 }
 
-/**
- * Whether replay can stay on past this operation's creation.
- *
- * Replay stays on only for a SUCCEEDED or FAILED record that is not listed
- * in UpdatedOperationIds. A listed record finished between invocations, so
- * the earlier invocation stopped somewhere after its creation, possibly
- * before lines it never wrote. Replay ends at its creation. Lines between
- * creation and the await may repeat; none is lost.
- */
-const keepsReplay = (stepData: Operation, isUpdated: boolean): boolean =>
-  !isUpdated &&
-  (stepData.Status === OperationStatus.SUCCEEDED ||
-    stepData.Status === OperationStatus.FAILED);
+// A timed-out callback still has an ID. Replaying createCallback returns it,
+// and only awaiting the callback's result throws the timeout.
+const hasReplayResult = (stepData: Operation): boolean =>
+  stepData.Status === OperationStatus.SUCCEEDED ||
+  stepData.Status === OperationStatus.FAILED ||
+  (stepData.Type === OperationType.CALLBACK &&
+    stepData.Status === OperationStatus.TIMED_OUT);
 
 export const DURABLE_CONTEXT_BRAND = Symbol.for(
   "@aws/durable-execution-sdk-js/durable-context",
@@ -443,8 +440,11 @@ export class DurableContextImpl<Logger extends DurableLogger>
       this._executionContext.isOperationUpdatedBetweenInvocation(
         hashId(pendingStepId),
       );
-    const wasNotFinished = !!stepData && !keepsReplay(stepData, isUpdated);
-    return wasInReplayMode && wasNotFinished;
+    // An updated operation finished between invocations. End replay at its
+    // creation so we don't suppress new lines between creation and the await.
+    return (
+      wasInReplayMode && !!stepData && (isUpdated || !hasReplayResult(stepData))
+    );
   }
 
   private checkForNonResolvingPromise(
@@ -463,11 +463,7 @@ export class DurableContextImpl<Logger extends DurableLogger>
       // explicit-ID call.
       const pendingStepId = explicitId ?? this.peekStepId();
       const pendingStepData = this._executionContext.getStepData(pendingStepId);
-      if (
-        pendingStepData &&
-        pendingStepData.Status !== OperationStatus.SUCCEEDED &&
-        pendingStepData.Status !== OperationStatus.FAILED
-      ) {
+      if (pendingStepData && !hasReplayResult(pendingStepData)) {
         return new Promise<never>(() => {}); // Non-resolving promise
       }
     }
