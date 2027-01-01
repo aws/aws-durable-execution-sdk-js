@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, type Mock } from "vitest";
+import { CallbackTimeoutError } from "../../errors/durable-error/durable-error";
 import { createTestDurableContext } from "../../testing/create-test-durable-context";
 import { DurableExecutionMode, NestingType } from "../../types";
 import { OperationStatus, OperationType } from "../../types/wire";
@@ -99,59 +100,77 @@ describe("parking in a succeeded context that replays its children", () => {
     );
   });
 
-  it("parks a timed-out callback", async () => {
+  it("replays the winning wait when a callback timed out after the child finished", async () => {
     const { context } = createTestDurableContext({
-      durableExecutionMode: DurableExecutionMode.ReplaySucceededContext,
+      durableExecutionMode: DurableExecutionMode.ReplayMode,
       existingOperations: [
-        {
-          Id: hashId("1"),
-          Type: OperationType.CALLBACK,
+        op("1", OperationType.CONTEXT, OperationStatus.SUCCEEDED, {
+          SubType: "RunInChildContext",
+          Name: "approval",
+          ContextDetails: { ReplayChildren: true },
+        }),
+        op("1-1", OperationType.CALLBACK, OperationStatus.TIMED_OUT, {
           SubType: "Callback",
           Name: "approve",
-          StartTimestamp: new Date(),
-          Status: OperationStatus.TIMED_OUT,
-          CallbackDetails: {
-            CallbackId: "cb-1",
-            Error: { ErrorType: "Timeout", ErrorMessage: "timed out" },
+          CallbackDetails: { CallbackId: "cb-1" },
+        }),
+        op("1-2", OperationType.WAIT, OperationStatus.SUCCEEDED, {
+          SubType: "Wait",
+          Name: "deadline",
+        }),
+        op("1-3", OperationType.CONTEXT, OperationStatus.SUCCEEDED, {
+          SubType: "RunInChildContext",
+          Name: "race",
+          ContextDetails: {
+            Result: '{"__durablePromiseCombinatorWinnerIndex":1}',
           },
-        },
+        }),
       ] as never,
+      updatedOperationIds: [hashId("1-1")],
     });
 
-    const outcome = settleOrPending(
-      (async (): Promise<void> => {
-        const [promise] = await context.createCallback<string>("approve");
-        await promise;
-      })(),
-    );
-
-    expect(await outcome).toBe("pending");
-  });
-
-  it("parks a stopped invoke", async () => {
-    const { context } = createTestDurableContext({
-      durableExecutionMode: DurableExecutionMode.ReplaySucceededContext,
-      existingOperations: [
-        {
-          Id: hashId("1"),
-          Type: OperationType.CHAINED_INVOKE,
-          SubType: "ChainedInvoke",
-          Name: "call",
-          StartTimestamp: new Date(),
-          Status: OperationStatus.STOPPED,
-          ChainedInvokeDetails: {
-            Error: { ErrorType: "Stopped", ErrorMessage: "stopped" },
-          },
-        },
-      ] as never,
+    const result = context.runInChildContext("approval", async (child) => {
+      const [approval] = await child.createCallback<string>("approve", {
+        timeout: { hours: 24 },
+      });
+      const deadline = child.wait("deadline", { hours: 1 });
+      const winner = await child.promise.race<unknown>("race", [
+        approval,
+        deadline,
+      ]);
+      return winner === undefined ? "escalated" : "approved";
     });
 
-    const outcome = settleOrPending(
-      Promise.resolve(context.invoke("call", "target-fn", {})),
-    );
-
-    expect(await outcome).toBe("pending");
+    await expect(result).resolves.toBe("escalated");
   });
+
+  it.each([OperationStatus.STOPPED, OperationStatus.TIMED_OUT])(
+    "parks a %s invoke",
+    async (status) => {
+      const { context } = createTestDurableContext({
+        durableExecutionMode: DurableExecutionMode.ReplaySucceededContext,
+        existingOperations: [
+          {
+            Id: hashId("1"),
+            Type: OperationType.CHAINED_INVOKE,
+            SubType: "ChainedInvoke",
+            Name: "call",
+            StartTimestamp: new Date(),
+            Status: status,
+            ChainedInvokeDetails: {
+              Error: { ErrorType: status, ErrorMessage: status },
+            },
+          },
+        ] as never,
+      });
+
+      const outcome = settleOrPending(
+        Promise.resolve(context.invoke("call", "target-fn", {})),
+      );
+
+      expect(await outcome).toBe("pending");
+    },
+  );
 
   it.each([OperationStatus.STOPPED, OperationStatus.CANCELLED])(
     "parks a %s callback",
@@ -184,7 +203,7 @@ describe("parking in a succeeded context that replays its children", () => {
 });
 
 describe("root logs on replay", () => {
-  it("writes every line after a caught callback timeout", async () => {
+  it("suppresses logs after a caught callback timeout until the updated wait", async () => {
     const lines = await replayRoot(
       [
         op("1", OperationType.CALLBACK, OperationStatus.TIMED_OUT, {
@@ -201,7 +220,8 @@ describe("root logs on replay", () => {
         context.logger.info("L0 before callback");
         try {
           await promise;
-        } catch {
+        } catch (error) {
+          expect(error).toBeInstanceOf(CallbackTimeoutError);
           context.logger.info("L1 caught");
         }
         context.logger.info("L2 after callback");
@@ -211,14 +231,7 @@ describe("root logs on replay", () => {
       ["2"],
     );
 
-    // TIMED_OUT is not SUCCEEDED or FAILED, so the creation check ends
-    // replay at the callback. Every line after it is written again.
-    expect(lines).toEqual([
-      "L0 before callback",
-      "L1 caught",
-      "L2 after callback",
-      "L3 after w1",
-    ]);
+    expect(lines).toEqual(["L3 after w1"]);
   });
 
   it("ends replay at an early pending callback, as on main", async () => {
