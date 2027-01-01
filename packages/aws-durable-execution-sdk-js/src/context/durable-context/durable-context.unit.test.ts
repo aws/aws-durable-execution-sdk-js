@@ -11,7 +11,7 @@ import { createDurableContext } from "./durable-context";
 import { DurableExecutionMode, Duration, StepSemantics } from "../../types";
 import { DurablePromise } from "../../types/durable-promise";
 import { Context } from "aws-lambda";
-import { OperationStatus } from "../../types/wire";
+import { OperationStatus, OperationType } from "../../types/wire";
 import { createMockExecutionContext } from "../../testing/mock-context";
 import { createDefaultLogger } from "../../utils/logger/default-logger";
 import { DurableLogger } from "../../types/durable-logger";
@@ -366,6 +366,33 @@ describe("DurableContext", () => {
 
       expect(executionContext.getStepData).toHaveBeenCalled();
     });
+
+    it.each([
+      [OperationStatus.TIMED_OUT, 1],
+      [OperationStatus.STARTED, 0],
+    ] as const)(
+      "replays a callback only when finished (%s)",
+      (status, calls) => {
+        const executionContext = createMockExecutionContext({
+          getStepData: vi.fn().mockReturnValue({
+            Id: "1",
+            Type: OperationType.CALLBACK,
+            Status: status,
+          }),
+        });
+        const context = createDurableContext(
+          executionContext,
+          mockContext,
+          DurableExecutionMode.ReplaySucceededContext,
+          mockLogger,
+          undefined,
+          mockDurableExecution,
+        );
+
+        void context.createCallback("approve");
+        expect(mod_callback.createCallback).toHaveBeenCalledTimes(calls);
+      },
+    );
 
     it("should return non-resolving promise in ReplaySucceededContext for unfinished steps", () => {
       const executionContext = createMockExecutionContext({
