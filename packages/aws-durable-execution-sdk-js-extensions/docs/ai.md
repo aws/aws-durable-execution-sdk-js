@@ -53,7 +53,7 @@ The first argument is the context that the call runs in. Inside a child context 
 | `endpoint` | `STRANDS_DECIDER_ENDPOINT` when neither `endpoint` nor `transport` is set | Full URL of the model's `POST /v1/systemone` route. It must be an absolute `http:` or `https:` URL without a user name or password. |
 | `headers` | None | Extra HTTP headers for `endpoint`, such as authorization. They are not used with `transport`. |
 | `model` | `strands-decider-latest` | Value of the request's `model` field. |
-| `transport` | None | Function that sends one request. It replaces `endpoint` and `headers`. Use an AWS transport or your own function. |
+| `transport` | None | Function that sends one request. It replaces `endpoint` and `headers`. Use an AWS transport, `fallbackTransport`, or your own function. |
 | `threshold` | `0.5` | Probability at or above which `check` and `label` answer yes. |
 | `retryStrategy` | The core SDK's step default | Retry strategy for every operation from this factory. |
 
@@ -83,6 +83,8 @@ const transport: DeciderTransport = async (request, { abortSignal }) => {
 
 const decide = decider({ transport });
 ```
+
+Use `fallbackTransport({ primary, fallback, minScore })` as the `transport` to try a local decision model first and an external one only when the local answer's top option score is below `minScore`. See [`fallbackTransport()`](#fallbacktransport).
 
 ### `LlmConfig`
 
@@ -132,6 +134,7 @@ Every operation takes `AiCallOptions` as its last argument:
 ### Examples
 
 - [A decider custom transport](../../aws-durable-execution-sdk-js-examples/src/examples/ai/decider-custom-transport/decider-custom-transport.ts) runs without a model server.
+- [A decider fallback transport](../../aws-durable-execution-sdk-js-examples/src/examples/ai/decider-fallback-transport/decider-fallback-transport.ts) tries a local transport first and an external one when the top option score is low.
 - [An LLM custom transport](../../aws-durable-execution-sdk-js-examples/src/examples/ai/llm-custom-transport/llm-custom-transport.ts) runs `ask` without Bedrock.
 - [Live tests](../src/ai/__tests__/live.test.ts) run against a real decision model server and Bedrock when `AI_LIVE=1`.
 
@@ -148,6 +151,7 @@ A decision model is not a large language model. It does not write text. It picks
 | AWS Lambda function | `transport: lambdaTransport({ functionName })` | AWS SDK `Invoke`, with the request as the event | `@aws-sdk/client-lambda`, and `lambda:InvokeFunction` on the function |
 | [Amazon Bedrock AgentCore Runtime](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/) | `transport: agentCoreTransport({ runtimeArn })` | AWS SDK `InvokeAgentRuntime` | `@aws-sdk/client-bedrock-agentcore`, and `bedrock-agentcore:InvokeAgentRuntime` on the runtime |
 | In the same process | `transport: inlineTransport({ modelDir })` | `onnxruntime-node` and `tokenizers` read a local model folder | `onnxruntime-node`, `tokenizers`; no AWS permission |
+| Local first, external when uncertain | `transport: fallbackTransport({ primary, fallback, minScore })` | `primary`, then `fallback` when the primary reply's top option score is below `minScore` | The permissions of both transports |
 | Anything else | `transport` | Your own function | Nothing |
 
 The [Strands Decider repository](https://github.com/strands-labs/strands-decider/tree/main/deploy) has CDK stacks that deploy the model to SageMaker and to Lambda.
@@ -192,6 +196,57 @@ const decideInline = decider({
 - `decider()` throws a `TypeError` when the endpoint is not an absolute `http:` or `https:` URL.
 - An endpoint with a user name or password is refused: pass credentials in `headers`. Redirects are not followed, so your headers never reach another server. Errors name the endpoint without its query, because errors are checkpointed.
 - `check` and `label` answer yes when the model's probability of yes is at least `threshold`, 0.5 by default.
+
+### `fallbackTransport()`
+
+`fallbackTransport({ primary, fallback, minScore })` returns a transport for `decider()`. It calls `primary` first. If the primary reply's top option score is below `minScore`, it sends the same request to `fallback` and returns that reply. The decider signature and its one step do not change. A replay returns the step's saved answer and calls neither transport.
+
+```typescript
+import {
+  decider,
+  fallbackTransport,
+  inlineTransport,
+  sageMakerTransport,
+} from "@aws/durable-execution-sdk-js-extensions/ai";
+
+const decide = decider({
+  transport: fallbackTransport({
+    primary: inlineTransport({ modelDir: "./strands-decider" }),
+    fallback: sageMakerTransport({
+      endpointName: "strands-decider-2b-qwen3-5-v1-2610",
+    }),
+    minScore: 0.8,
+  }),
+});
+```
+
+The top option score comes from the primary reply:
+
+| Answer | Top option score |
+|---|---|
+| `noul` (`check`, and each `label` answer) | `max(noul, 1 - noul)` |
+| `choice` (`classify`) | The largest value in `probabilities` |
+| `score` (`score`) | The largest value in `probabilities` |
+
+A `label` call has one answer per label. Its top option score is the smallest score across those answers, so one uncertain label calls the fallback. Every answer that the request asks for must be present. A `probabilities` object must be non-empty and contain only finite numbers. A missing answer, a missing `noul`, or an empty or invalid `probabilities` object means no score. The transport returns the primary reply unchanged, and the decider applies its normal reply checks. The transport does not compare probability keys with the request's options, so a non-empty subset still gives a score. Extra keys are included in the maximum.
+
+The wrapper validates the answer's own fields with the decider's rules before it reads `probabilities`. A `noul` must be a finite number within 0.01 of 0 to 1, as the decider allows. A `choice` must be a string that matches one of the requested options after trimming and ignoring case. A `score` must be a finite number within 0.01 of the scale's range. An answer that fails one of these checks means no score. The wrapper returns the primary reply unchanged, so the decider reports its normal reply error. A malformed primary reply therefore never starts a fallback call.
+
+A score equal to `minScore` keeps the primary reply. `minScore` is required, has no default, and is documented as a number from 0 to 1. The transport does not check its range.
+
+`minScore` compares option scores, not the separate `confidence` field that a decision model can return for `choice` and `score` answers. For `noul`, `probabilities` is absent, so the top option score uses `noul` directly.
+
+The fallback receives the same request object as the primary, including its `model`. The wrapper forwards the step's `abortSignal` to both calls. The fallback reply is returned as it is, whatever its score. The wrapper adds no retry. A completed step returns its saved answer on replay, so neither transport runs again. A retry repeats the step attempt, so it can call both transports again.
+
+| Case | Wrapper behavior | Caller-visible result |
+|---|---|---|
+| Primary throws | Do not call fallback; rethrow | Existing step retry, then the primary error |
+| Primary has no valid score | Return the primary reply unchanged | `decider()` parses it normally; it may return an answer or raise its normal reply error |
+| Primary score below `minScore` | Call fallback once with the same request | Parse the fallback reply with the same operation and `threshold` |
+| Fallback throws | Rethrow | Existing step retry, then the fallback error |
+| Fallback reply has an invalid shape | Return it to `decider()` | The normal reply error; no second fallback |
+| Fallback reply is valid but low confidence | Return it | Use the fallback answer |
+| Step retries after either call fails | Repeat the attempt under the strategy | No extra wrapper retry logic |
 
 ### `inlineTransport()`
 
@@ -298,7 +353,7 @@ The operations do not check their arguments. The model, the transport, or the st
 
 ## What a call does
 
-1. One step sends one request. The step is named `decider.<operation>` or `llm.ask`. Pass `{ name }` in the last argument to rename it. Renaming an existing call breaks executions in flight.
+1. One step sends one request. With `fallbackTransport`, the primary request and an optional fallback request share that one step. The step is named `decider.<operation>` or `llm.ask`. Pass `{ name }` in the last argument to rename it. Renaming an existing call breaks executions in flight.
 2. The step has a subtype from `AiOperationSubType`: `DeciderCheck`, `DeciderClassify`, `DeciderLabel`, `DeciderScore`, or `LlmAsk`.
 3. The step result is the answer. The input is not checkpointed.
 
@@ -327,5 +382,5 @@ With the default `bedrockTransport()`, `ask` needs `bedrock:InvokeModel` on the 
 
 ## Testing
 
-For `decider()`, pass a fake `transport`, or a fake `client` to an AWS transport. `inlineTransport` needs `onnxruntime-node` and `tokenizers`; its tests use a tiny random-weight pointer model and a synthetic tokenizer in `src/ai/__tests__/fixtures/inline-decider`, and check the fixture against `SHA256SUMS`. For `llm()`, pass a fake `transport`, or a fake `client` to `bedrockTransport()`. `LocalDurableTestRunner` then runs a handler without AWS credentials or a model server. The [decider custom transport example](../../aws-durable-execution-sdk-js-examples/src/examples/ai/decider-custom-transport/decider-custom-transport.ts) shows a transport that answers without a model, and the [llm custom transport example](../../aws-durable-execution-sdk-js-examples/src/examples/ai/llm-custom-transport/llm-custom-transport.ts) does the same for `ask`. `src/ai/__tests__/live.test.ts` runs the operations against a real decision model server and Bedrock when `AI_LIVE=1`. `e2e/run-ai-e2e.mjs deploy` deploys a durable function that runs `ask` and checks the result and the history.
+For `decider()`, pass a fake `transport`, or a fake `client` to an AWS transport. `inlineTransport` needs `onnxruntime-node` and `tokenizers`; its tests use a tiny random-weight pointer model and a synthetic tokenizer in `src/ai/__tests__/fixtures/inline-decider`, and check the fixture against `SHA256SUMS`. For `llm()`, pass a fake `transport`, or a fake `client` to `bedrockTransport()`. `LocalDurableTestRunner` then runs a handler without AWS credentials or a model server. The [decider custom transport example](../../aws-durable-execution-sdk-js-examples/src/examples/ai/decider-custom-transport/decider-custom-transport.ts) shows a transport that answers without a model, and the [llm custom transport example](../../aws-durable-execution-sdk-js-examples/src/examples/ai/llm-custom-transport/llm-custom-transport.ts) does the same for `ask`. `src/ai/__tests__/live.test.ts` runs the operations against a real decision model server and Bedrock when `AI_LIVE=1`. `e2e/run-ai-e2e.mjs deploy` deploys a durable function that runs `ask` and checks the result and the history. The `fallbackTransport` tests use fake decider transports. They cover every operation, invalid scores, both error paths, abort signals, and replay after a fallback call.
 

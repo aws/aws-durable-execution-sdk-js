@@ -8,6 +8,7 @@ export {
   LlmMaxTokensError,
   LlmStoppedError,
 } from "./errors";
+export { fallbackTransport } from "./fallback";
 export { lambdaTransport } from "./lambda";
 export { llm } from "./llm";
 export { inlineTransport } from "./inline";
@@ -25,6 +26,7 @@ export type {
   DeciderConfig,
   DeciderRequest,
   DeciderTransport,
+  FallbackTransportConfig,
   InlineConfig,
   LambdaConfig,
   Llm,
