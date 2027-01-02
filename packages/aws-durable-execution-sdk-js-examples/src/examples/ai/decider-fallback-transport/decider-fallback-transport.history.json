@@ -1,0 +1,58 @@
+[
+  {
+    "EventType": "ExecutionStarted",
+    "EventId": 1,
+    "Id": "9635ae2f-3274-498b-ae97-a5356328a759",
+    "EventTimestamp": "2027-01-02T07:15:29.798Z",
+    "ExecutionStartedDetails": {
+      "Input": {
+        "Payload": "{\"ticket\":\"My billing invoice is failing.\"}"
+      }
+    }
+  },
+  {
+    "EventType": "StepStarted",
+    "SubType": "DeciderClassify",
+    "EventId": 2,
+    "Id": "c4ca4238a0b92382",
+    "Name": "decider.classify",
+    "EventTimestamp": "2027-01-02T07:15:29.883Z",
+    "StepStartedDetails": {}
+  },
+  {
+    "EventType": "StepSucceeded",
+    "SubType": "DeciderClassify",
+    "EventId": 3,
+    "Id": "c4ca4238a0b92382",
+    "Name": "decider.classify",
+    "EventTimestamp": "2027-01-02T07:15:29.883Z",
+    "StepSucceededDetails": {
+      "Result": {
+        "Payload": "\"billing\""
+      },
+      "RetryDetails": {}
+    }
+  },
+  {
+    "EventType": "InvocationCompleted",
+    "EventId": 4,
+    "EventTimestamp": "2027-01-02T07:15:29.884Z",
+    "InvocationCompletedDetails": {
+      "StartTimestamp": "2027-01-02T07:15:29.798Z",
+      "EndTimestamp": "2027-01-02T07:15:29.884Z",
+      "Error": {},
+      "RequestId": "c0403e7b-9107-41ee-8bf6-5d01185d4d9f"
+    }
+  },
+  {
+    "EventType": "ExecutionSucceeded",
+    "EventId": 5,
+    "Id": "9635ae2f-3274-498b-ae97-a5356328a759",
+    "EventTimestamp": "2027-01-02T07:15:29.884Z",
+    "ExecutionSucceededDetails": {
+      "Result": {
+        "Payload": "{\"team\":\"billing\"}"
+      }
+    }
+  }
+]

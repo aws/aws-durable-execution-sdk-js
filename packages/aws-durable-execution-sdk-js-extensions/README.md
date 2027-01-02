@@ -144,7 +144,7 @@ export const handler = withDurableExecution(async (ticket, context) => {
 });
 ```
 
-The decision model can run on any HTTP server, SageMaker, Lambda, AgentCore Runtime, or in the function itself through `inlineTransport({ modelDir })`. `llm()` uses Amazon Bedrock by default and accepts a custom transport for any other model host.
+The decision model can run on any HTTP server, SageMaker, Lambda, AgentCore Runtime, or in the function itself through `inlineTransport({ modelDir })`. Use `fallbackTransport({ primary, fallback, minScore })` to try a local decision model first and call an external one when the local top option score is below `minScore`. `llm()` uses Amazon Bedrock by default and accepts a custom transport for any other model host.
 
 The [AI operations guide](docs/ai.md) covers every operation, host, config option, transport, limit, error, permission, and testing approach.
 
@@ -171,6 +171,6 @@ Examples in the [examples package](../aws-durable-execution-sdk-js-examples/src/
 
 - MicroVM: [one job](../aws-durable-execution-sdk-js-examples/src/examples/microvm/run-job/microvm-run-job.ts), [a session](../aws-durable-execution-sdk-js-examples/src/examples/microvm/session/microvm-session.ts), and [suspend after a job](../aws-durable-execution-sdk-js-examples/src/examples/microvm/session-suspend-after/microvm-session-suspend-after.ts).
 - AgentCore: [one job](../aws-durable-execution-sdk-js-examples/src/examples/agentcore/run-job/agentcore-run-job.ts) and [a session](../aws-durable-execution-sdk-js-examples/src/examples/agentcore/session/agentcore-session.ts).
-- AI: [a decider custom transport](../aws-durable-execution-sdk-js-examples/src/examples/ai/decider-custom-transport/decider-custom-transport.ts) and [an LLM custom transport](../aws-durable-execution-sdk-js-examples/src/examples/ai/llm-custom-transport/llm-custom-transport.ts).
+- AI: [a decider custom transport](../aws-durable-execution-sdk-js-examples/src/examples/ai/decider-custom-transport/decider-custom-transport.ts), [a decider fallback transport](../aws-durable-execution-sdk-js-examples/src/examples/ai/decider-fallback-transport/decider-fallback-transport.ts), and [an LLM custom transport](../aws-durable-execution-sdk-js-examples/src/examples/ai/llm-custom-transport/llm-custom-transport.ts).
 
 Source: [`src/compute/microvm`](src/compute/microvm), [`src/compute/agentcore`](src/compute/agentcore), and [`src/ai`](src/ai). Each `types.ts` file documents the options in TSDoc.

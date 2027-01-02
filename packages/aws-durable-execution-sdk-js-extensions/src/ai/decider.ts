@@ -137,6 +137,153 @@ function answersOf(response: unknown): Answers {
   return answers as Answers;
 }
 
+/** The highest probability in a probabilities object, when it has one. */
+function highestProbability(probabilities: unknown): number | undefined {
+  if (
+    typeof probabilities !== "object" ||
+    probabilities === null ||
+    Array.isArray(probabilities)
+  ) {
+    return undefined;
+  }
+  const scores: number[] = [];
+  for (const value of Object.values(probabilities)) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return undefined;
+    }
+    scores.push(value);
+  }
+  return scores.length === 0 ? undefined : Math.max(...scores);
+}
+
+/**
+ * The caller's spelling of a valid choice answer.
+ *
+ * @throws {DeciderInvalidResponseError} When the answer is not one of the choices.
+ */
+function choiceAnswer(
+  answer: Record<string, unknown> | undefined,
+  choices: readonly string[],
+): string {
+  if (answer?.type !== "choice") {
+    return invalid("The decision model's answer is not a choice.");
+  }
+  // A choice that is not a string is never coerced to a string,
+  // because String() can throw on such a value.
+  if (typeof answer.choice !== "string") {
+    return invalid("The decision model's choice is not a string.");
+  }
+  return (
+    matchOption(choices, answer.choice) ??
+    invalid(`"${answer.choice}" is not one of the options.`)
+  );
+}
+
+/**
+ * The expected level of a valid score answer, from 0 to `scale.length - 1`.
+ *
+ * @throws {DeciderInvalidResponseError} When the score is not a number or is
+ * outside the scale.
+ */
+function scorePosition(
+  answer: Record<string, unknown> | undefined,
+  scale: readonly unknown[],
+): number {
+  const position = numberField(answer, "score", "score");
+  const last = scale.length - 1;
+  if (position < -SCORE_TOLERANCE || position > last + SCORE_TOLERANCE) {
+    return invalid(
+      `The decision model's score ${position} is outside 0 to ${last}.`,
+    );
+  }
+  return position;
+}
+
+/**
+ * The top option score of one answer, after the decider's own validation.
+ * Returns `undefined` when the answer has no valid score.
+ */
+function answerScore(
+  question: Record<string, unknown>,
+  answer: Record<string, unknown>,
+): number | undefined {
+  if (answer.type === "noul") {
+    let value: number;
+    try {
+      value = probability(answer);
+    } catch {
+      return undefined;
+    }
+    return Math.max(value, 1 - value);
+  }
+  if (answer.type === "choice") {
+    const criteria = question.criteria;
+    if (
+      typeof criteria !== "object" ||
+      criteria === null ||
+      Array.isArray(criteria)
+    ) {
+      return undefined;
+    }
+    try {
+      choiceAnswer(answer, Object.keys(criteria));
+    } catch {
+      return undefined;
+    }
+    return highestProbability(answer.probabilities);
+  }
+  if (answer.type === "score") {
+    const scale = question.criteria;
+    if (!Array.isArray(scale)) {
+      return undefined;
+    }
+    try {
+      scorePosition(answer, scale);
+    } catch {
+      return undefined;
+    }
+    return highestProbability(answer.probabilities);
+  }
+  return undefined;
+}
+
+/**
+ * The lowest top option score across the answers that `request` asks for.
+ * Returns `undefined` when an answer is missing or has no valid score. The
+ * caller then returns the reply to `decider()`, which parses it normally.
+ *
+ * @internal
+ */
+export function topOptionScore(
+  request: DeciderRequest,
+  response: unknown,
+): number | undefined {
+  let answers: Answers;
+  try {
+    answers = answersOf(response);
+  } catch {
+    return undefined;
+  }
+  let lowest: number | undefined;
+  for (const key of Object.keys(request.questions)) {
+    const question = request.questions[key];
+    if (typeof question !== "object" || question === null) {
+      return undefined;
+    }
+    const questionRecord = question as Record<string, unknown>;
+    const answer = answers[key];
+    if (answer == null || questionRecord.type !== answer.type) {
+      return undefined;
+    }
+    const score = answerScore(questionRecord, answer);
+    if (score === undefined) {
+      return undefined;
+    }
+    lowest = lowest === undefined ? score : Math.min(lowest, score);
+  }
+  return lowest;
+}
+
 function numberField(
   answer: Record<string, unknown> | undefined,
   type: string,
@@ -194,9 +341,9 @@ const SUBTYPES: Record<Operation, AiOperationSubType> = {
  * 1. `endpoint`: the URL of its `POST /v1/systemone` route. The default is
  *    the `STRANDS_DECIDER_ENDPOINT` environment variable.
  * 2. `transport`: the function that sends the request. Use
- *    `agentCoreTransport`, `sageMakerTransport`, `lambdaTransport`, or
- *    `inlineTransport` for a model on AWS or in this process. Write
- *    your own transport for any other host.
+ *    `agentCoreTransport`, `sageMakerTransport`, `lambdaTransport`,
+ *    `inlineTransport`, or `fallbackTransport` for a model on AWS or in this
+ *    process. Write your own transport for any other host.
  *
  * When both are set, `transport` is used, and `endpoint` and `headers` are
  * ignored.
@@ -313,19 +460,7 @@ export function decider(config: DeciderConfig = {}): Decider {
           },
         }),
         (answers) => {
-          const answer = answers[ANSWER];
-          if (answer?.type !== "choice") {
-            return invalid("The decision model's answer is not a choice.");
-          }
-          // A choice that is not a string is never coerced to a string,
-          // because String() can throw on such a value.
-          if (typeof answer.choice !== "string") {
-            return invalid("The decision model's choice is not a string.");
-          }
-          return (matchOption(choices, answer.choice) ??
-            invalid(
-              `"${answer.choice}" is not one of the options.`,
-            )) as T[number];
+          return choiceAnswer(answers[ANSWER], choices) as T[number];
         },
       );
     },
@@ -372,16 +507,7 @@ export function decider(config: DeciderConfig = {}): Decider {
         (answers) => {
           // The model's score is the expected level index, from 0 to
           // levels - 1.
-          const position = numberField(answers[ANSWER], "score", "score");
-          const last = scale.length - 1;
-          if (
-            position < -SCORE_TOLERANCE ||
-            position > last + SCORE_TOLERANCE
-          ) {
-            return invalid(
-              `The decision model's score ${position} is outside 0 to ${last}.`,
-            );
-          }
+          const position = scorePosition(answers[ANSWER], scale);
           return toUnitScore(position, scale.length);
         },
       );

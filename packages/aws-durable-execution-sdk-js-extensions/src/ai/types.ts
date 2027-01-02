@@ -62,8 +62,9 @@ export interface DeciderRequest {
 
 /**
  * Sends one request to a decision model and returns its JSON reply.
- * `agentCoreTransport`, `sageMakerTransport`, `lambdaTransport`, and
- * `inlineTransport` return one. Write your own to reach a model another way.
+ * `agentCoreTransport`, `sageMakerTransport`, `lambdaTransport`,
+ * `inlineTransport`, and `fallbackTransport` return one. Write your own to
+ * reach a model another way.
  *
  * @remarks
  * `abortSignal` is the step's `signal`, when the core SDK provides one. The
@@ -79,6 +80,31 @@ export type DeciderTransport = (
   request: DeciderRequest,
   options: { abortSignal?: AbortSignal },
 ) => Promise<unknown>;
+
+/**
+ * The configuration of {@link fallbackTransport}.
+ *
+ * @remarks
+ * `minScore` is the lowest accepted top option score, from 0 to 1. It is
+ * required and is not checked.
+ *
+ * @public
+ */
+export interface FallbackTransportConfig {
+  /** The decision-model transport that `decider()` calls first. */
+  primary: DeciderTransport;
+  /**
+   * The decision-model transport that receives the same request when the
+   * primary reply's top option score is below `minScore`. It is not called
+   * when the primary transport throws.
+   */
+  fallback: DeciderTransport;
+  /**
+   * The top option score below which the fallback transport is called. Use a
+   * number from 0 to 1. The value is not checked.
+   */
+  minScore: number;
+}
 
 /**
  * The part of an AWS SDK client that the decider transports use: its `send`
@@ -181,9 +207,9 @@ export interface DeciderConfig {
   model?: string;
   /**
    * The function that sends the request, such as one that
-   * `agentCoreTransport`, `sageMakerTransport`, `lambdaTransport`, or
-   * `inlineTransport` returns. When it is set, `endpoint` and `headers` are
-   * not used.
+   * `agentCoreTransport`, `sageMakerTransport`, `lambdaTransport`,
+   * `inlineTransport`, or `fallbackTransport` returns. When it is set,
+   * `endpoint` and `headers` are not used.
    */
   transport?: DeciderTransport;
   /**
